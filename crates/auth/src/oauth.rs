@@ -39,7 +39,7 @@ struct OAuth {
 }
 
 impl Auth {
-  /// Mount at the public origin root (also through the content proxy).
+  /// Content maps the public endpoints and discovery URLs to these fixed routes.
   pub fn oauth_router(&self) -> Router {
     build(OAuth {
       auth: self.clone(),
@@ -117,12 +117,12 @@ async fn private_response(mut response: Response) -> Response {
 }
 
 async fn metadata(State(s): State<OAuth>) -> Json<Value> {
-  let origin = &s.auth.0.origin;
+  let issuer = s.auth.public_base();
   Json(json!({
-    "issuer":origin,
-    "authorization_endpoint":format!("{origin}/oauth/authorize"),
-    "token_endpoint":format!("{origin}/oauth/token"),
-    "revocation_endpoint":format!("{origin}/oauth/revoke"),
+    "issuer":issuer,
+    "authorization_endpoint":format!("{issuer}/oauth/authorize"),
+    "token_endpoint":format!("{issuer}/oauth/token"),
+    "revocation_endpoint":format!("{issuer}/oauth/revoke"),
     "response_types_supported":["code"],
     "response_modes_supported":["query"],
     "grant_types_supported":["authorization_code","refresh_token"],
@@ -136,14 +136,15 @@ async fn metadata(State(s): State<OAuth>) -> Json<Value> {
 }
 
 fn resource_metadata(s: &OAuth, path: &str) -> Json<Value> {
+  let issuer = s.auth.public_base();
   let scopes: &[&str] = if path == MCP {
     &[READ, IMAGES, BATCH_READ]
   } else {
     &[READ, WRITE, IMAGES, BATCH_READ]
   };
   Json(json!({
-    "resource":format!("{}{path}",s.auth.0.origin),
-    "authorization_servers":[s.auth.0.origin],
+    "resource":format!("{issuer}{path}"),
+    "authorization_servers":[issuer],
     "scopes_supported":scopes,
     "bearer_methods_supported":["header"],
   }))
@@ -273,7 +274,7 @@ fn resource_path<'a>(
   resource: &'a str,
 ) -> Result<&'a str> {
   resource
-    .strip_prefix(&auth.0.origin)
+    .strip_prefix(auth.public_base())
     .filter(|p| matches!(*p, REST | MCP))
     .ok_or(Error::Target)
 }

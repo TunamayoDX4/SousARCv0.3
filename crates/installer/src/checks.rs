@@ -11,7 +11,7 @@ use crate::{commands::Check, display, distribution, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::Inspection;
 use sousarc_layout::{BuildInfo, Role};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn run(check: &Check) -> Result<()> {
   inspect(check)?.finish()
@@ -150,16 +150,43 @@ fn environment(
 
 fn config(path: &Path, role: Option<Role>) -> Result<Report> {
   let mut report = Report::default();
+  let mut configs = BTreeMap::new();
   for source in settings::existing(path, role)? {
     if let Some(config) = validate_source(&mut report, &source)
     {
       environment(&mut report, source.role, &config, false);
+      configs.insert(source.role, config);
     }
   }
+  check_public_url(&mut report, &configs);
   report.unchecked(
     "サービスの稼働状態、起動時のファイル・通信・DB・実行環境",
   );
   Ok(report)
+}
+
+fn check_public_url(
+  report: &mut Report,
+  configs: &BTreeMap<Role, Inspection>,
+) {
+  let (Some(a), Some(c)) = (
+    configs.get(&Role::Authority),
+    configs.get(&Role::Content),
+  ) else {
+    if let Some(&role) = configs.keys().next() {
+      report.unchecked(settings::public_url_guidance(role));
+    }
+    return;
+  };
+  match settings::validate_public_url(a, c) {
+    Ok(()) if c.public_url.is_none() => report.pass(
+      "両サービスの配置パスは直下（content.public_url 省略）",
+    ),
+    Ok(()) => report.pass(
+      "content.public_url の公開オリジンと配置パスが両サービスで一致",
+    ),
+    Err(error) => report.fail(error.to_string()),
+  }
 }
 
 fn schema_version(

@@ -26,11 +26,8 @@ pub(super) async fn rpc(
     .headers()
     .get(header::AUTHORIZATION)
     .and_then(|v| v.to_str().ok())
-    .and_then(|v| v.split_once(' '))
-    .is_some_and(|(scheme, token)| {
-      scheme.eq_ignore_ascii_case("bearer")
-        && token.starts_with("sarc_mcp_")
-    });
+    .and_then(sousarc_model::external::bearer_token)
+    .is_some_and(|token| token.starts_with("sarc_mcp_"));
   if legacy {
     return proxy(State(up), req).await;
   }

@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { createReaderApi, readerRoutes, ReaderHttpError } from '../reader/api.ts'
 import type { DescriptionInput } from '../descriptions.ts'
 import type { EditableBody, EditSnapshot, SaveReceipt } from '../reader/types.ts'
@@ -17,7 +18,7 @@ type Encode = (kind: 'create' | 'update', value: unknown) => Promise<Uint8Array>
 export class EditorInputError extends Error {}
 
 function editPath(key: string) {
-  return '/api/v1/documents/' + encodeURIComponent(key) + '/edit'
+  return '/documents/' + encodeURIComponent(key) + '/edit'
 }
 
 export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch) {
@@ -30,7 +31,7 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       headers.set('Content-Type', 'application/msgpack')
       headers.set('X-SousARC-CSRF', '1')
     }
-    const response = await fetcher(path, {
+    const response = await fetcher(apiPath(path), {
       method: bytes ? 'POST' : 'GET',
       headers,
       body: bytes && new Uint8Array(bytes),
@@ -80,7 +81,7 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       } catch (error) {
         throw new EditorInputError(error instanceof Error ? error.message : String(error))
       }
-      const path = command.mode === 'create' ? '/api/v1/pages' : editPath(command.key)
+      const path = command.mode === 'create' ? '/pages' : editPath(command.key)
       const receipt = await request(path, 'saveReceipt', signal, bytes) as SaveReceipt
       return checkedReceipt(command, receipt)
     },

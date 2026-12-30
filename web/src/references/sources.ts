@@ -1,14 +1,15 @@
+import { apiPath, publicPath } from '../publicPath.ts'
 import { ReaderHttpError, readLimited } from '../reader/http.ts'
 import type { BlockNode, EditableBody, FunctionRegion, InlineNode } from '../reader/types.ts'
 import { reportSource, SourceChanges, watchSources } from './observations.ts'
 import type { AnyReferenceNode, ReferenceSource, ReferenceStep } from './types.ts'
 
-const path = '/api/v1/reference-sources'
 const maxDocuments = 32
 const maxBytes = 16 * 1024 * 1024
 const text = new TextEncoder()
 
-async function query(keys: string[], signal: AbortSignal, budget: number, check?: Record<string, string>): Promise<ReferenceSource[]> {
+async function query(path: string, keys: string[], signal: AbortSignal, budget: number,
+  check?: Record<string, string>): Promise<ReferenceSource[]> {
   signal.throwIfAborted()
   const response = await fetch(path, {
     method: 'QUERY', credentials: 'same-origin', redirect: 'error', cache: 'no-store',
@@ -60,13 +61,16 @@ export function resolveOutline(session: Session) {
 
 /** All external projections and calculations in a provider share this budget. */
 export class ReferenceSources {
+  private readonly path: string
   private readonly saved = new Map<string, ReferenceSource>()
   private readonly deny: (keys: string[]) => void
   private readonly usage: SourceUsage
   private readonly onRead?: (usage: SourceUsage) => void
 
   constructor(deny: (keys: string[]) => void = keys => keys.forEach(key => reportSource(key)),
-    usage: SourceUsage = { keys: new Set(), bytes: 0, versions: new Map() }, onRead?: (usage: SourceUsage) => void) {
+    usage: SourceUsage = { keys: new Set(), bytes: 0, versions: new Map() }, onRead?: (usage: SourceUsage) => void,
+    prefix = publicPath) {
+    this.path = apiPath('/reference-sources', prefix)
     this.deny = deny
     this.usage = usage
     this.onRead = onRead
@@ -74,7 +78,7 @@ export class ReferenceSources {
 
   private async request(keys: string[], signal: AbortSignal, check?: Record<string, string>) {
     try {
-      const sources = await query(keys, signal, maxBytes - this.usage.bytes, check)
+      const sources = await query(this.path, keys, signal, maxBytes - this.usage.bytes, check)
       const denied = sources.filter(source => !source.version && !source.limited).map(source => source.key)
       if (denied.length) this.deny(denied)
       return sources

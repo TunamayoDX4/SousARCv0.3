@@ -207,7 +207,7 @@ pub fn bind_failure(
       "権威サーバーのポートを変更する場合は、content.authority_url のポートも合わせてください。",
     ),
     (io::ErrorKind::AddrInUse, "content.listen") => diagnostic.with_note(
-      "ブラウザーからアクセスする URL が変わる場合は、auth.public_origin も合わせてください。",
+      "公開ポートも変更する場合は、auth.public_origin と、指定していれば content.public_url を合わせてください。",
     ),
     _ => diagnostic,
   }

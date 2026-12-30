@@ -797,7 +797,7 @@ impl Auth {
   ) -> String {
     format!(
       "SousARC/auth/v1\n{}\n{}\n{challenge_id}\n{nonce}",
-      self.0.origin,
+      self.public_origin(),
       purpose.label()
     )
   }

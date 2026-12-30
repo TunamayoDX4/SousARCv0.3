@@ -17,6 +17,7 @@ use std::{
 };
 use tokio::sync::Notify;
 use tower::ServiceExt;
+use url::Url;
 
 mod dependency;
 mod exports;
@@ -166,6 +167,7 @@ impl Fixture {
       write: false,
       expires_at: u64::MAX,
       public_origin: ORIGIN.into(),
+      public_path: String::new(),
       checks: vec![
         (GRANT_RECORD.into(), Some(vec![1])),
         (ACCOUNT_RECORD.into(), Some(vec![1])),
@@ -349,6 +351,61 @@ async fn strict_locators_resolve_reader_urls_and_check_hierarchy()
   assert_eq!(
     resolve_locator(&app, &access, oversized).await.status(),
     StatusCode::PAYLOAD_TOO_LARGE
+  );
+}
+
+#[tokio::test]
+async fn reader_locators_require_the_exact_deployment() {
+  let f = Fixture::new().await;
+  let app = f.app();
+  let mut access = f.grant(TargetKind::Book);
+  access.public_origin = format!("{ORIGIN}:8443");
+  access.public_path = "/apps/Arc".into();
+  let read = "?read=owner%2Fworkshop%2Fbook";
+  let base = access.public_base();
+  for url in [
+    format!("{base}/{read}"),
+    format!("sarcdoc:{}", f.book.key),
+  ] {
+    let result: DocumentVersion = read_json(
+      resolve_locator(&app, &access, json!({"url": url})).await,
+    )
+    .await;
+    assert_eq!(result.key, f.book.key);
+  }
+  for url in [
+    format!("{ORIGIN}/apps/Arc/{read}"),
+    format!("{ORIGIN}:8443/{read}"),
+    format!("{ORIGIN}:8443/apps/arc/{read}"),
+    format!("{ORIGIN}:8443/apps/%41rc/{read}"),
+    format!("{base}{read}"),
+    format!("{base}0/{read}"),
+    format!("{base}/apps/Arc/{read}"),
+    format!("{base}//{read}"),
+    format!("{base}/other/../{read}"),
+    format!("{base}/%2e/{read}"),
+    format!("{base}/{read}#section"),
+    format!("{base}/{read}&read=x"),
+    format!("{base}/?read="),
+  ] {
+    assert_eq!(
+      resolve_locator(&app, &access, json!({"url": url}))
+        .await
+        .status(),
+      StatusCode::BAD_REQUEST,
+      "{url}"
+    );
+  }
+  access.public_path.clear();
+  assert_eq!(
+    resolve_locator(
+      &app,
+      &access,
+      json!({"url": format!("{base}/{read}")})
+    )
+    .await
+    .status(),
+    StatusCode::BAD_REQUEST
   );
 }
 

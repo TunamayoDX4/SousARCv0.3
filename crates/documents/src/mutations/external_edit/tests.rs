@@ -61,6 +61,7 @@ impl Fixture {
       write: true,
       expires_at: u64::MAX,
       public_origin: "https://authority.example".into(),
+      public_path: String::new(),
       target: Some(GrantTarget {
         kind: TargetKind::Book,
         key: book.key.clone(),

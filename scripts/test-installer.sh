@@ -137,6 +137,7 @@ stop_servers() {
 }
 
 start_and_probe() {
+  local mount=${1:-}
   if [[ $mode == system ]]; then
     runuser -u sousarc-authority -- /usr/bin/sousarc-authority-server serve >authority.log 2>&1 &
     authority_pid=$!
@@ -151,7 +152,14 @@ start_and_probe() {
   trap stop_servers EXIT
   for _ in {1..80}; do
     kill -0 "$authority_pid" "$content_pid" 2>/dev/null || break
-    if request /api/v1/auth/me 401 && request / 200; then
+    if request "$mount/api/v1/auth/me" 401 && request "$mount/" 200; then
+      if [[ -n $mount ]]; then
+        request "$mount" 308
+        grep -iq "^location: $mount/" response
+        request /api/v1/auth/me 404
+        request / 404
+        request "/.well-known/oauth-authorization-server$mount" 200
+      fi
       stop_servers
       trap - EXIT
       return
@@ -238,6 +246,31 @@ for target in authority content all; do
     fi
   done
 done
+start_and_probe
+
+# Switch the upgraded deployment to a mount. A partial change must fail
+# both preflights and unattended updates without altering either TOML.
+mount=/apps/arc
+sha256sum "$etc"/*/*-server.toml >root-config
+sed -i "/^\[content\]/a public_url = \"https://localhost:8443$mount/\"" "$etc/content/content-server.toml"
+sha256sum "$etc"/*/*-server.toml >partial
+refuse "$installer" check config "$dest"
+refuse "$installer" check startup --dest "$dest"
+refuse "$installer" update all --dest "$dest"
+sha256sum --check --quiet partial
+sed -i "/^\[auth\]/a public_path = \"$mount\"" "$etc/authority/authority-server.toml"
+sha256sum "$etc"/*/*-server.toml >mounted
+verify
+"$installer" update all --dest "$dest"
+sha256sum --check --quiet mounted
+verify
+start_and_probe "$mount"
+
+# Restore the original root deployment with the same signed binaries and Web.
+sed -i '/^public_url = /d' "$etc/content/content-server.toml"
+sed -i '/^public_path = /d' "$etc/authority/authority-server.toml"
+sha256sum --check --quiet root-config
+verify
 start_and_probe
 usage=$(cat "$peak")
 test "$usage" -gt 0

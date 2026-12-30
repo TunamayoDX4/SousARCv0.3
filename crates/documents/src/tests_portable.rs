@@ -23,6 +23,10 @@ struct Fixture {
 
 impl Fixture {
   async fn new() -> Self {
+    Self::at(READER_ORIGIN).await
+  }
+
+  async fn at(public_base: &str) -> Self {
     let owner = user("owner");
     let store: SharedStore = Arc::new(Memory::default());
     let dir = tempfile::tempdir().unwrap();
@@ -40,7 +44,7 @@ impl Fixture {
           MAX_BYTES,
           images,
           Default::default(),
-          READER_ORIGIN.into(),
+          public_base.into(),
         ),
       ));
     seed_sprites(&store, &owner, MAX_BYTES).await.unwrap();
@@ -162,6 +166,84 @@ fn item(entry: Entry) -> Item {
 
 fn apply(plan: &Value) -> Value {
   json!({"plan_id":plan["plan_id"],"request_id":Uuid::now_v7()})
+}
+
+async fn head(
+  f: &Fixture,
+  path: &str,
+  user: &User,
+) -> Response {
+  let req = Request::head(format!("/api/v1{path}"))
+    .extension(user.clone())
+    .body(Body::empty())
+    .unwrap();
+  f.routes.clone().oneshot(req).await.unwrap()
+}
+
+#[tokio::test]
+async fn download_head_checks_ownership_without_consuming_the_ticket()
+ {
+  let f = Fixture::new().await;
+  let ticket = f
+    .send(
+      "/document-downloads",
+      json!({"key":MONEY,"format":"ssdf"}),
+      StatusCode::OK,
+    )
+    .await;
+  let path = format!(
+    "/document-downloads/{}",
+    ticket["id"].as_str().unwrap()
+  );
+  assert_eq!(
+    head(&f, &path, &user("other")).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  let mut heads = Vec::new();
+  for _ in 0..2 {
+    let response = head(&f, &path, &f.owner).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    heads.push(response.headers().clone());
+    assert!(
+      to_bytes(response.into_body(), 0)
+        .await
+        .unwrap()
+        .is_empty()
+    );
+  }
+  let response = get(&f.routes, &path, Some(&f.owner)).await;
+  assert_eq!(response.status(), StatusCode::OK);
+  for headers in heads {
+    for name in [
+      header::CONTENT_LENGTH,
+      header::CONTENT_TYPE,
+      header::CONTENT_DISPOSITION,
+      header::CACHE_CONTROL,
+    ] {
+      assert_eq!(headers[&name], response.headers()[&name]);
+    }
+  }
+  let length = response.headers()[header::CONTENT_LENGTH]
+    .to_str()
+    .unwrap()
+    .parse::<usize>()
+    .unwrap();
+  assert!(length > 0);
+  assert_eq!(
+    to_bytes(response.into_body(), MAX_BYTES)
+      .await
+      .unwrap()
+      .len(),
+    length
+  );
+  assert_eq!(
+    head(&f, &path, &f.owner).await.status(),
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    get(&f.routes, &path, Some(&f.owner)).await.status(),
+    StatusCode::NOT_FOUND
+  );
 }
 
 #[tokio::test]

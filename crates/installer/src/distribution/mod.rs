@@ -316,6 +316,7 @@ impl Pending {
     for issuance in &self.tls {
       issuance.report();
     }
+    settings::report_single_service(&self.revisions);
     for &role in &self.roles {
       let layout = Layout::new(root, role);
       println!(

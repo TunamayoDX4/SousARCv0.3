@@ -1206,6 +1206,34 @@ fn preview_rejects_wrong_session_limits_before_stopping_units()
 }
 
 #[test]
+fn preview_probes_the_local_listener_under_the_public_mount() {
+  let fixture = Fixture::new();
+  fixture.fake_build();
+  let authority = fixture.layout(Role::Authority).config();
+  let updated = fs::read_to_string(&authority)
+    .unwrap()
+    .replace("[auth]", "[auth]\npublic_path = \"/apps/arc\"");
+  write(&authority, updated.as_bytes(), 0o640);
+  fixture.content_config(
+    18443,
+    "public_url = \"https://localhost:18443/apps/arc/\"\n",
+  );
+  fixture.script(
+    "curl",
+    &CURL
+      .replace("127.0.0.1:18443/", "127.0.0.1:18443/apps/arc/"),
+  );
+  success(&mut fixture.command("start", ""));
+  let output = fixture.command("deploy", "").output().unwrap();
+  assert!(output.status.success(), "{output:?}");
+  assert!(
+    String::from_utf8_lossy(&output.stdout)
+      .contains("https://127.0.0.1:18443/apps/arc/")
+  );
+  success(&mut fixture.command("stop", ""));
+}
+
+#[test]
 fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
  {
   let fixture = Fixture::new();
@@ -1219,6 +1247,11 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
   let pem = fs::read(&client).unwrap();
   for invalid in [
     original.replace("localhost:19443", "localhost:0"),
+    original
+      .replace("localhost:19443", "localhost:19443/apps/.."),
+    format!(
+      "{original}\npublic_url = \"https://localhost:18443/apps/arc\"\n"
+    ),
     // A valid but unrelated CA must fail before either unit is stopped.
     original
       .replace("tls/authority-ca.pem", "tls/public-ca.pem"),
@@ -1240,7 +1273,23 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
       let error = diagnostic(
         fixture.command(action, "").output().unwrap(),
       );
-      assert!(error.contains("check startup"), "{error}");
+      // Invalid upstream URLs now fail when the configuration is read,
+      // before startup can compare the two services.
+      if invalid.contains("localhost:0") {
+        assert!(
+          error.contains("content.authority_url"),
+          "{error}"
+        );
+        assert!(error.contains("ポートに 0"), "{error}");
+      } else if invalid.contains("/apps/..") {
+        assert!(
+          error.contains("content.authority_url"),
+          "{error}"
+        );
+        assert!(error.contains("HTTPS オリジン"), "{error}");
+      } else {
+        assert!(error.contains("check startup"), "{error}");
+      }
       if invalid.contains("public-ca.pem") {
         assert!(
           error.contains("原典サーバー証明書"),

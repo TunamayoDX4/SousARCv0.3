@@ -1,10 +1,12 @@
 import init, { BookSearchSnapshot } from '../generated/sousarc_ssdf.js'
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
-import { expectJson, fetchSearch, readLimited, readLocalJson, searchPath } from './bookSearchHttp.ts'
+import { expectJson, fetchSearch, readLimited, readLocalJson } from './bookSearchHttp.ts'
 import type { SearchDictionary, loadAnalyzer } from './bookSearchDictionary.ts'
 import type { SearchCapabilities, SearchInput, SearchResult } from './searchTypes.ts'
 
 export interface BookSearchRequest {
+  publicPath: string
   book: string
   workshop: string | null
   json: string
@@ -29,7 +31,8 @@ async function readRevision(path: string) {
   return revision
 }
 
-async function search({ book, workshop, json }: BookSearchRequest): Promise<SearchResult> {
+async function search({ publicPath, book, workshop, json }: BookSearchRequest): Promise<SearchResult> {
+  const searchPath = apiPath('/search', publicPath)
   const path = `${searchPath}/books/${encodeURIComponent(book)}`
   // Bracket capabilities, the snapshot and the search with the authority's visible revision.
   const revision = await readRevision(`${path}/revision`)
@@ -67,7 +70,7 @@ async function search({ book, workshop, json }: BookSearchRequest): Promise<Sear
       dictionary = undefined
       const { loadAnalyzer } = await import('./bookSearchDictionary.ts')
       try {
-        dictionary = { ...selected, ...await loadAnalyzer(selected) }
+        dictionary = { ...selected, ...await loadAnalyzer(selected, searchPath) }
       } catch (error) {
         if (error instanceof ReaderHttpError && (error.status === 404 || error.status === 503)) {
           throw new Error('Selected dictionary download unavailable', { cause: error })

@@ -10,10 +10,10 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Role};
-use std::path::Path;
+use std::{collections::BTreeMap, path::Path};
 
-fn validate(files: &[Revision]) -> Result<()> {
-  let mut limits = None;
+pub(super) fn validate(files: &[Revision]) -> Result<()> {
+  let mut configs = BTreeMap::new();
   for file in files {
     let src = &file.source;
     let parsed =
@@ -21,11 +21,17 @@ fn validate(files: &[Revision]) -> Result<()> {
         .map_err(|error| {
           crate::display::config_error(error, &src.path)
         })?;
+    configs.insert(src.role, parsed);
+  }
+  if let (Some(a), Some(c)) = (
+    configs.get(&Role::Authority),
+    configs.get(&Role::Content),
+  ) {
+    super::validate_public_url(a, c)?;
     ensure!(
-      limits.is_none_or(|previous| previous == parsed.limits),
+      a.limits == c.limits,
       "文書サイズ、関係探索、画像サイズの上限を両サーバーで一致させてください。"
     );
-    limits = Some(parsed.limits);
   }
   Ok(())
 }
@@ -163,6 +169,7 @@ pub(crate) fn manage(
   } else {
     files::save(&files)?;
   }
+  super::report_single_service(&files);
   for file in &files {
     let status = if file.changed() {
       "保存しました"
@@ -180,8 +187,95 @@ pub(crate) fn manage(
 #[cfg(test)]
 mod tests {
   use super::*;
-  use crate::{distribution::Target, settings::Form};
+  use crate::{
+    distribution::Target,
+    settings::{Form, Tab},
+  };
   use std::fs;
+
+  #[test]
+  fn public_url_mismatches_block_unattended_updates_and_editor_retries()
+  -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let root = tmp.path();
+    let a = Layout::new(root, Role::Authority).config();
+    let c = Layout::new(root, Role::Content).config();
+    fs::create_dir_all(a.parent().unwrap())?;
+    fs::create_dir_all(c.parent().unwrap())?;
+    let (authority, content) = config::tables()?;
+    let authority = toml::to_string_pretty(&authority)?
+      .replace("localhost:8443", "localhost")
+      .replace(
+        "[auth]",
+        "[auth]\npublic_path = '/apps/arc' # keep",
+      );
+    let template = toml::to_string_pretty(&content)?;
+    fs::write(&a, &authority)?;
+    for (url, expected) in [
+      ("", "auth.public_path"),
+      ("https://localhost/apps/Arc", "auth.public_path"),
+      ("https://localhost:8443/apps/arc", "auth.public_origin"),
+      ("https://other.test/apps/arc", "auth.public_origin"),
+      (
+        "https://user:PRIVATE@localhost/apps/arc",
+        "content.public_url",
+      ),
+    ] {
+      let text = if url.is_empty() {
+        template.clone()
+      } else {
+        template.replace(
+          "[content]",
+          &format!("[content]\npublic_url = {url:?}"),
+        )
+      };
+      fs::write(&c, &text)?;
+      let Err(error) =
+        deployment(root, &Role::ALL, false, "", &mut None)
+      else {
+        panic!("accepted mismatched settings");
+      };
+      let output = format!("{error:#}");
+      assert!(
+        output.contains(expected)
+          && !output.contains("PRIVATE"),
+        "{output}"
+      );
+      let mut draft = Draft::new(files::existing(root, None)?)?;
+      draft.set(
+        Tab::Role(Role::Content),
+        "content.listen",
+        "127.0.0.1:9444",
+      )?;
+      let review = draft.review()?;
+      assert!(!review.files[0].changed());
+      assert!(validate(&review.files).is_err());
+      let mut approved = Some(review.files);
+      assert!(
+        deployment(root, &Role::ALL, true, "", &mut approved)
+          .is_err()
+      );
+      assert_eq!(fs::read_to_string(&a)?, authority);
+      assert_eq!(fs::read_to_string(&c)?, text);
+    }
+    let text = template.replace("[content]", "[content]\npublic_url = 'https://LOCALHOST:443/apps/arc/' # keep");
+    fs::write(&c, &text)?;
+    for roles in [
+      &[Role::Content, Role::Authority][..],
+      &[Role::Authority],
+      &[Role::Content],
+    ] {
+      let Decision::Accept(files) =
+        deployment(root, roles, false, "", &mut None)?
+      else {
+        unreachable!()
+      };
+      assert!(files.iter().all(|file| !file.changed()));
+    }
+    assert_eq!(fs::read_to_string(a)?, authority);
+    assert_eq!(fs::read_to_string(c)?, text);
+    Ok(())
+  }
 
   #[test]
   fn new_editor_and_unattended_defaults_pass_real_validation()

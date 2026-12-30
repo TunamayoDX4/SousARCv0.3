@@ -1,3 +1,4 @@
+import { entryPath } from '../publicPath.ts'
 import { readerRoutes } from './api.ts'
 import { documentUrl, readAddress } from './documentAddress.ts'
 import { documentLink, internalHref, readAnchor } from './documentLink.ts'
@@ -14,7 +15,10 @@ export function parseLinkSource(text: string, origin: string): LinkSource | null
   const link = documentLink(text)
   if (link?.kind !== 'external') return link
   const url = new URL(link.href)
-  if (url.origin !== origin || url.pathname !== '/') return link
+  // URL.pathname would normalize a different path such as /other/../apps/arc/.
+  // A pasted HTTPS origin can omit its root slash before the query.
+  const literalPath = /^https?:\/\/[^/?#]+([^?#]*)/i.exec(link.href)?.[1]
+  if (url.origin !== origin || (literalPath === '' ? '/' : literalPath) !== entryPath) return link
   const path = readAddress(url.search)
   if (path === null) return link
   const anchor = readAnchor(url.hash)

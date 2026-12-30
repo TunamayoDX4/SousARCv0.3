@@ -1,4 +1,5 @@
 import type { Evaluation } from '../functions/values.ts'
+import { publicPath } from '../publicPath.ts'
 import type { DocumentBody, EditableBody } from '../reader/types.ts'
 import { reportSource, SourceChanges, watchSources } from './observations.ts'
 import type { Calculation, ReferenceReply, ReferenceRequest } from './reference.worker.ts'
@@ -235,7 +236,7 @@ export class ReferenceClient {
       }
       worker.onerror = worker.onmessageerror = () => fail(0)
       queue.timer = window.setTimeout(() => fail(0), 30_000)
-      worker.postMessage({ id, outline, root, refs, calculation, usage } satisfies ReferenceRequest)
+      worker.postMessage({ id, publicPath, outline, root, refs, calculation, usage } satisfies ReferenceRequest)
     } catch {
       fail(0)
     }

@@ -171,10 +171,6 @@ impl Issuance {
         let url = content
           .authority_url
           .context("content.authority_url がありません。")?;
-        ensure!(
-          url.port_or_known_default() != Some(0),
-          "content.authority_url の接続先ポートに 0 は指定できません。"
-        );
         url
           .host_str()
           .context("Authority のホスト名がありません。")?

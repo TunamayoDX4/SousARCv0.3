@@ -12,6 +12,8 @@ HTTP ではすべての要求に `Authorization: Bearer <token>` を付ける。
 
 ### REST
 
+以下の HTTP 要求はドメイン直下の例。[指定パスで公開](public-url.md)する場合、要求先は配置パスに続けて `/api/v1/external/…` とする。たとえば `/apps/arc` への配備では `GET /apps/arc/api/v1/external/documents/AAAAAAAAAAE/export?format=annotated` となる。
+
 1. 本文を取得する。折りたたみの内側には画像を含めてまだアクセスしない。
 
    ```http
@@ -42,7 +44,7 @@ HTTP ではすべての要求に `Authorization: Bearer <token>` を付ける。
    GET /api/v1/external/documents/AAAAAAAAAAE/export?format=annotated&part=node&node=AAAAAAAAAAI&expected_revision=12&images=links
    ```
 
-3. 応答の `images[]` に `uri` があれば、その相対 URL を同じ公開オリジンで開く。原本が必要なら `stored_uri` を使う。次は縮小版の例。
+3. 応答の `images[]` に `uri` があれば、その値を同じ公開オリジンで開く。`uri` と `stored_uri` はどちらも配置パスを含むため、先頭に配置パスを付け足さずに使う。原本が必要なら `stored_uri` を使う。次は縮小版の例。
 
    ```http
    GET /api/v1/external/documents/AAAAAAAAAAE/images/AAAAAAAAAAc?revision=12&variant=vision
@@ -107,7 +109,7 @@ HTTP ではすべての要求に `Authorization: Bearer <token>` を付ける。
 ## 画像
 
 - PAT の `images`（既定 false）と OAuth の `images:read` を明示許可。いずれも文書 read が必須。原本と縮小版は同一権限。既発行分の権限は自動拡張しない。OAuth の対象 URL と refresh 時の上限を維持する。Web 本人の管理 API は現状維持。
-- REST の uri は `/api/v1/external/documents/{h}/images/{n}?revision={r}&variant={v}`。GET でバイナリ、Content-Type、Content-Length、no-store、nosniff を返す。revision 必須。MCP の uri は `sousarc://documents/{h}/revisions/{r}/images/{n}/{v}`。h は文書ハンドル、n は画像ノードキー。いずれも正規の Base64URL 11文字。画像 UUID だけの取得は提供しない。
+- REST の `uri` は `{P}/api/v1/external/documents/{h}/images/{n}?revision={r}&variant={v}`。`{P}` は配置パスで、直下なら空。GET でバイナリ、Content-Type、Content-Length、no-store、nosniff を返す。revision 必須。MCP の uri は `sousarc://documents/{h}/revisions/{r}/images/{n}/{v}`。h は文書ハンドル、n は画像ノードキー。いずれも正規の Base64URL 11文字。画像 UUID だけの取得は提供しない。
 - `vision`（既定）は向き補正・拡大なし・長辺最大 1536px・2 MiB 以内の静止画。透過時は PNG、それ以外は JPEG。アニメーションは最初のフレーム。`stored` は保存内容と MIME を維持する。変換不能や上限超過を明示する。
 - 権威サーバーが読み取りごとに資格情報、対象 Book / Workshop、版、画像ノード、所有者の台帳を確認する。許可外・削除・参照解除・不在は 404、リソースでは -32002。無効な資格情報は 401。表示可能な文書についてのみ版の競合を知らせる。応答確定時にも資格情報・文書世代・画像台帳を照合する。
 - 内部 mTLS は両チャネルの `QUERY /documents/{key}/image-links` に共通型 `ImageNodes` を送り、同じ revision と使用可能な挿入位置の部分集合だけを受け取る。1回最大4096件に分ける。`GET /documents/{key}/images/{n}` に REST と同じクエリを送り画像を取得する。key は権威側で再検査する文書 UUID。管理情報や保存先は返さない。

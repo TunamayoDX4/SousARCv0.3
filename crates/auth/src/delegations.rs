@@ -210,7 +210,7 @@ impl Auth {
   ) -> bool {
     !headers.contains_key(header::ORIGIN)
       || only_header(headers, header::ORIGIN)
-        == Some(self.0.origin.as_str())
+        == Some(self.public_origin())
   }
 
   pub async fn delegation_session(
@@ -385,11 +385,7 @@ impl Auth {
     let unauthorized = StatusCode::UNAUTHORIZED;
     let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
     let token = only_header(headers, header::AUTHORIZATION)
-      .and_then(|header| header.split_once(' '))
-      .filter(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("Bearer")
-      })
-      .map(|(_, value)| value.trim_start_matches(' '))
+      .and_then(sousarc_model::external::bearer_token)
       .filter(|value| {
         value.strip_prefix(PREFIX).is_some_and(|secret| {
           secret.len() == 43 && is_token::<32>(secret)
@@ -476,6 +472,7 @@ impl Auth {
       images: false,
       expires_at,
       public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: batch.checks,
     };
     Ok((access, book))

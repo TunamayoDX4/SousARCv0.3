@@ -7,6 +7,12 @@
 | 権威 | `etc/sousarc/authority/authority-server.toml` | 待受先、認証、DBの種類、画像保存先、文書の上限 |
 | コンテンツ提供 | `etc/sousarc/content/content-server.toml` | 公開HTTPSの待受先、権威への接続、文書と画像の上限 |
 
+## 公開 URL を設定する
+
+直下で運用する場合は従来の設定をそのまま使えます。[指定パスでの公開](public-url.md)では、配信側の `content.public_url` に `https://www.tmdx4-lab.jp/sousarcv3` のような外部から見える URL を設定します。権威側は `auth.public_origin = "https://www.tmdx4-lab.jp"` と `auth.public_path = "/sousarcv3"` に分けます。内部通信の `content.authority_url` は変更しません。
+
+両サービスを設定エディタで開き、配信側の公開 URL を編集すると、配置パスが権威側に反映されます。直下に戻すときは公開 URL を空欄で確定します。保存前の変更一覧で両側の変更を確認してください。公開オリジンや RP ID は別の設定です。既存の不一致や片側だけのサブパス指定がある場合は、両側の値を照合してから保存します。
+
 ## 開発用の設定ファイルを生成する
 
 [単体インストーラ](installer.md)でも「管理 → 設定」を使えます。以下の `config`、`check`、`verify` は `cargo xtask` を `./sousarc-installer/sousarc-installer` に置き換えて実行できます。設定の作成・編集に配布物の `payload/` は不要です。
@@ -49,7 +55,7 @@ cargo xtask config edit .sousarc/local --role content
 
 **エディタで開けない形式**　設定の節を項目の順番だけで表す配列や、エディタが扱える範囲を超えた整数を読み込むと、元のファイルを変更せずに編集を中止します。配列で表した節は、各項目の名前を指定するTOMLの表に直してください。`auth.api_verifier.enabled = ["http", "mcp"]` のように値そのものが配列の項目はそのまま編集できます。
 
-**URLの編集**　公開オリジン（`auth.public_origin`）、権威サーバーのURL（`content.authority_url`）、S3の接続先（`images.storages.<名前>.endpoint`）はURL全体を1行で表示します。←→で移動してホストやポートだけを修正できます。S3のループバック接続ではHTTPも使えます。
+**URLの編集**　公開 URL（`content.public_url`）、公開オリジン（`auth.public_origin`）、権威サーバーのURL（`content.authority_url`）、S3の接続先（`images.storages.<名前>.endpoint`）はURL全体を1行で表示します。←→で移動してホストやポートだけを修正できます。S3のループバック接続ではHTTPも使えます。
 
 **入力中の表示に注意**　URL欄では `@`、クエリ、フラグメント、秘密鍵本文を拒否します。認証情報を含むURLを貼り付けても入力欄は変わりません。手入力したユーザー名や数字はホストやポートと区別できず表示されるので、認証情報を入力しないでください。一般の文字列欄では引き続き `://` を含む入力を一時的に伏せます。非表示の画像保存先が複数ある場合は、編集を終えるまで同じ番号で識別できます。
 
@@ -166,8 +172,10 @@ secret_key_env = "SOUSARC_IMAGES_SECRET_KEY"
 | --- | --- |
 | authority | listen = "127.0.0.1:9443", cert = "tls/authority.pem", key = "tls/authority.key", client_ca = "tls/client-ca.pem", max_document_bytes = 134217728, max_relation_hops = 8 |
 | content | listen = "127.0.0.1:8443", cert = "tls/web.pem", key = "tls/web.key", authority_url = "https://localhost:9443", authority_ca = "tls/authority-ca.pem", client_cert = "tls/client.pem", client_key = "tls/client.key" |
+| content の公開先 | public_url = "https://localhost:8443/sousarcv3"（任意。省略時は直下） |
 | storage | driver = "fjall" または driver = "postgresql"。後者の場合は url_env = "SOUSARC_DATABASE_URL" |
 | auth | public_origin = "https://localhost:8443", rp_id = "localhost", email_delivery_enabled = false（省略時も無効） |
+| auth の配置パス | public_path = "/sousarcv3"（直下なら省略） |
 | auth のSMTP設定 | 配送有効時は smtp_host、smtp_port、smtp_tls、mail_from を指定する。SMTP認証を使うときは smtp_username_env と smtp_password_env を組で指定する。 |
 
 コンテンツ提供サーバーは `var/lib/sousarc/content/db` に文書ハンドルを保存する。複数のプロセスで同じFjallを開かないよう配備ルートを分ける。[設定のひな型](../../examples/local.toml)

@@ -12,6 +12,7 @@ const PER_OWNER: usize = 6;
 pub(super) struct Download {
   pub file: File,
   pub disposition: String,
+  pub size: u64,
 }
 // A cancelled preview can leave its blocking reader running. Serialise
 // file seeks inside that task, independently of the async session lock.
@@ -106,11 +107,14 @@ impl Sessions {
       _ => Err(MISSING),
     }
   }
-  pub fn take_download(
+  // Check ownership and expiry under the same lock for HEAD and GET.
+  // Only the request for the body removes the ticket and takes the file.
+  pub fn download(
     &self,
     owner: Uuid,
     id: Uuid,
-  ) -> Result<Download> {
+    head_only: bool,
+  ) -> Result<(String, u64, Option<File>)> {
     let mut slots = self.0.lock().unwrap();
     let slot = slots
       .get(&id)
@@ -118,11 +122,20 @@ impl Sessions {
         s.owner == owner && s.deadline > Instant::now()
       })
       .ok_or(MISSING)?;
-    if !matches!(slot.data, Data::Download(_)) {
+    let Data::Download(download) = &slot.data else {
       return Err(MISSING);
+    };
+    if head_only {
+      return Ok((
+        download.disposition.clone(),
+        download.size,
+        None,
+      ));
     }
     match slots.remove(&id).unwrap().data {
-      Data::Download(v) => Ok(v),
+      Data::Download(v) => {
+        Ok((v.disposition, v.size, Some(v.file)))
+      }
       _ => unreachable!(),
     }
   }

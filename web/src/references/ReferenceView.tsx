@@ -138,6 +138,13 @@ function Reference({ node, preview, onStatus }: Props) {
   const result = value === 'failed' ? undefined : value
   const status = !client || value === 'failed' || result?.issue ? 'error' : result ? 'ready' : 'pending'
   useLayoutEffect(() => { onStatus?.(status) }, [onStatus, status])
+  useLayoutEffect(() => {
+    // 参照元から開いた行は、先行する参照の取得後に画面外へ押し出されることがある。
+    const target = element.current
+    if (status !== 'pending' && target?.matches('[data-inspection-focus]:focus')) {
+      target.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    }
+  }, [status])
   const { ref } = node
   if (!context || !client) return <span>{context?.expired ? issues.unavailable : `［${labels[ref.kind]}］`}</span>
 

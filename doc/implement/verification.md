@@ -1,5 +1,81 @@
 # Web版の検証結果
 
+<a id="public-url-merge"></a>
+## 複数階層への配備とマージ前の再検証（2026年12月30日）
+
+[公開 URL の設定手順](public-url.md)に従い、単一階層、複数階層、ドメイン直下を同じ配布物で確認した。アプリの要求が意図せず直下へ移る例、配置パスが二重に付く例は見つからなかった。OAuth の検出3経路は仕様どおりオリジン直下から到達できる。[Orca の6担当と確認範囲](orca.md#public-url-merge)
+
+### 配置パスと通信先
+
+| 確認点 | 結果 |
+| --- | --- |
+| 公開例と深い階層 | Chromium の接続を試験用プロキシでループバックに限定し、`www.tmdx4-lab.jp:443` の `/sousarcv3`、`/apps/Arc-1.2_~/sousarcv3`、`/groups/lab/apps/api/v1/external` を Fjall と PostgreSQL で開いた。6通りとも 308 から 200 に移り、JS 5件、CSS 1件、WASM 1件を取得。再読込、発行者検出、パスキー登録、見出しへの移動を含む各21種類のパスのうち想定外は0件 |
+| 直結・HTTPS 前段 | [入口](../../web/tests/e2e/public-url.spec.ts)で省略、直下明示、末尾のスラッシュ、親階層、同名の区間、途中の `.well-known` を確認。[別ポートの HTTPS 前段](../../web/tests/e2e/public-proxy.spec.ts)では隣接サイトとの分離、Host、Origin、認可サーバーと保護対象の検出、QUERY、旧 MCP を照合 |
+| 画像・外部 API | [公開パス自体が `/api/v1/external` の試験](../../web/tests/e2e/public-resources.spec.ts)で同名の区間が重なっても REST 画像 URI をそのまま取得でき、MCP と内容が一致。[画像 URI の生成](../../crates/content/src/external/images.rs#L95)、[読取 URL の解析](../../crates/ssdf/src/document.rs#L212)、[リンクの配置一致](../../web/src/reader/linkService.ts#L21)を確認 |
+| 辞書・Worker | IPADIC を両サービスに設定した追加38件が成功。1階層と3階層の検索でスナップショットと辞書9ファイルを取得し、サーバーへの切替なし。IPADIC-NEologd を権威だけに設定した4件は権威側で検索。別途、実辞書でブラウザー Worker とネイティブの出力が一致 |
+| 編集・転送・復元 | 一時コピーで既存の試験を3階層に変更。文書の転送、参照、リンクと一括出力は27件成功、Fjall 専用の PostgreSQL 分1件は対象外。一括出力には Chromium、Firefox、WebKit を使用。6階層ではメール確認、再ログイン、文書とタブの復元、狭い画面を含む18件に成功し、配置外の通信は0件 |
+
+### 調査で見つかった不具合と修正
+
+- [公開ホストと RP ID](../../crates/config/src/public_url.rs#L7)には証明書の発行時と同じ DNS ラベル検査を適用した。[内部接続先](../../crates/config/src/server.rs#L219)の `/apps/..`、空のユーザー情報、ポート `0` は設定読込時に拒否する。配布版の `check config` は正常18通り、異常47通りを想定どおりに判定した。`check startup` はローカル証明書で確認できる正常17通りと異常47通りで一致した。
+- [文書ダウンロード](../../crates/documents/src/mutations/portable/sessions.rs#L112)は HEAD で取得権を消費していた。修正後は HEAD を2回送った後も最初の GET が 200、次の GET が 404。ファイル名とサイズが GET と一致し、未認証の HEAD は 401。画像と辞書の HEAD でも [Content がサイズを保持](../../crates/content/src/main.rs#L384)する。
+- [外部 API の未知の経路](../../crates/content/src/main.rs#L703)を汎用プロキシに渡すと、GET で空の 404、QUERY で 405 になっていた。修正後はどちらも JSON の `not_found` と 404 を返す。既知の検索経路の OPTIONS は 204。
+- [Bearer の判定](../../crates/model/src/external.rs#L9)を共通化した。旧 MCP では半角空白を2個入れたときの応答が 401 から 200 に変わった。OAuth は [Rust のトークン交換試験](../../crates/auth/src/oauth/tests.rs#L681)で、空白1個と2個で同じ許可を参照できることを確認した。
+
+HTTP の修正前後は、直下、`/apps/Arc-1.2_~/sousarcv3`、`/api/v1/external` と両 DB を組み合わせ、同じ6通りで比較した。実装前からある不具合も含む。
+
+### 検証した版と範囲
+
+- `77c69fa9ab28cf4d5f4b92653cc112aa21e8b33f` から Linux x86_64 の通常用とシステム用を Release ビルドした。両方でサーバー2本、ビルド情報3件、Web 143件の計148ファイルすべてが配布索引のハッシュと一致し、ビルド情報はすべて `dirty=false`。以後の差分はプレビューの試験、コードグラフ、文書のみ。
+- [配備試験](../../scripts/test-installer.sh)はネットワークを切ったメモリ4 GiB のコンテナで実施。新規導入、直前の配布版 `87af565` と旧 `master` `0371865` からの更新に成功した。設定、鍵、DB を保持し、片側だけの変更を拒否。両側を合わせて `/apps/arc` で起動し、直下に戻して再起動した。配置先を6階層に変えた一時コピーでも旧 `master` からの更新に成功した。
+- Rust は `3645af5c27c3b918ceece49851a955d298bd130c` で `cargo fmt --all -- --check`、ワークスペースの全機能を有効にしたテスト1,070件、全ターゲットの Clippy（`--no-deps -- -D warnings`）が成功。通常は除外する16件のうち、専用 PostgreSQL 11件、S3 互換ストレージ1件、辞書3件を別途実行して成功。残る1件は通知再起動試験の子プロセスとして実行した。
+- Web はテストの型検査と単体試験836件、`cargo xtask test-wasm` が成功。Playwright は904件中895件が成功（Fjall 448件、PostgreSQL 447件）。失敗、再試行ともに0件。ローカルの S3 互換ストレージと画像上限の試験を有効にした。対象外の9件は、公開 CIMD が必要な8件と、Fjall 専用シナリオの PostgreSQL 分1件。上記の辞書・多階層の追加実行はこの件数に加算していない。
+- コードグラフを更新し、追加検証で変更したコードと試験24ファイルを確認した。ルートの `Cargo.toml` は Graphify ではノードが生成されない。Cargo のメタデータでワークスペースの全22パッケージを確認し、22件のパッケージ別マニフェストをグラフでも照合した。
+
+実サイト、公開証明書、実際の前段設定は未確認。外部公開する CIMD やトンネルは使用していない。[再試験の手順と前回の結果](#public-url)も参照。
+
+<a id="public-url"></a>
+## 指定パスでの公開と直下への切戻し（2026年12月30日）
+
+[公開 URL の設定手順](public-url.md)に従い、`87af5654510a924cd3f9c5aeed4fbc9c20436b83` の Release 版を検証した。権威・配信・Web のビルド情報はすべて同じコミットで `dirty=false`。[Orca の分担と受入記録](orca.md#public-url-implementation)
+
+### 指定パスでの動作
+
+| 確認点 | 結果 |
+| --- | --- |
+| 公開 URL の例 | Chromium の試験用プロキシで `www.tmdx4-lab.jp:443` への接続をループバックの Content だけに転送した。Fjall・PostgreSQL ともに `/sousarcv3` から 308 が1回で `/sousarcv3/` が 200。JS 5件、CSS 1件、WASM 1件を同じ配置から取得。初回は 200、再読込では 304 も確認。パスキー登録、発行者の検出、クエリと断片付きの文書の表示までに観測した21種類のパスのうち、想定外は0件 |
+| 入口・前段 | [同じ Web での直結試験](../../web/tests/e2e/public-url.spec.ts)で省略、直下明示、指定パスの末尾 `/` 有無、複数階層を確認。存在しない JS と配置外の要求は 404。[別ポートの HTTPS 前段](../../web/tests/e2e/public-proxy.spec.ts)では同居サイトとの分離、Host、Origin、QUERY の本文、再ログイン、旧 MCP と3本の検出経路を照合 |
+| 検索 | 両 DB で辞書なし、IPADIC、IPADIC-NEologd の6件が成功。IPADIC は配置先のスナップショットと辞書9ファイルを取得し、サーバー検索への切替なし。NEologd は権威で処理。別途、実辞書でブラウザーの Worker とネイティブの検索結果が一致 |
+| 閲覧・編集 | [下書き](../../web/tests/e2e/draft-store.spec.ts)の復元候補と削除を直下・2種類の指定パスで確認。単独試験用のページにも `publicPath.ts` を配信するように修正した。直下でホスト直後の `/` を省いた URL の貼り付けも Chromium で再検証した |
+| 参照の表示位置 | 旧版でも起きていた、参照の取得後に選択箇所が画面外へ移る現象を直下と指定パスで再現した。[フォーカスが残っている参照](../../web/src/references/ReferenceView.tsx#L141)だけ表示位置を補正し、[取得完了後に10か所を順番に確認](../../web/tests/e2e/reference-usages.spec.ts#L19)する試験を両配置で実施 |
+| 文書の移送と参照 | 既存試験の入力 URL と監視先を一時的に `/sousarcv3` に合わせて27件成功。鍵ファイルによる再ログイン、リンクの貼り付け、転送先での表・式の再計算、参照元と利用箇所、Chromium・Firefox・WebKit での一括出力を確認。Fjall 専用の鍵ファイルとリンクのシナリオは、別途 PostgreSQL でも直下と指定パスで成功 |
+| リンク索引の移行 | 旧版 `c9292332` で同じ本文に直下の URL、指定パスの URL、`sarcdoc:` を保存し、両 DB で旧版の直下 → 更新版の指定パス → 更新版の直下を実行。旧形式6から[形式7](../../crates/documents/src/index.rs#L402)に再構築した後も本文と版番号は一致。順引き・逆引きを1段と2段で照合し、その時点の基点に合う URL と `sarcdoc:` だけが解決された |
+| 外部 API | [REST と MCP](../../web/tests/e2e/public-resources.spec.ts) で同じ文書と画像を再取得。誤った Host と Origin、別配置の読取 URL を拒否。`verify-external-api --public-url` でも配信を経由して確認 |
+| OAuth | [ログインと同意](../../crates/auth/src/oauth/tests.rs#L476)、[コード・更新・アクセスの対象照合](../../crates/auth/src/oauth/tests.rs#L590)は試験用クライアント情報で実行。実配信でも発行者、各 endpoint、MCP と REST の 401、別配置を指定した交換・更新要求の拒否を確認 |
+| 新規配備・更新 | [隔離試験](../../scripts/test-installer.sh)で通常版とシステム版を検査。通常版は旧版からの更新も実施。片側だけの指定では設定検査・起動検査・非対話更新を拒否。両設定をそろえた再更新で原文を保持し、指定パスで起動。両キーの削除後に元の TOML のハッシュと一致し、同一配布物で直下への復帰に成功。統合時には v1 準備物でも[権限と相互 TLS](../../scripts/test-system-deployment.sh)を確認 |
+
+### 全体試験と再検証
+
+最終版の Playwright は890件中881件成功（Fjall 441件、PostgreSQL 440件）、失敗・再試行ともに0件。除外9件の内訳は公開 CIMD が必要な8件と、Fjall 専用シナリオの PostgreSQL 分1件。ローカルの S3 互換ストレージと画像サイズ上限の試験も有効にした。途中の並行実行で時間切れになった参照元表示と認証器追加後のログインは、最終版で各3回の単独実行も成功した。
+
+署名済みの配備先を `SOUSARC_ROOT_DIR` に指定する。PostgreSQL は試験専用の接続先を `SOUSARC_TEST_DATABASE_URL` に設定する。実辞書で試すときは [Authority・Content の両方に同じ辞書を指定する](verify-external-api.md#辞書を使うmcp検索を確認する)。
+
+```sh
+npm --prefix web run test:e2e -- public-url.spec.ts public-proxy.spec.ts public-resources.spec.ts draft-store.spec.ts reference-usages.spec.ts oauth-cimd.spec.ts
+# 全体試験。S3 の試験には SOUSARC_TEST_S3_ENDPOINT にテスト用のループバック URL を設定する。
+SOUSARC_TEST_IMAGE_LIMITS=1 npm --prefix web run test:e2e -- --workers=4 --retries=1
+scripts/test-installer.sh normal.tar.gz system.tar.gz
+scripts/test-installer.sh previous.tar.gz system.tar.gz normal.tar.gz
+```
+
+- `cargo test --locked --workspace` と全機能有効時の各回で1,065件成功、失敗0件、既定の除外16件。除外のうち PostgreSQL 11件、ローカル S3 互換ストレージ1件、実辞書3件は個別に成功。残り1件は親試験から起動する子プロセス。
+- Rust の書式検査と Clippy、`cargo xtask test-wasm`、ShellCheck、Web の型検査、Web 単体836件が成功。
+- Linux x86_64 用の通常版は31,857,469バイト、システム版は31,857,445バイト。両アーカイブ、索引、各148ファイルのハッシュを照合し、同梱物がツール、索引、サーバー2本、ビルド情報3件と Web 143件だけであることを確認した。通常版のインストーラが要求する最大の glibc シンボル版は 2.39。
+- `x86_64-pc-windows-gnu` と `x86_64-apple-darwin` 向けに installer、xtask、config、startup、transport、model、ssdf の `cargo check --all-targets` が成功。macOS 用 C 依存には Zig を使用。両 OS の実機での動作は未確認。
+- Graphify 0.9.61 で14,181ノード、39,474辺を再生成。ルートの `Cargo.toml` は従来どおり0ノードのため、22パッケージを `cargo metadata` で照合した。グラフ対象外の設定例、OpenAPI、HTML は原文と生成物を直接確認した。
+
+検証はローカルと隔離コンテナで実施した。実サイトの証明書・前段設定・ネットワーク経路は未確認。外部に公開する CIMD は指定せず、トンネルも開いていない。[公開 CIMD による外部クライアントの同意から失効まで](../../web/tests/e2e/oauth-cimd.spec.ts#L32)は別途確認が必要。
+
 <a id="installer"></a>
 ## インストーラの作成、隔離配備と更新（2026年12月30日）
 

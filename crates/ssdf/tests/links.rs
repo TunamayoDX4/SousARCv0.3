@@ -3,8 +3,8 @@
 use serde_json::{Value, json};
 use sousarc_model::external::DocumentLink;
 use sousarc_ssdf::{
-  Document, WriteDocument, decode_named, encode, pack, unpack,
-  visit_body_link_hrefs,
+  Document, WriteDocument, decode_named, encode, pack,
+  parse_reader_url, unpack, visit_body_link_hrefs,
 };
 
 const SOURCE: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
@@ -88,6 +88,42 @@ fn v9_write_storage_and_copy_preserve_order_labels_and_presence()
 }
 
 #[test]
+fn explicit_reader_links_preserve_mounts_and_decode_only_the_address()
+ {
+  for (origin, canonical) in [
+    ("https://EXAMPLE.test:443", "https://example.test"),
+    ("https://example.test:8443", "https://example.test:8443"),
+  ] {
+    for mount in
+      ["", "/sousarcv3", "/apps/A-._~9", "/x/.well-known"]
+    {
+      let href = format!(
+        "{origin}{mount}/?read=alice%2Fws%2Fbook%2F%E6%9C%AC"
+      );
+      assert_eq!(
+        parse_reader_url(&href),
+        Some((
+          format!("{canonical}{mount}"),
+          "alice/ws/book/本".into()
+        ))
+      );
+      let mut source = body(9);
+      source["metadata"] = json!({"links": [{"href": href}]});
+      let write: WriteDocument =
+        serde_json::from_value(source).unwrap();
+      let doc = write.into_document().unwrap();
+      assert_eq!(
+        unpack(&pack(&doc).unwrap(), 1024)
+          .unwrap()
+          .explicit_links()[0]
+          .href,
+        href
+      );
+    }
+  }
+}
+
+#[test]
 fn rejects_invalid_metadata_and_reference_shapes() {
   for version in 1..=8 {
     let mut legacy = body(version);
@@ -132,12 +168,27 @@ fn rejects_invalid_metadata_and_reference_shapes() {
     "http://example.test/?read=a%2Fb".into(),
     "https://example.test/".into(),
     "https://example.test/reader?read=a%2Fb".into(),
+    "https://example.test//?read=a%2Fb".into(),
+    "https://example.test/a//b/?read=a%2Fb".into(),
+    "https://example.test/./?read=a%2Fb".into(),
+    "https://example.test/a/../b/?read=a%2Fb".into(),
+    "https://example.test/%2e%2e/b/?read=a%2Fb".into(),
+    "https://example.test/a%2Fb/?read=a%2Fb".into(),
+    "https://example.test/%61rc/?read=a%2Fb".into(),
+    "https://example.test/a\\b/?read=a%2Fb".into(),
+    "https://example.test/a\nb/?read=a%2Fb".into(),
+    "https://example.test/.well-known/app/?read=a%2Fb".into(),
+    "https://example.test/arc/?read=a%2Fb&x=1".into(),
+    "https://example.test/arc/?read=a%2Fb#".into(),
+    "https://example.test/arc/?read=a&read=b".into(),
+    "https://example.test/arc/?read=".into(),
     "https://example.test/?read=".into(),
     "https://example.test/?read=a%2Fb&read=c%2Fd".into(),
     "https://user@example.test/?read=a%2Fb".into(),
     "https:///example.test/?read=a%2Fb".into(),
     "https://example.test/?read=a%2Fb#fragment".into(),
   ] {
+    assert_eq!(parse_reader_url(&href), None, "{href}");
     source["metadata"] = json!({"links": [{"href": href}]});
     assert!(
       serde_json::from_value::<WriteDocument>(source.clone())

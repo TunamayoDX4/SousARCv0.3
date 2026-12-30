@@ -15,7 +15,7 @@ use std::{
 pub(super) struct Settings {
   pub(super) postgres: bool,
   // With a dynamic port the actual endpoint is unknown until bind.
-  pub(super) https_origin: Option<String>,
+  pub(super) https_base: Option<String>,
 }
 
 pub(super) fn check_managed_file(
@@ -150,6 +150,13 @@ impl Preview {
     }
 
     let mut listen = config.listen;
+    // Probe the local listener even behind a proxy. Only the public
+    // path is shared with the external URL.
+    let mount = config
+      .public_url
+      .as_ref()
+      .map(|url| url.path().to_owned())
+      .unwrap_or_default();
     let failure = |cause| {
       StartupError::new(
       PREFLIGHT,
@@ -181,8 +188,8 @@ impl Preview {
     }
     Ok(Settings {
       postgres,
-      https_origin: (listen.port() != 0)
-        .then(|| format!("https://{listen}")),
+      https_base: (listen.port() != 0)
+        .then(|| format!("https://{listen}{mount}")),
     })
   }
 
@@ -320,7 +327,7 @@ client_key = "client.key"
       let settings = preview.check_paths()?;
       assert!(!settings.postgres);
       assert_eq!(
-        settings.https_origin.as_deref(),
+        settings.https_base.as_deref(),
         Some("https://127.0.0.1:8443")
       );
     }

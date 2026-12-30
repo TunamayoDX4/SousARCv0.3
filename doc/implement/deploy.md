@@ -79,6 +79,8 @@ cargo xtask verify --dest .sousarc/dev
 
 ## 専用ディレクトリに配備する
 
+ドメインの下に他のサービスがある場合は、[指定パスでの公開](public-url.md)を参照。配備ルートはサーバー上のファイルの置き場所を決める。ブラウザーから見えるパスは別に設定できる。
+
 新規展開には `deploy` を使う。既定は実展開用のReleaseで、相互TLSと公開HTTPSの証明書を個別に持ち込みまたは自動生成にできる。`--debug` は開発用のDebugと既定の開発用TLSを選ぶ。対話メニューと同様に設定を確認したい場合は `--interactive` を付ける。省略すると既存の設定を検査し、未作成のサービスには既定の設定を用意する。
 
 既存の設定やデータを参照せずに新しい環境を用意するには、空の専用ディレクトリか未作成のパスを指定する。一般ユーザーで実行でき、配備したユーザーがファイルを所有する。この例は権威を先に配備し、コンテンツ提供を同じルートに追加する。
@@ -308,12 +310,13 @@ cargo xtask preview stop
 
 ## 配備結果を確認する
 
-画面とAPI中継が動いているか確認するには、両サービスを起動した状態で公開HTTPS入口に接続する。開発用CAと既定ポートで確認する例を示す。
+画面とAPI中継が動いているか確認するには、両サービスを起動した状態で公開HTTPS入口に接続する。以下は開発用CAと既定ポートで直下を確認する例。指定パスでは base の末尾に /sousarcv3 などを加える。プレビューの疎通確認は Content の待受先と配置パスを使うため、前段を通る接続は外部からも確認する。
 
 ```sh
 ca=.sousarc/dev/etc/sousarc/content/tls/public-ca.pem
-curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' https://localhost:8443/
-curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' https://localhost:8443/api/v1/auth/me
+base=https://localhost:8443
+curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' "$base/"
+curl -sS --cacert "$ca" -o /dev/null -w '%{http_code}\n' "$base/api/v1/auth/me"
 ```
 
 画面は `200`、Cookieなしの `/api/v1/auth/me` は `401` が期待値。ブラウザーでページを再読み込みし、ログイン後に文書が開けることも確認する。

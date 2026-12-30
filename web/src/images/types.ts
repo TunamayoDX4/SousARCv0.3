@@ -1,3 +1,5 @@
+import { apiPath } from '../publicPath.ts'
+
 /** The same asset can appear with different settings in different places. */
 export interface ImageSettings {
   image_key: string
@@ -30,7 +32,7 @@ export interface ImageList {
 }
 
 export function imageUrl(key: string): string {
-  return '/api/v1/images/' + encodeURIComponent(key)
+  return apiPath('/images/' + encodeURIComponent(key))
 }
 
 export const imageDeletedEvent = 'sousarc-image-deleted'

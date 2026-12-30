@@ -1,3 +1,4 @@
+import { storageName } from '../publicPath.ts'
 import { AuthError, ConnectionError, post, type RecoveryMethod } from './api.ts'
 
 type CredentialStep = 'register-credential' | 'replace-credential'
@@ -9,7 +10,7 @@ export type AuthFlow =
   | { step: 'recovery-email'; id: string; hint: string }
   | RecoveryVerification
 
-const storageKey = 'sousarc.auth.flow'
+const storageKey = storageName('sousarc.auth.flow')
 const flowIdPattern = /^[A-Za-z0-9_-]{43}$/
 
 export function readAuthFlow(): AuthFlow | null {

@@ -1,5 +1,81 @@
 # Orca Run 台帳
 
+<a id="public-url-merge"></a>
+## 指定パスへの配備のマージ前検証（2026年12月30日）
+
+Run `run_0cbae51e3bbe`。比較元の `master` は `037186573526fbf90bfbd90e9de61643d86f79da`。6件の読取専用レビューを `05a8c8f7df53324795e600a6ce1cef54ec30ec46` から別々の作業ツリーで並行実施した。親は配布物による再現、修正、回帰試験、[統合結果の確認](verification.md#public-url-merge)とマージ判定を担当した。
+
+| 調査範囲 | Task ／ Dispatch | 子作業ツリー | 調査結果と親の確認 |
+| --- | --- | --- | --- |
+| 設定・URL 検査 | `task_e3d0beddafe9` ／ `ctx_20dcbc8d9133` | `arc-audit-cfg-0cba` | 直下、省略、末尾のスラッシュ、複数階層と不正なパスを比較。空の DNS ラベル、ワイルドカード、正規化で内部のパスが消える入力を設定検査に追加 |
+| HTTP 配信 | `task_5b82c6b00984` ／ `ctx_42686cce3dbf` | `arc-audit-http-0cba` | 模擬ルーターで15種類の配置を確認。親が実配信で文書と画像の HEAD、未知の外部 API への応答を再現して修正 |
+| Web・Worker | `task_f7a4a6a399f9` ／ `ctx_d8543e205a0e` | `arc-audit-web-0cba` | 単体試験73件。API、辞書、参照、共有、画面遷移、保存領域を調査。親が実辞書とブラウザーによる確認を補った |
+| 認証・認可 | `task_55bbe1223409` ／ `ctx_296660618cb9` | `arc-audit-auth-0cba` | 単体試験48件と模擬通信でオリジンと発行者の使い分けを確認。親が旧 MCP の空白2個での誤判定を再現し、OAuth と共通の処理に修正 |
+| 文書・索引・転送 | `task_d41cf8195aaf` ／ `ctx_3279db3ef49e` | `arc-audit-data-0cba` | パスと文字検査を抽出した29件とソースで順引き、逆引き、重複排除、履歴、カーソルと転送を確認。親が両 DB で文書転送と一括出力を検証 |
+| 配備・起動・手順書 | `task_20a726f6dbc5` ／ `ctx_c3bb29b0abc1` | `arc-audit-ops-0cba` | 設定の連動、単独検査、更新、切戻し、プレビューを調査。シェルの構文を確認。前段での OPTIONS、REST 画像 URI、貼り付け時の配置一致を手順書に追記 |
+
+全員の指定値と実効値は agent が `codex`、model と effort が `null`。具体的なモデル名と推論強度は起動記録から特定できない。各 Dispatch の `input_accepted` と `worker_done`、子の HEAD と差分がないことを親が照合した。子コミットはない。
+
+既存の調査文書4件は `1bbc0eb3e9006900ff6d06f5425edd99e41c8824` として独立して収録した。親が設定（`e1cbbbe`）、HEAD（`62751c3`）、外部 API（`9cdff23`）、Bearer 認証（`d1c1eff`）を順に修正した。多階層の試験を含む `77c69fa9ab28cf4d5f4b92653cc112aa21e8b33f` から通常用とシステム用をビルドし、プレビューの診断を確かめる試験を `3645af5c27c3b918ceece49851a955d298bd130c` で更新した。
+
+<a id="public-url-implementation"></a>
+## 指定パスでの公開に対応する実装と検証（2026年12月30日）
+
+Run `run_77003194e4d6`。親が[公開 URL の共通仕様](public-url.md)、共有型、プレビュー、公開 API 検証コマンド、統合試験と採否を担当した。各段階の基点を固定し、検討3件、実装5件、独立検証4件をそれぞれ並行で進めた。12件とも起動時の指定・実効値は agent が `codex`、model と effort が `null`。具体的なモデル名・推論強度は起動記録では特定できない。各 Dispatch の `input_accepted` と `worker_done`、子の HEAD と未コミット差分がないことを照合した。
+
+### 検討
+
+[調査案](../research/public-url/README.md)を収録した `c9292332f01ede62c06d3f0cf5d953860c0c78a4` が共通基点。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 子コミット → 取込コミット | 受入結果 |
+| --- | --- | --- | --- | --- |
+| 設定・配備 | `task_faceb083a760` ／ `ctx_457b6b85d696` | `arc-url-reviewcfg-7700` | 読取専用 | 設定編集、起動検査、更新前検査の各経路で両設定を照合。既存の不一致を自動修復しない方針を採用 |
+| 配信・認可 | `task_7300b24be007` ／ `ctx_e4a164e988d8` | `arc-url-reviewroute-7700` | 読取専用 | 完全一致の入口と末尾 `/` 付きの配信範囲を分離。検出3経路と REST 子経路のチャレンジを整理 |
+| 文書・索引 | `task_e1c547cbb2d2` ／ `ctx_6aca8e593c67` | `arc-url-reviewdata-7700` | 読取専用 | 読取 URL の配置一致、索引・カーソルの区別、旧版へ戻す際の制約を採用 |
+
+### 実装
+
+親が設定と型を確定した `b1f1f6197f9495ac56d8eada8f0ac03c7b08412a` が共通基点。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 子コミット → 取込コミット | 受入結果 |
+| --- | --- | --- | --- | --- |
+| 文書・索引 | `task_4bc480ba3d72` ／ `ctx_323ab21f9fb5` | `arc-url-documents-7700` | `4e4d4c86e16a8a35e556746871ff0d947abd357f` → `e722546437fe2eae574d1c0fdde413233ec29037` | SSDF の URL 判定、リンク索引と転送、閲覧履歴を確認 |
+| 権威・認可 | `task_96c84ab2a924` ／ `ctx_0707377520da` | `arc-url-auth-7700` | `06f5366ce341f6385f0f6f124e3ff8315b12229a` → `95b74113763ec82db13c8e96955db53e68f53cd0` | 確認メール、ログイン復帰、発行者、認可対象と連携解除を照合 |
+| 配信 | `task_0c8bad9db8ad` ／ `ctx_e30567262bc9` | `arc-url-content-7700` | `bb0d7c4ad51d6e6999cb605d4ebe72171ddd2384` → `bc06ceb3bdc15e8a70e84358253b04ba09ff64f4` | 入口と経路の分離、内部転送、OAuth 検出、画像の取得先を照合 |
+| 配備・更新 | `task_d7d0d4e483fc` ／ `ctx_b51063c603ac` | `arc-url-installer-7700` | `c957aac88da3c30108627d80d3934346be00f87a` → `8eb0d9da3c604d2dd76c9ccab3ab3e578ae20c2b` | 両 TOML の照合と設定エディタでの連動、単独検査、直下への復帰を確認 |
+| Web | `task_9df93adb34de` ／ `ctx_1ea8d0e85708` | `arc-url-web-7700` | `75f0cb372d00897654168d4b6affbeb87ea66e8c` → `bbb069b257be76406580a149eca99db013da2f7a` | 相対アセット、API、Worker、リンクとブラウザー保存キーの使い分けを確認 |
+
+### 独立検証
+
+親が各実装と試験を統合した `46653a02d2e67f1f822216718f864935f179718e` が共通基点。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 子コミット → 取込コミット | 受入結果 |
+| --- | --- | --- | --- | --- |
+| 設定・認証の再検査 | `task_212caebc736a` ／ `ctx_a9d1bc4b3420` | `arc-url-qaconfig-7700` | 読取専用 | 両設定30例と単独14例を照合。認証情報なしの 401 のヘッダー変更を親が手順書に明記 |
+| 文書・ブラウザーの再検査 | `task_ba81151652d2` ／ `ctx_bcd75dd01bea` | `arc-url-qadata-7700` | 読取専用 | 転送・索引とブラウザーの動作を確認。直下でホスト直後の `/` を省いた貼り付けの互換差を発見 |
+| HTTPS 前段 | `task_11f89db37c7d` ／ `ctx_0e059d20c025` | `arc-url-qaproxy-7700` | `68158e1b80c0b78ef88b6f2f6fc33b2ae66bf1e9` → `262a7f84a6781b4c53c174b08584be79af2f6c5a` | 公開ポートと待受を分け、別サイトとの境界、Host、Origin、QUERY、3本の検出経路を検証 |
+| 外部連携 | `task_5ebb06e40322` ／ `ctx_3c0566cf0182` | `arc-url-qaexternal-7700` | `3763611440c145ea0d2b2a20a3f6c40fc9a23d64` → `55c414b2771daf5989d9e612e24f1469bf92fd81` | REST・MCP の文書と画像を再取得。別配置向けのトークンを拒否し、公開 CIMD 試験を両配置に拡張 |
+
+親が `b921c1f29d55bd31ffc1c327afea18038767dfae` で直下の貼り付け互換性を修正し、指定パスでの Book 検索が IPADIC を取得し、サーバー検索へ切り替わらないことを試験に加えた。`c585833ecbb53db85e3d248b5aea71b86c7975b7` で NEologd を使う場合の権威側の検索、下書きの分離、配備先を直下へ戻す試験を追加した。
+
+全体試験では親が独立して旧版と比較し、参照の取得後に利用箇所が画面外へ移る現象を確認した。旧版でも再現したため、配置の変更と分けて `87af5654510a924cd3f9c5aeed4fbc9c20436b83` で表示位置を補正し、直下・指定パス両方の試験を追加した。[統合後の検証結果と残る確認事項](verification.md#public-url)を参照。
+
+<a id="public-url"></a>
+## ドメイン配下の指定パスでの公開に向けた調査（2026年12月30日）
+
+Run `run_12df028df112`。共通基点は `037186573526fbf90bfbd90e9de61643d86f79da`。4件とも指定・実効の agent は `codex`、model と effort は `null` で、起動記録から具体値は特定できない。親が各 Dispatch の `input_accepted` と `worker_done`、子の HEAD と差分なしを確認した。読取専用のため子コミットはない。
+
+| 担当 | Task ／ Dispatch | 子作業ツリー | 親が照合して採用した内容 |
+| --- | --- | --- | --- |
+| 配信と内部転送 | `task_d01a77ff25ae` ／ `ctx_df78957aaa7b` | `public-url-content` | [入口でのパス除去と転送先の維持](../research/public-url/impact.md#content) |
+| Web | `task_8063c669708c` ／ `ctx_347bb94937fb` | `public-url-web` | [相対アセット、通信先、Worker](../research/public-url/impact.md#web) |
+| 認証と外部連携 | `task_ba27ddf61acf` ／ `ctx_c5542689d583` | `public-url-auth` | [認証用オリジンと公開 URL の使い分け](../research/public-url/impact.md#auth)、[文書 URL の解決](../research/public-url/impact.md#links) |
+| 配布と運用 | `task_4317428fd24c` ／ `ctx_3c76a424c9e2` | `public-url-deploy` | [両設定の検査と省略への復帰](../research/public-url/impact.md#config)、[更新・監視](../research/public-url/verification.md#deploy) |
+
+親が[設定と実装順](../research/public-url/README.md)を整理し、他サービスとの衝突を避けるため [OAuth の issuer に配置パスを含める案](../research/public-url/impact.md#oauth)を選んだ。静的調査と計画のみ。対象サイトの前段設定と実装後の動作は未確認。
+
+Graphify 0.9.61 のグラフ基点 `ab8b936a` と調査基点の差分は文書とグラフのみ。`https_read_path` の呼び出しは [外部 API](../../crates/documents/src/external.rs#L275) が `EXTRACTED`、[リンク索引](../../crates/documents/src/index/links.rs#L62) と [文書転送](../../crates/documents/src/mutations/portable/download.rs#L189) が `INFERRED`。3箇所ともソースで確認した。
+
 <a id="installer"></a>
 ## インストーラと更新処理の分離（2026年12月30日）
 

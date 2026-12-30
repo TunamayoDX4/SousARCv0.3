@@ -261,7 +261,7 @@ async fn run(command: Command, layout: Layout) -> Result<()> {
           max_bytes,
           images.clone(),
           hooks.clone(),
-          auth.public_origin().to_owned(),
+          auth.public_base().to_owned(),
         ))
         .merge(search_dictionary::router(dictionary))
         .merge(sousarc_documents::editor_router(

@@ -212,7 +212,7 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
   )
   .await?;
   ensure_current(&store, owner, 100_000).await?;
-  assert_eq!(store.get(&stamp).await?, Some(b"6".to_vec()));
+  assert_eq!(store.get(&stamp).await?, Some(b"7".to_vec()));
   let mut grant = ExternalAccess {
     batch_export: false,
     images: false,
@@ -227,6 +227,7 @@ async fn backfill_and_reader_resolution_follow_the_current_catalog()
       key: book.to_string(),
     }),
     public_origin: origin.into(),
+    public_path: String::new(),
     grant_id: "test".into(),
     read: true,
     write: false,

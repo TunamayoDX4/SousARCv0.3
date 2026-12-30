@@ -1,5 +1,5 @@
 use super::*;
-use axum::body::Body;
+use axum::{body::Body, http::Method};
 use std::{fmt::Write, io::Seek};
 use tokio_util::io::ReaderStream;
 
@@ -32,9 +32,19 @@ pub(super) async fn fetch(
   owner: Owner,
   State(state): State<Arc<Service>>,
   Path(id): Path<Uuid>,
+  method: Method,
 ) -> Result<Response> {
-  let download = state.sessions.take_download(owner.key, id)?;
-  let file = tokio::fs::File::from_std(download.file);
+  let (disposition, size, file) = state.sessions.download(
+    owner.key,
+    id,
+    method == Method::HEAD,
+  )?;
+  let body = match file {
+    Some(file) => Body::from_stream(ReaderStream::new(
+      tokio::fs::File::from_std(file),
+    )),
+    None => Body::empty(),
+  };
   Ok(
     (
       [
@@ -42,9 +52,10 @@ pub(super) async fn fetch(
           header::CONTENT_TYPE,
           "application/octet-stream".to_owned(),
         ),
-        (header::CONTENT_DISPOSITION, download.disposition),
+        (header::CONTENT_DISPOSITION, disposition),
+        (header::CONTENT_LENGTH, size.to_string()),
       ],
-      Body::from_stream(ReaderStream::new(file)),
+      body,
     )
       .into_response(),
   )
@@ -131,18 +142,20 @@ pub(super) async fn prepare(
     file_name(&archive.entries[0].entry, &options.format);
   let (pages, tags, images) = counts(&archive);
   let limit = state.max_bytes;
-  let file = blocking(move || {
+  let download = blocking(move || {
     let mut file =
       tempfile::tempfile().context("create download")?;
     options.format.write(&mut file, &archive, limit)?;
     file.rewind().context("rewind download")?;
-    Ok(file)
+    let size = file.metadata().context("download size")?.len();
+    Ok(sessions::Download {
+      file,
+      disposition,
+      size,
+    })
   })
   .await?;
-  let id = state.sessions.put_download(
-    owner.key,
-    sessions::Download { file, disposition },
-  )?;
+  let id = state.sessions.put_download(owner.key, download)?;
   let saved = state.store.commit(batch).await;
   if !matches!(saved, Ok(true)) {
     state.sessions.remove(owner.key, id);
@@ -182,11 +195,11 @@ pub(super) fn reader_links(
   content: &Content,
   owner: &Owner,
   catalog: &Catalog,
-  origin: &str,
+  public_base: &str,
 ) -> BTreeMap<String, Uuid> {
   let mut links = BTreeMap::new();
   let mut visit = |href: &str| {
-    if let Some(address) = https_read_path(href, origin)
+    if let Some(address) = https_read_path(href, public_base)
       && let Some((id, _)) =
         catalog.at_address(&owner.id, &address)
     {
@@ -309,8 +322,12 @@ async fn collect(
         }
         assets.extend(body.image_keys());
       }
-      let readers =
-        reader_links(&content, owner, &catalog, &state.origin);
+      let readers = reader_links(
+        &content,
+        owner,
+        &catalog,
+        &state.public_base,
+      );
       if pass == 0 && top.kind != Kind::Tag {
         for dep in link_keys(&content)
           .into_iter()

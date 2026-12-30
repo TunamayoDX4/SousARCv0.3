@@ -2,6 +2,8 @@
 
 公開HTTPSの文書APIは `/api/v1/external`、MCPは `/api/v1/mcp` です。権威サーバーが操作ごとに利用者と対象のBook・Workshopを確認し、コンテンツサーバーが利用者別の文書ハンドルを保存します。[OpenAPI仕様](external-api.openapi.json) · [旧クライアントの移行手順](external-api-methods-draft.md) · [文書索引と閲覧セッション](browsing.md)
 
+このページの HTTP パスは直下配備の例です。[指定パスで公開する](public-url.md)場合、通常のパスの先頭に配置パスを付けます。たとえば `https://www.tmdx4-lab.jp/sousarcv3/` の REST 基点は `https://www.tmdx4-lab.jp/sousarcv3/api/v1/external`、MCP は `https://www.tmdx4-lab.jp/sousarcv3/api/v1/mcp` です。REST の画像の `uri` と `stored_uri` には既に配置パスが含まれています。MCP の `sousarc://` は変わりません。
+
 ## 検索結果から本文を読む
 
 1. 利用者メニューの「オプション」→「API設定」→「発行済APIトークン一覧」で「新規発行」を開き、対象のWorkshopまたはBookと「読み取り」を選んでトークンを発行します。「検証に使う」を押すと、そのトークンで同じ画面から要求を送れます。
@@ -18,7 +20,7 @@
 
 ブラウザーの「オプション」→「API設定」→「API検証」で検証方式を「HTTP」にすると、下表の全操作を選んで送信できます。「周辺関係の取得」では関係の種類を選び、必要に応じて「ホップ数（任意）」に `3` や `2..=3` を入力します。次のページを読むときは、取得条件を保ったまま応答の `next_cursor` を「カーソル（任意）」に貼り付けます。「ハンドル詳細の取得」では、参照先の文書とハンドルの有効期限を確認できます。
 
-次のパスはすべて `/api/v1/external` からの相対パスです。`h` は文書ハンドル、`n` は文書内のノードキーです。UUIDは小文字でハイフンを含むUUIDv7を指定します。文書のURLには、設定した公開オリジンの `/?read=…` または `sarcdoc:<uuid>` が使えます。
+次のパスはすべて `/api/v1/external` からの相対パスです。`h` は文書ハンドル、`n` は文書内のノードキーです。UUIDは小文字でハイフンを含むUUIDv7を指定します。文書のURLには、配置パスを含む公開入口の `/?read=…`（例 `https://www.tmdx4-lab.jp/sousarcv3/?read=…`） または `sarcdoc:<uuid>` が使えます。
 
 | 操作 | 要求と応答 |
 | --- | --- |
@@ -213,9 +215,11 @@ SSDF v9〜v15 は `collapse`、`box`、`ruby`、`text_color`、`background_color
 
 利用者は「オプション」→「認証設定」→「各種トークン・連携一覧」で接続を選び、解除できます。OAuth接続を個別に管理するAPIは `GET /api/v1/auth/oauth-grants` と `DELETE /api/v1/auth/oauth-grants/{id}` です。解除後はその接続のアクセストークンと更新トークンが失効します。[複数の接続をまとめて失効する](account-options.md)
 
-OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read、documents:write、documents:batch-read、images:read、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
+OAuth は公開 URL を基準とする /oauth/authorize、/oauth/token、/oauth/revoke とRFC 8414・9728のメタデータを使う。scope は documents:read、documents:write、documents:batch-read、images:read、resource は /api/v1/external または /api/v1/mcp の完全な公開URL。利用者が同意時にBookまたはWorkshopを選ぶ。CIMDの公開HTTPS、PKCE S256、単回利用コード、更新トークンのローテーションを利用する。旧sarc_mcp_委任は検索専用。
 
 ### OAuthクライアントを接続する
+
+認証情報なしの 401 では、直下配備を含めて `WWW-Authenticate` の Bearer チャレンジから `error` を省きます。無効・期限切れのトークンに対しては `error="invalid_token"` を返します。サブパス配備の REST では、検索や文書の 401 応答に `resource_metadata` がなくても次の手順で基点から検出できます。
 
 1. クライアントが管理する公開HTTPS URLに次の形式のJSONを置きます。`client_id` はその文書のURL、`redirect_uris` はクライアントが受け取るコールバックの完全なURLです。開発用のループバックHTTPコールバックにも対応します。
 
@@ -229,7 +233,7 @@ OAuth は公開オリジンの /oauth/authorize、/oauth/token、/oauth/revoke �
 }
 ```
 
-2. 対象の `/.well-known/oauth-protected-resource/api/v1/external` または `/.well-known/oauth-protected-resource/api/v1/mcp` を取得します。返された `authorization_servers` のオリジンで `/.well-known/oauth-authorization-server` を取得すると、認可・トークン・失効の各URLが分かります。
+2. MCP は 401 の `resource_metadata`、REST はリソース基点のパスを `/.well-known/oauth-protected-resource` に続けた URL からメタデータを取得します。`authorization_servers` の発行者 URL も、オリジンとパスの間に `/.well-known/oauth-authorization-server` を挿入して認可・トークン・失効の各 URL を調べます。[3経路の具体例と REST の注意点](public-url.md#oauth-と検出)を参照してください。
 3. 認可URLをブラウザで開きます。`response_type=code`、上記の `client_id`、登録した `redirect_uri`、対象の完全な `resource`、`scope`、`state`、PKCEの `code_challenge` と `code_challenge_method=S256` を渡します。利用者がログインし、対象の種類とUUIDを指定して権限を確認するとコールバックに戻ります。
 4. クライアントが `state` と `iss` を照合し、トークンURLにフォーム形式で `grant_type=authorization_code`、`code`、`client_id`、`redirect_uri`、`resource`、元の `code_verifier` を送ります。認可コードの有効期間は5分、アクセストークンは最長15分です。更新時は応答の新しい更新トークンを保存してください。クライアントの接続を解除するときは失効URLに `client_id` と `token` を送ります。
 
@@ -318,7 +322,7 @@ MCPでは `hops` が不正な場合、JSON-RPCエラー `-32602` が返ります
 
 `GET /handles/{h}` は `{handle,expires_at,document:{key,revision,kind,title,id?,summary?,description?,snippet?}}` を返します。同じ `include` が使えます。`expires_at` は利用後の期限（Unix秒）です。MCPでは `get_handle` を使います。
 
-SSDF v9〜v15 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
+SSDF v9〜v15 では任意の `metadata.links` に著者が登録した `{href,label?}` の配列を保存します。文書URIには sarcdoc:UUID と任意のアンカー、または絶対HTTPSの閲覧URLを使います。現在の公開オリジンと配置パスで一意に解決できる閲覧URLが一覧に現れます。明示リンクだけを変更する場合は PATCH /documents/{h} に request_id、base_revision、links を送ります。空配列でクリアし、省略で保持します。body.metadata.links と links の同時指定は400です。
 
 たとえば、Pageの付与タグから別のPageを開くには、次の順に呼び出します。各要求に同じ読み取り用Bearerトークンを付けます。
 

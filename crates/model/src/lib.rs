@@ -9,6 +9,22 @@ pub use library::{
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+/// A non-root public mount, checked *before* URL parsing removes dot
+/// segments. The root has no mount and is represented separately by "".
+pub fn valid_public_path(path: &str) -> bool {
+  let Some(path) = path.strip_prefix('/') else {
+    return false;
+  };
+  path.split('/').enumerate().all(|(i, segment)| {
+    !matches!(segment, "" | "." | "..")
+      && !(i == 0 && segment == ".well-known")
+      && segment.bytes().all(|byte| {
+        byte.is_ascii_alphanumeric()
+          || matches!(byte, b'-' | b'.' | b'_' | b'~')
+      })
+  })
+}
+
 #[derive(
   Clone, Debug, PartialEq, Eq, Serialize, Deserialize,
 )]

@@ -7,7 +7,7 @@ import { book, createPath, editPath, wire } from './editor-library.ts'
 
 const key = (n: number) => Buffer.from([0, 0, 0, 0, 0, 0, 0, n]).toString('base64url')
 export { key as imageNodeKey }
-const headers = (Origin: string) => ({ Origin, 'X-SousARC-CSRF': '1' })
+const headers = (base: string) => ({ Origin: new URL(base).origin, 'X-SousARC-CSRF': '1' })
 
 // A translucent 2 × 2048 portrait, or a tiny opaque PNG with a private
 // ancillary chunk to control the original size independently of compression.
@@ -84,21 +84,21 @@ function documentBody(image_key: string): EditableBody {
   }
 }
 
-export async function saveImageDocument(page: Page, origin: string, body: EditableBody, previous?: SaveReceipt) {
+export async function saveImageDocument(page: Page, base: string, body: EditableBody, previous?: SaveReceipt) {
   const bindings = await wire()
   const command = previous ? { base_revision: previous.revision } : { parent_key: book.key, title: '図録', id: null }
-  const response = await page.request.post(origin + (previous ? editPath(previous.entry.key) : createPath), {
-    headers: { ...headers(origin), 'Content-Type': 'application/msgpack' },
+  const response = await page.request.post(base + (previous ? editPath(previous.entry.key) : createPath), {
+    headers: { ...headers(base), 'Content-Type': 'application/msgpack' },
     data: Buffer.from(bindings.encode_write(previous ? 'update' : 'create', { ...command, body, request_id: randomUUID() })),
   })
   expect(response.status()).toBe(200)
   return bindings.decode('saveReceipt', await response.body()) as SaveReceipt
 }
 
-export async function seedImageDocument(page: Page, origin: string, paddedSize?: number) {
+export async function seedImageDocument(page: Page, base: string, paddedSize?: number) {
   const bytes = png(paddedSize)
-  const upload = await page.request.post(origin + '/api/v1/images', {
-    headers: headers(origin),
+  const upload = await page.request.post(base + '/api/v1/images', {
+    headers: headers(base),
     multipart: {
       request_id: randomUUID(), id: 'portrait', display_name: '縦長', description: '',
       file: { name: 'portrait.png', mimeType: 'image/png', buffer: bytes },
@@ -107,6 +107,6 @@ export async function seedImageDocument(page: Page, origin: string, paddedSize?:
   expect(upload.status()).toBe(201)
   const image = await upload.json() as AccountImage
   const body = documentBody(image.key)
-  const saved = await saveImageDocument(page, origin, body)
+  const saved = await saveImageDocument(page, base, body)
   return { image, bytes, body, saved }
 }

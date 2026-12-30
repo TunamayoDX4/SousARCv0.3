@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
 import type { EditableBody, Entry } from './types.ts'
 
@@ -45,8 +46,8 @@ export type PreviewRequest = {
 export type Applied = { entry: Entry; changed: string[]; count: number }
 export type ApplyRequest = { plan_id: string; request_id: string }
 
-const downloads = '/api/v1/document-downloads'
-const uploads = '/api/v1/document-uploads'
+const downloads = '/document-downloads'
+const uploads = '/document-uploads'
 const uploadPath = (id: string) => uploads + '/' + encodeURIComponent(id)
 
 class TransferError extends ReaderHttpError {
@@ -86,7 +87,7 @@ export function transferProblem(error: unknown) {
 
 async function request(path: string, signal?: AbortSignal, input?: object) {
   const binary = input instanceof File
-  const response = await fetch(path, {
+  const response = await fetch(apiPath(path), {
     credentials: 'same-origin', cache: 'no-store', signal,
     ...(input && {
       method: 'POST', body: binary ? input : JSON.stringify(input),

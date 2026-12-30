@@ -28,10 +28,19 @@ test('reader and SSDF destinations round trip with or without an anchor', () => 
     assert.equal(documentUrl(path, origin, anchor), url + suffix)
     assert.equal(internalHref(key, anchor), 'sarcdoc:' + key + suffix)
     assert.deepEqual(parseLinkSource(url + suffix, origin), { kind: 'address', path, anchor })
+    const implicitRoot = origin + '?read=' + encodeURIComponent(path)
+    assert.deepEqual(parseLinkSource(implicitRoot + suffix, origin), { kind: 'address', path, anchor })
     assert.deepEqual(parseLinkSource('sarcdoc:' + key + suffix, origin), { kind: 'document', key, anchor })
   }
   for (const href of [url.replace(':1443', ''), url.replace('https:', 'http:'), url.replace('/?', '/app?'),
     'https://example.org/?read=another%2Fbook#' + section, origin + '/?q=1#part', 'HTTP://other.test/']) {
+    assert.deepEqual(parseLinkSource(href, origin), { kind: 'external', href })
+  }
+})
+
+test('literal traversal and redundant slashes never identify the reader root', () => {
+  for (const other of ['//', '/other/../', '/%2e/', '/./']) {
+    const href = origin + other + '?read=' + encodeURIComponent(path)
     assert.deepEqual(parseLinkSource(href, origin), { kind: 'external', href })
   }
 })

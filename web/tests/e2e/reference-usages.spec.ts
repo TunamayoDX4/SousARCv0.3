@@ -17,6 +17,17 @@ async function inspect(page: Page) {
 }
 
 test('長い保存題名を表示だけ短縮し、同じ輸出の10か所を挿入キーで開く', async ({ page, library: _ }) => {
+  await checkUsagePositions(page)
+})
+
+test.describe('指定パス', () => {
+  test.use({ publicPath: '/sousarcv3' })
+  test('参照の取得後も指定した利用箇所が画面内に残る', async ({ page, library: _ }) => {
+    await checkUsagePositions(page)
+  })
+})
+
+async function checkUsagePositions(page: Page) {
   const { destination } = await seedReferences(page, life.key, false)
   const rows = Array.from({ length: 10 }, () => insertion(exportId))
   destination['doc-root'].children = rows
@@ -34,12 +45,14 @@ test('長い保存題名を表示だけ短縮し、同じ輸出の10か所を挿
     const item = modal.getByRole('listitem').filter({ hasText: key })
     await expect(item.locator('strong')).toHaveText('文'.repeat(256) + '…')
     await button(item, '利用箇所を開く').click()
-    await expect(page.locator(`[data-inspection-focus][data-anchor="${key}"]`)).toBeInViewport()
+    const focused = page.locator(`[data-inspection-focus][data-anchor="${key}"]`)
+    await expect(focused).toHaveAttribute('aria-busy', 'false')
+    await expect(focused).toBeInViewport()
     await readerTabList(page).getByRole('tab', { selected: true }).press('Delete')
     await expect(form(page)).toBeVisible()
   }
   expect((await snapshot(page, money.key)).entry.title).toBe(title)
-})
+}
 
 test('輸出候補と利用箇所を独立に送り、解除済みIDを検索して版の変更時に両方を戻す', async ({ page, library: _ }) => {
   const { source, destination } = await seedReferences(page, life.key, false)

@@ -1,5 +1,5 @@
 //! Forward postings keep each authored target and its occurrences. Reverse
-//! postings use the literal document key or a digest of the reader origin and
+//! postings use the literal document key or a digest of the reader base and
 //! address. Moving or renaming a target never requires rewriting its sources.
 
 mod paths;
@@ -9,9 +9,7 @@ use super::{
   Catalog, Document, EntryRow, Namespace, decode, encode,
   visit_index,
 };
-use crate::external::{
-  canonical_key, https_read_path, permits,
-};
+use crate::external::{canonical_key, permits};
 use anyhow::{Context, Result};
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
@@ -20,17 +18,17 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sousarc_model::{Scope, external::ExternalAccess};
 use sousarc_ssdf::{
-  visit_body_link_hrefs, visit_overview_link_hrefs,
+  parse_reader_url, visit_body_link_hrefs,
+  visit_overview_link_hrefs,
 };
 use sousarc_store::{Record, SharedStore};
 use std::collections::{HashMap, HashSet};
-use url::Url;
 use uuid::Uuid;
 
 #[derive(Eq, PartialEq, Hash, Serialize, Deserialize)]
 enum Target {
   Document(Uuid),
-  Reader { origin: String, address: String },
+  Reader { base: String, address: String },
 }
 
 impl Target {
@@ -55,35 +53,36 @@ impl Target {
         anchor,
       ));
     }
-    let authority =
-      href.strip_prefix("https://")?.split_once('/')?.0;
-    let origin =
-      reader_origin(&format!("https://{authority}"))?;
-    let address = https_read_path(href, &origin)?;
-    Some((Self::Reader { origin, address }, None))
+    let (base, address) = parse_reader_url(href)?;
+    Some((Self::Reader { base, address }, None))
   }
 
   fn index_key(&self) -> String {
     match self {
       Self::Document(key) => key.to_string(),
-      Self::Reader { origin, address } => {
-        let mut hash = Sha256::new();
-        hash.update(origin.as_bytes());
-        hash.update([0]);
-        hash.update(address.as_bytes());
-        format!(
-          "url-{}",
-          URL_SAFE_NO_PAD.encode(hash.finalize())
-        )
+      Self::Reader { base, address } => {
+        reader_key(base, address)
       }
     }
   }
 }
 
-fn reader_origin(url: &str) -> Option<String> {
-  let url = Url::parse(url).ok()?;
-  (url.scheme() == "https")
-    .then(|| url.origin().ascii_serialization())
+// Direct lookups and the multihop trie hash the same base, separator
+// and decoded address. The trie extends the hash one segment at a time.
+fn reader_hash(base: &str) -> Sha256 {
+  Sha256::new()
+    .chain_update(base.as_bytes())
+    .chain_update([0])
+}
+
+fn reader_key(base: &str, address: &str) -> String {
+  posting_key(
+    reader_hash(base).chain_update(address.as_bytes()),
+  )
+}
+
+fn posting_key(hash: Sha256) -> String {
+  format!("url-{}", URL_SAFE_NO_PAD.encode(hash.finalize()))
 }
 
 #[derive(Serialize)]
@@ -281,7 +280,7 @@ pub(crate) struct LinkTraversal<'a> {
   catalog: &'a Catalog,
   access: &'a ExternalAccess,
   incoming: bool,
-  origin: Option<String>,
+  public_base: String,
   // A direct request resolves only the reader paths in its single posting
   // list. Traversals lazily build the reusable lookup on first reader use.
   multihop: bool,
@@ -303,7 +302,7 @@ impl<'a> LinkTraversal<'a> {
       catalog,
       access,
       incoming,
-      origin: reader_origin(&access.public_origin),
+      public_base: access.public_base(),
       multihop: true,
       paths: None,
       resolved: HashMap::new(),
@@ -340,38 +339,27 @@ impl<'a> LinkTraversal<'a> {
     let mut found = HashSet::new();
     let (catalog, access, owner) =
       (self.catalog, self.access, self.owner);
-    let mut targets = vec![key.to_string()];
-    if let Some(origin) = self.origin.as_deref() {
-      let reader = if self.multihop {
-        self
-          .paths
-          .get_or_insert_with(|| {
-            ReaderPaths::build(
-              catalog,
-              &access.user.id,
-              origin,
-              true,
-            )
-          })
-          .reverse(key)
-      } else {
-        reader_address(catalog, &access.user.id, row)
-          .filter(|address| {
-            catalog
-              .at_address(&access.user.id, address)
-              .is_some_and(|(id, _)| id == key)
-          })
-          .map(|address| {
-            Target::Reader {
-              origin: origin.to_owned(),
-              address,
-            }
-            .index_key()
-          })
-      };
-      targets.extend(reader);
-    }
-    for id in targets {
+    let reader = if self.multihop {
+      self
+        .paths
+        .get_or_insert_with(|| {
+          ReaderPaths::build(
+            catalog,
+            &access.user.id,
+            Some(&self.public_base),
+          )
+        })
+        .reverse(key)
+    } else {
+      reader_address(catalog, &access.user.id, row)
+        .filter(|address| {
+          catalog
+            .at_address(&access.user.id, address)
+            .is_some_and(|(id, _)| id == key)
+        })
+        .map(|address| reader_key(&self.public_base, &address))
+    };
+    for id in std::iter::once(key.to_string()).chain(reader) {
       for ns in [Namespace::Owner(owner), Namespace::Global] {
         visit_index(
           self.store,
@@ -419,18 +407,12 @@ impl<'a> LinkTraversal<'a> {
         Target::Document(id) => {
           found.insert(id);
         }
-        Target::Reader {
-          origin: stored,
-          address,
-        } if Some(&stored) == self.origin.as_ref() => {
+        Target::Reader { base, address }
+          if base == self.public_base =>
+        {
           if self.multihop {
             let paths = self.paths.get_or_insert_with(|| {
-              ReaderPaths::build(
-                catalog,
-                &access.user.id,
-                &stored,
-                false,
-              )
+              ReaderPaths::build(catalog, &access.user.id, None)
             });
             let id =
               self.resolved.entry(address).or_insert_with_key(

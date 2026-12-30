@@ -1,3 +1,4 @@
+import { storageName } from '../publicPath.ts'
 import type { CollectionLayout, CollectionSort } from './collectionTypes.ts'
 
 export const collectionLayouts = { list: '一覧', small: '小カード', large: '大カード' } satisfies Record<CollectionLayout, string>
@@ -19,7 +20,7 @@ export function validCollectionDisplay(value: unknown): value is CollectionDispl
     && isCollectionLayout(value.layout) && isCollectionSort(value.sort)
 }
 
-export const collectionPreferenceKey = (owner: string) => `sousarc.reader.collection.v1:${owner}`
+export const collectionPreferenceKey = (owner: string) => storageName(`sousarc.reader.collection.v1:${owner}`)
 
 export function readCollectionDisplay(owner: string): CollectionDisplay | undefined {
   try {

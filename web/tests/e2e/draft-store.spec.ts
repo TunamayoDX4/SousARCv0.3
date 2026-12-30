@@ -11,23 +11,45 @@ declare global {
 }
 
 const origin = 'https://drafts.test'
-const module = stripTypeScriptTypes(readFileSync(new URL('../../src/editor/draftStore.ts', import.meta.url), 'utf8'))
+const modules = new Map(['/editor/draftStore.ts', '/publicPath.ts'].map(path => [
+  path, stripTypeScriptTypes(readFileSync(new URL('../../src' + path, import.meta.url), 'utf8')),
+]))
 
 test.beforeEach(async ({ context }) => {
   await context.route(origin + '/**', async route => {
-    if (new URL(route.request().url()).pathname === '/draft.js') {
-      await route.fulfill({ contentType: 'text/javascript', body: module })
+    const source = modules.get(new URL(route.request().url()).pathname)
+    if (source !== undefined) {
+      await route.fulfill({ contentType: 'text/javascript', body: source })
     } else {
       await route.fulfill({ contentType: 'text/html', body:
-        '<script type="module">import * as api from "/draft.js"; window.draftApi = api;</script>' })
+        '<script type="module">import * as api from "/editor/draftStore.ts"; window.draftApi = api;</script>' })
     }
   })
 })
 
-async function open(page: Page, owner: string) {
-  await page.goto(origin)
+async function open(page: Page, owner: string, entry = '/') {
+  await page.goto(origin + entry)
   await page.evaluate(async owner => { window.store = await window.draftApi.openDraftStore(owner) }, owner)
 }
+
+test('同じオリジンの直下と指定パスで下書きの復元と消去を分ける', async ({ page }) => {
+  const entries = ['/', '/sousarcv3/', '/apps/arc/']
+  for (const entry of entries) {
+    await open(page, 'alice', entry)
+    expect(await page.evaluate(() => window.store.candidates('doc'))).toEqual([])
+    await page.evaluate(async entry => {
+      await window.draftApi.setAuthenticatedDraftOwner('alice')
+      await window.store.write('editor', 'doc', entry)
+    }, entry)
+  }
+  for (const entry of entries) {
+    await open(page, 'alice', entry)
+    // 別の入口から移動するとタブ ID が新しくなるため、復元候補を使う。
+    const drafts = await page.evaluate(() => window.store.candidates<string>('doc'))
+    expect(drafts.map(draft => draft.value)).toEqual([entry])
+    await page.evaluate(() => window.draftApi.forgetOwnerDrafts('alice'))
+  }
+})
 
 test('同じ文書を独立したタブで変更し、再読み込みと候補一覧から各下書きを復元できる', async ({ page, context }) => {
   await open(page, 'alice')

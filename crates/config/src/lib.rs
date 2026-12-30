@@ -36,6 +36,9 @@ pub struct Inspection {
   pub listen: SocketAddr,
   pub authority_url: Option<url::Url>,
   pub public_origin: Option<url::Url>,
+  /// Always present for Authority. Content may serve the origin
+  /// root without knowing which public host is in front of it.
+  pub public_url: Option<PublicUrl>,
   pub search_dictionary: Option<PathBuf>,
   /// Fully qualified setting names and paths in the TOML.
   pub tls: Vec<(&'static str, PathBuf)>,
@@ -48,6 +51,7 @@ pub struct Inspection {
 
 mod auth;
 mod images;
+mod public_url;
 mod server;
 
 pub use auth::{
@@ -58,6 +62,7 @@ pub use images::{
   IMAGE_REQUEST_OVERHEAD, ImageConfig, StorageConfig,
   default_max_upload_bytes, image_request_limit,
 };
+pub use public_url::{PublicUrl, valid_dns_name};
 pub use server::{
   Authority, AuthorityFile, ContentFile, Storage,
   authority_origin, database_failure, image_failure, validate,

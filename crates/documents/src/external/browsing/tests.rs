@@ -38,6 +38,7 @@ fn grant() -> ExternalAccess {
     write: false,
     expires_at: u64::MAX,
     public_origin: "https://reader.example".into(),
+    public_path: String::new(),
     checks: vec![
       ("account/guard".into(), None),
       ("pat/guard".into(), None),
@@ -160,6 +161,83 @@ fn validates_both_config_limits() {
   assert_eq!(
     (defaults.idle.get(), defaults.max.get()),
     (86400, 604800)
+  );
+}
+
+#[tokio::test]
+async fn sessions_and_reader_destinations_are_bound_to_the_mount()
+ {
+  let (_dir, store) = fjall();
+  let mut root = grant();
+  root.grant_id = "pat-grant".into();
+  seed_sprites(&store, &root.user, LIMIT).await.unwrap();
+  let app = external_read_router(store, LIMIT, None);
+  let root_code = start(&app, &root).await;
+  let access = authority(&root);
+  assert_eq!(
+    scope(&access).unwrap().1,
+    format!(
+      "browse/pat/{}/84074569e2655aaadd483c1a4560e7d47ba291d3f3895765d61016f777b0630b/",
+      access.owner
+    )
+  );
+  let mut mounted = root.clone();
+  mounted.public_path = "/apps/arc".into();
+  assert_eq!(
+    ok(&app, &mounted, "GET", "/sessions", None).await["sessions"],
+    json!([])
+  );
+  assert_eq!(
+    call(
+      &app,
+      &mounted,
+      "GET",
+      &format!("/sessions/{root_code}"),
+      None
+    )
+    .await
+    .0,
+    StatusCode::NOT_FOUND
+  );
+  let path =
+    format!("/sessions/{}", start(&app, &mounted).await);
+  let cursor = format!("{path}/cursor");
+  let open = |base: &str| {
+    let url = format!(
+      "{base}/?read=pat-owner/sousarc/sprites-ideas/sprites-life"
+    );
+    Some(json!({"action":"open", "base_revision":0, "url":url}))
+  };
+  assert_eq!(
+    call(
+      &app,
+      &mounted,
+      "PATCH",
+      &cursor,
+      open(&root.public_base())
+    )
+    .await
+    .0,
+    StatusCode::BAD_REQUEST
+  );
+  let opened = ok(
+    &app,
+    &mounted,
+    "PATCH",
+    &cursor,
+    open(&mounted.public_base()),
+  )
+  .await;
+  assert_eq!(opened["current"]["key"], CHILD);
+  mounted.public_path = "/apps/other".into();
+  assert_eq!(
+    call(&app, &mounted, "GET", &path, None).await.0,
+    StatusCode::NOT_FOUND
+  );
+  assert_eq!(
+    ok(&app, &root, "GET", "/sessions", None).await["sessions"]
+      [0]["session_code"],
+    root_code
   );
 }
 

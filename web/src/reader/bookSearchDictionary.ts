@@ -1,5 +1,5 @@
 import init, { loadDictionaryFromBytes, Tokenizer } from 'lindera-wasm'
-import { fetchSearch, readLimited, searchPath } from './bookSearchHttp.ts'
+import { fetchSearch, readLimited } from './bookSearchHttp.ts'
 import type { SearchCapabilities } from './searchTypes.ts'
 
 export type SearchDictionary = NonNullable<SearchCapabilities['dictionary']>
@@ -17,7 +17,7 @@ const dictionaryFiles = [
 ] as const
 const dictionaryLimit = 64 * 1024 * 1024
 
-export async function loadAnalyzer({ name, fingerprint }: SearchDictionary) {
+export async function loadAnalyzer({ name, fingerprint }: SearchDictionary, searchPath: string) {
   await init()
   const path = `${searchPath}/dictionary/${fingerprint}`
   const accept = 'application/octet-stream'

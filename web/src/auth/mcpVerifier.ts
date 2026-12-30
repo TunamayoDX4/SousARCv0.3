@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { bearerToken, isImageType, isObject, jsonObject, parseJson, readVerifierSession, redactBearer, responseContentType, responseStatus, verifierFetch, type VerifierSession } from './verifierTransport.ts'
 
 const versions = ['2025-11-25', '2025-06-18'] as const
@@ -68,7 +69,7 @@ async function post(method: Operation, token: string, signal: AbortSignal, versi
     Authorization: 'Bearer ' + token, Accept: 'application/json, text/event-stream', 'Content-Type': 'application/json',
   }
   if (version) headers['MCP-Protocol-Version'] = version
-  const response = await verifierFetch('/api/v1/mcp', {
+  const response = await verifierFetch(apiPath('/mcp'), {
     method: 'POST', headers, signal, body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
   })
   signal.throwIfAborted()

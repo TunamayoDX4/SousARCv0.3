@@ -1,4 +1,5 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { apiPath } from '../publicPath.ts'
 import { WindowWidget } from '../widgets/WindowWidget.tsx'
 import { owningBook } from '../reader/documentMenu.ts'
 import type { Entry, Tree } from '../reader/types.ts'
@@ -42,7 +43,7 @@ type TagSearchRequest = { query: string; workshop: string; entryKey: string }
 type TagSearchResult = { hits: { entry: { key: string }; score: number }[]; incomplete: boolean }
 
 async function searchTags({ query, workshop, entryKey }: TagSearchRequest, signal: AbortSignal): Promise<TagSearchResult> {
-  const response = await fetch('/api/v1/search', {
+  const response = await fetch(apiPath('/search'), {
     method: 'QUERY', credentials: 'same-origin', cache: 'no-store',
     headers: { Accept: 'application/json', 'Content-Type': 'application/json', 'X-SousARC-CSRF': '1' },
     body: JSON.stringify({

@@ -1,7 +1,7 @@
 use crate::{
   AuthConfig, IMAGE_REQUEST_OVERHEAD, ImageConfig, Inspection,
-  Limits, default_max_upload_bytes, image_request_limit,
-  valid_env_name,
+  Limits, PublicUrl, default_max_upload_bytes,
+  image_request_limit, valid_env_name,
 };
 use serde::Deserialize;
 use sousarc_layout::{Layout, Role};
@@ -107,6 +107,7 @@ impl Default for DocumentLimits {
 #[derive(Deserialize)]
 pub struct Content {
   pub listen: SocketAddr,
+  pub public_url: Option<String>,
   pub cert: PathBuf,
   pub key: PathBuf,
   pub authority_url: String,
@@ -202,6 +203,12 @@ impl ContentFile {
       listen: cfg.listen,
       authority_url: Some(origin),
       public_origin: None,
+      public_url: cfg
+        .public_url
+        .as_deref()
+        .map(PublicUrl::parse)
+        .transpose()
+        .map_err(|error| error.with_config(file))?,
       search_dictionary: cfg.search_dictionary.clone(),
       tls,
       environment: BTreeMap::new(),
@@ -213,31 +220,28 @@ pub fn authority_origin(
   file: &Path,
   authority_url: &str,
 ) -> Result<url::Url, StartupError> {
-  let authority_url_error = |cause| {
+  let cause = match crate::public_url::https_endpoint(
+    authority_url,
+  ) {
+    Some((origin, "" | "/")) if origin.port() != Some(0) => {
+      return Ok(origin);
+    }
+    Some((_, "" | "/")) => {
+      "HTTPS の接続先ポートに 0 は指定できません。ポートを省略するか、1〜65535 を指定してください。"
+    }
+    _ => {
+      "パス、クエリ、フラグメント、資格情報のない HTTPS オリジンが必要です。"
+    }
+  };
+  Err(
     StartupError::new(
       "権威サーバーの接続先確認",
       cause,
       "https://authority.example:8443 のように、HTTPS のホストと必要に応じてポートを指定してください。",
     )
     .with_config(file)
-    .with_setting("content.authority_url")
-  };
-  let origin =
-    url::Url::parse(authority_url).map_err(|_| {
-      authority_url_error("URL の形式が正しくありません。")
-    })?;
-  if origin.scheme() != "https"
-    || origin.path() != "/"
-    || origin.query().is_some()
-    || origin.fragment().is_some()
-    || !origin.username().is_empty()
-    || origin.password().is_some()
-  {
-    return Err(authority_url_error(
-      "パス、クエリ、フラグメント、資格情報のない HTTPS オリジンが必要です。",
-    ));
-  }
-  Ok(origin)
+    .with_setting("content.authority_url"),
+  )
 }
 
 impl Authority {
@@ -428,6 +432,10 @@ impl AuthorityFile {
       },
       listen: cfg.listen,
       authority_url: None,
+      public_url: Some(PublicUrl::new(
+        public_origin.clone(),
+        self.auth.public_path.as_deref().unwrap_or_default(),
+      )),
       public_origin: Some(public_origin),
       search_dictionary: cfg.search_dictionary.clone(),
       tls,

@@ -11,6 +11,7 @@ use toml_edit::{DocumentMut, Item, Value};
 pub(super) enum Rule {
   Text,
   Url,
+  PublicPath,
   FilePath,
   Environment,
   Number(&'static str, RangeInclusive<i64>),
@@ -26,10 +27,14 @@ impl Rule {
     )
   }
 
-  fn kind(&self) -> Kind {
+  fn kind(&self, presence: &Presence) -> Kind {
     match self {
-      Self::Text | Self::FilePath => Kind::Text,
-      Self::Url => Kind::Url,
+      Self::Text | Self::FilePath | Self::PublicPath => {
+        Kind::Text
+      }
+      Self::Url => Kind::Url {
+        optional: matches!(presence, Optional),
+      },
       Self::Environment => Kind::Environment,
       Self::Number(unit, _) => Kind::Number(unit),
       Self::Boolean => Kind::Boolean,
@@ -42,6 +47,7 @@ impl Rule {
     match self {
       Self::Text
       | Self::Url
+      | Self::PublicPath
       | Self::FilePath
       | Self::Environment
       | Self::Choice(_) => item.as_str().map(str::to_owned),
@@ -69,6 +75,11 @@ impl Rule {
         Some(Value::from(input))
       }
       Self::Url if InputPolicy::Url.confirmable(input) => {
+        Some(Value::from(input))
+      }
+      Self::PublicPath
+        if sousarc_model::valid_public_path(input) =>
+      {
         Some(Value::from(input))
       }
       Self::FilePath
@@ -181,7 +192,7 @@ impl Spec {
       label: self.label.clone(),
       key: self.path.name(),
       hint: self.hint,
-      kind: self.rule.kind(),
+      kind: self.rule.kind(&self.presence),
       state,
       value,
     }
@@ -299,7 +310,15 @@ pub(super) fn connection(role: Role) -> Vec<Spec> {
         "content.authority_url",
         Rule::Url,
         Required("https://localhost:9443"),
-        "権威サーバーの HTTPS オリジンを指定します。",
+        "内部接続用の HTTPS オリジンです。公開用の配置パスは付けません。",
+      ),
+      Spec::new(
+        "公開",
+        "公開 URL",
+        "content.public_url",
+        Rule::Url,
+        Optional,
+        "例 https://example.test/apps/arc/。空欄は直下です。両方を編集中に変更すると、権威側の auth.public_path も更新します。",
       ),
     ],
   };
@@ -375,7 +394,8 @@ pub(super) fn authority(doc: &DocumentMut) -> Vec<Spec> {
     ));
   }
   specs.extend([
-    Spec::new("認証", "公開オリジン", "auth.public_origin", Rule::Url, Required("https://localhost:8443"), "ブラウザーからアクセスする HTTPS オリジンです。末尾のスラッシュは省略します。"),
+    Spec::new("認証", "公開オリジン", "auth.public_origin", Rule::Url, Required("https://localhost:8443"), "ブラウザーからアクセスする HTTPS オリジンです。既定ポートの :443、配置パス、末尾の / は省略します。"),
+    Spec::new("認証", "配置パス", "auth.public_path", Rule::PublicPath, Optional, "配信側の content.public_url のパスに合わせます。例 /apps/arc。末尾の / は付けず、直下では空欄にしてください。"),
     Spec::new("認証", "RP ID", "auth.rp_id", Text, Required("localhost"), "公開オリジンのホスト名または対応する親ドメインを指定します。"),
     Spec::new("メール配送", "メール配送", "auth.email_delivery_enabled", Boolean, default_value(bool::default()), "メール確認を使用する場合に有効にします。"),
   ]);

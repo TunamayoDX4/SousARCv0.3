@@ -120,6 +120,27 @@ impl BrowserTest {
       )
       .unwrap();
   }
+
+  // Reuse the same account, sessions and persisted grants after a move.
+  fn mounted(&self, path: &str) -> Self {
+    let config = serde_json::from_value(json!({
+      "public_origin": ORIGIN, "public_path": path, "rp_id": "localhost"
+    })).unwrap();
+    let auth =
+      Auth::new(self.auth.0.store.clone(), config).unwrap();
+    Self {
+      app: build(OAuth {
+        auth: auth.clone(),
+        clients: self.clients.clone(),
+        consents: Arc::default(),
+      }),
+      auth,
+      clients: self.clients.clone(),
+      cookie: self.cookie.clone(),
+      second_cookie: self.second_cookie.clone(),
+      _db: None,
+    }
+  }
   fn authorize_uri(&self) -> String {
     self.authorize_uri_for(
       RESOURCE,
@@ -231,7 +252,7 @@ impl BrowserTest {
     );
     let params: std::collections::HashMap<_, _> =
       callback.query_pairs().collect();
-    assert_eq!(params["iss"], ORIGIN);
+    assert_eq!(params["iss"], self.auth.public_base());
     assert_eq!(params["state"], "s/&");
     assert_eq!(params["app"], "test");
     params["code"].to_string()
@@ -452,6 +473,211 @@ async fn metadata_login_consent_and_session_binding() {
 }
 
 #[tokio::test]
+async fn mounted_discovery_login_and_consent() {
+  let root = BrowserTest::new().await;
+  let f = root.mounted("/apps/arc");
+  let issuer = format!("{ORIGIN}/apps/arc");
+  let (status, body) = f
+    .call(
+      "/.well-known/oauth-authorization-server",
+      None,
+      None,
+      None,
+    )
+    .await;
+  assert_eq!(status, 200);
+  let meta: Value = serde_json::from_str(&body).unwrap();
+  assert_eq!(meta["issuer"], issuer);
+  for (key, endpoint) in [
+    ("authorization_endpoint", "authorize"),
+    ("token_endpoint", "token"),
+    ("revocation_endpoint", "revoke"),
+  ] {
+    assert_eq!(meta[key], format!("{issuer}/oauth/{endpoint}"));
+  }
+  for path in [REST, MCP] {
+    let (_, body) = f
+      .call(
+        &format!("/.well-known/oauth-protected-resource{path}"),
+        None,
+        None,
+        None,
+      )
+      .await;
+    let resource: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(resource["resource"], format!("{issuer}{path}"));
+    assert_eq!(
+      resource["authorization_servers"],
+      json!([issuer])
+    );
+  }
+  let uri =
+    f.authorize_uri_for(&format!("{issuer}{MCP}"), Some(READ));
+  let (_, login) = f.call(&uri, None, None, None).await;
+  let return_to = format!("/apps/arc{uri}");
+  assert_eq!(
+    between(&login, "href=\"", "\""),
+    format!(
+      "/apps/arc/?{}",
+      form(&[("oauth_return", &return_to)])
+    )
+  );
+  assert!(login.contains(&format!(
+    r#"href="{}""#,
+    return_to.replace('&', "&amp;")
+  )));
+
+  let (_, page) =
+    f.call(&uri, None, Some(&f.cookie), None).await;
+  assert!(
+    page.contains(r#"action="/apps/arc/oauth/authorize""#)
+  );
+  assert!(page.contains("/apps/arc/api/v1/mcp"));
+  let nonce = between(&page, "name=\"consent\" value=\"", "\"");
+  let deny = [("consent", nonce), ("decision", "deny")];
+  assert_eq!(
+    f.call(
+      "/oauth/authorize",
+      Some(&deny),
+      Some(&f.cookie),
+      Some(&issuer)
+    )
+    .await
+    .0,
+    403
+  );
+  let (status, html) = f
+    .call(
+      "/oauth/authorize",
+      Some(&deny),
+      Some(&f.cookie),
+      Some(ORIGIN),
+    )
+    .await;
+  assert_eq!(status, 200);
+  let callback = between(&html, "noreferrer\" href=\"", "\"")
+    .replace("&amp;", "&");
+  assert!(
+    callback
+      .starts_with(&format!("{CALLBACK}&error=access_denied&"))
+  );
+  assert!(
+    Url::parse(&callback)
+      .unwrap()
+      .query_pairs()
+      .any(|(k, v)| k == "iss" && v == issuer)
+  );
+
+  for wrong in [
+    format!("{ORIGIN}{MCP}"),
+    format!("{ORIGIN}/apps/arc2{MCP}"),
+    format!("{ORIGIN}/apps/Arc{MCP}"),
+    format!("{issuer}{MCP}/"),
+    format!("{issuer}{MCP}?extra"),
+    format!("{issuer}{REST}/search"),
+  ] {
+    let bad = f.authorize_uri_for(&wrong, Some(READ));
+    let (status, body) = f.call(&bad, None, None, None).await;
+    assert_eq!(status, 400);
+    assert_eq!(
+      serde_json::from_str::<Value>(&body).unwrap()["error"],
+      "invalid_target"
+    );
+  }
+}
+
+#[tokio::test]
+async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
+ {
+  let root = BrowserTest::new().await;
+  let f = root.mounted("/sousarcv3");
+  let moved = root.mounted("/sousarcv30");
+  let issuer = format!("{ORIGIN}/sousarcv3");
+  assert_eq!(f.auth.public_base(), issuer);
+  let old = root.issue().await;
+  let h = bearer(old["access_token"].as_str().unwrap());
+  assert_eq!(
+    f.auth.oauth_access(&h, REST).await.unwrap_err(),
+    401
+  );
+  for (path, other) in [(MCP, REST), (REST, MCP)] {
+    let target = format!("{issuer}{path}");
+    let uri = f.authorize_uri_for(&target, Some(READ));
+    let (_, page) =
+      f.call(&uri, None, Some(&f.cookie), None).await;
+    let code = f
+      .approve(between(
+        &page,
+        "name=\"consent\" value=\"",
+        "\"",
+      ))
+      .await;
+    let rejected = [
+      (&f, format!("{ORIGIN}{path}"), "invalid_target"),
+      (&f, format!("{issuer}{other}"), "invalid_grant"),
+      (&root, target.clone(), "invalid_target"),
+      (&root, format!("{ORIGIN}{path}"), "invalid_grant"),
+      (
+        &moved,
+        format!("{ORIGIN}/sousarcv30{path}"),
+        "invalid_grant",
+      ),
+    ];
+    for (server, wrong, error) in &rejected {
+      let result = server
+        .exchange(&for_resource(exchange(&code), wrong))
+        .await;
+      assert_eq!(result.1["error"], *error);
+    }
+    let (status, pair) = f
+      .exchange(&for_resource(exchange(&code), &target))
+      .await;
+    assert_eq!(status, 200);
+    let h = bearer(pair["access_token"].as_str().unwrap());
+    let access = f.auth.oauth_access(&h, path).await.unwrap();
+    assert_eq!(access.public_origin, ORIGIN);
+    assert_eq!(access.public_path, "/sousarcv3");
+    assert_eq!(
+      f.auth.oauth_access(&h, other).await.unwrap_err(),
+      401
+    );
+    assert_eq!(
+      root.auth.oauth_access(&h, path).await.unwrap_err(),
+      401
+    );
+    assert_eq!(
+      moved.auth.oauth_access(&h, path).await.unwrap_err(),
+      401
+    );
+    let raw = pair["refresh_token"].as_str().unwrap();
+    for (server, wrong, error) in &rejected {
+      let result = server
+        .exchange(&for_resource(refresh(raw), wrong))
+        .await;
+      assert_eq!(result.1["error"], *error);
+    }
+    let (status, renewed) =
+      f.exchange(&for_resource(refresh(raw), &target)).await;
+    assert_eq!(status, 200);
+    assert!(f.auth.oauth_access(&h, path).await.is_err());
+    let token = renewed["access_token"].as_str().unwrap();
+    let h = bearer(token);
+    assert!(f.auth.oauth_access(&h, path).await.is_ok());
+    let revoke = [("client_id", CLIENT), ("token", token)];
+    assert_eq!(
+      f.call("/oauth/revoke", Some(&revoke), None, None)
+        .await
+        .0,
+      200
+    );
+    assert_eq!(
+      f.auth.oauth_access(&h, path).await.unwrap_err(),
+      401
+    );
+  }
+}
+
+#[tokio::test]
 async fn code_pkce_client_resource_once_and_revocation_guards()
 {
   let f = BrowserTest::new().await;
@@ -477,6 +703,18 @@ async fn code_pkce_client_resource_once_and_revocation_guards()
   let fresh = f.issue().await;
   let h = bearer(fresh["access_token"].as_str().unwrap());
   let access = f.auth.oauth_access(&h, REST).await.unwrap();
+  let spaced = bearer(&format!(
+    " {}",
+    fresh["access_token"].as_str().unwrap()
+  ));
+  assert_eq!(
+    f.auth
+      .oauth_access(&spaced, REST)
+      .await
+      .unwrap()
+      .grant_id,
+    access.grant_id
+  );
   assert!(access.read && access.write && !access.images);
   assert_eq!(access.session_name, None);
   assert_eq!(

@@ -31,6 +31,10 @@ const configDir = (role: Role) => 'etc/sousarc/' + role
 const dataDir = (role: Role) => 'var/lib/sousarc/' + role
 type Backend = 'fjall' | 'postgresql'
 type HarnessOptions = {
+  // As entered in content.public_url. Undefined omits both keys.
+  publicPath?: string
+  // A loopback HTTPS proxy may already own the browser-facing port.
+  publicPort?: number
   emailDelivery?: boolean
   imageStorage?: 'local' | 's3'
   batchExport?: boolean
@@ -191,7 +195,7 @@ export function startHarness(backend: Backend, options: HarnessOptions = {}) {
 
 async function launchHarness(
   backend: Backend,
-  { emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols, batchExport }: HarnessOptions,
+  { publicPath, publicPort, emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols, batchExport }: HarnessOptions,
 ) {
   const images = imageStorageConfig(imageStorage)
   // Use the worktree filesystem so the default deployment permits reflinks.
@@ -290,7 +294,10 @@ async function launchHarness(
     const ports = new Set<number>()
     while (ports.size < 2) ports.add(await availablePort())
     const [authorityPort, webPort] = [...ports]
-    const url = 'https://localhost:' + webPort
+    const contentUrl = 'https://localhost:' + webPort
+    const url = 'https://localhost:' + (publicPort ?? webPort)
+    const mount = publicPath?.replace(/\/$/, '') ?? ''
+    const base = url + mount
     const authority = 'https://localhost:' + authorityPort
     const relationLimit = maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops
     const authorityBody = `[authority]
@@ -306,6 +313,7 @@ driver="${backend}"
 ${backend === 'postgresql' ? 'url_env="SOUSARC_QA_URL"' : ''}
 ${images}[auth]
 public_origin="${url}"
+${mount ? 'public_path=' + JSON.stringify(mount) : ''}
 rp_id="localhost"
 ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
 `
@@ -314,6 +322,7 @@ listen="127.0.0.1:${webPort}"
 cert="tls/web.pem"
 key="tls/web.key"
 authority_url="${authority}"
+${publicPath === undefined ? '' : 'public_url=' + JSON.stringify(url + publicPath)}
 authority_ca="tls/authority-ca.pem"
 client_cert="tls/client.pem"
 client_key="tls/client.key"
@@ -392,7 +401,7 @@ mail_from="sousarc@localhost.test"
       for (let i = 0; i < 480; i++) {
         if (auth.exitCode !== null || content.exitCode !== null) break
         if (
-          (await status(url + '/api/v1/auth/me', webCa).catch(() => 0)) === 401
+          (await status(contentUrl + mount + '/api/v1/auth/me', webCa).catch(() => 0)) === 401
         )
           return
         await delay(125)
@@ -456,7 +465,10 @@ mail_from="sousarc@localhost.test"
       })
     }
     return {
+      // url is the browser origin. base includes the deployment path.
       url,
+      base,
+      contentUrl,
       publicCa: join(certs, 'public-ca.pem'),
       // Watch the current pair only. Normal tests can deliberately restart a server.
       waitForServerExit: () => Promise.race([auth, content].map(async child => {

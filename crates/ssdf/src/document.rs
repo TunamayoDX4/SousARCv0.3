@@ -175,6 +175,14 @@ impl From<HeadingLevel> for u8 {
   }
 }
 
+fn valid_url_chars(target: &str) -> bool {
+  !target.chars().any(|c| {
+    c.is_whitespace()
+      || c.is_control()
+      || matches!(c, '\\' | '\u{feff}')
+  })
+}
+
 pub(crate) fn validate_link(
   target: &str,
 ) -> Result<Option<Uuid>> {
@@ -188,9 +196,7 @@ pub(crate) fn validate_link(
   ensure!(
     (scheme.eq_ignore_ascii_case("http")
       || scheme.eq_ignore_ascii_case("https"))
-      && !target.chars().any(|c| c.is_whitespace()
-        || c.is_control()
-        || matches!(c, '\\' | '\u{feff}')),
+      && valid_url_chars(target),
     "expected an HTTP(S) link"
   );
   ensure!(
@@ -200,35 +206,50 @@ pub(crate) fn validate_link(
   Ok(None)
 }
 
+/// Return the canonical public base (HTTPS origin plus mount, no
+/// trailing slash) and the decoded document address. A stored link
+/// may point at any deployment. Callers resolving it must match the base.
+pub fn parse_reader_url(
+  input: &str,
+) -> Option<(String, String)> {
+  // Inspect the literal path before URL parsing can remove dot
+  // segments, whitespace or backslashes.
+  let (base, _) =
+    input.strip_prefix("https://")?.split_once('?')?;
+  let (authority, path) = base.split_at(base.find('/')?);
+  let mount = path.strip_suffix('/')?;
+  if authority.is_empty()
+    || authority.contains('@')
+    || (!mount.is_empty()
+      && !sousarc_model::valid_public_path(mount))
+    || !valid_url_chars(input)
+  {
+    return None;
+  }
+  let url = url::Url::parse(input).ok()?;
+  let mut query = url.query_pairs();
+  let (name, address) = query.next()?;
+  if url.fragment().is_some()
+    || name != "read"
+    || address.is_empty()
+    || query.next().is_some()
+  {
+    return None;
+  }
+  let mut base = url.origin().ascii_serialization();
+  base.push_str(mount);
+  Some((base, address.into_owned()))
+}
+
 fn validate_explicit_links(
   links: &[DocumentLink],
 ) -> Result<()> {
   for link in links {
-    if validate_link(&link.href)?.is_none() {
-      // Check the URL shape independently of the current public origin.
-      // An imported URL may resolve after moving the document to another site.
-      let (authority, path) = link
-        .href
-        .strip_prefix("https://")
-        .and_then(|href| href.split_once('?'))
-        .and_then(|(base, _)| base.split_once('/'))
-        .context("expected an absolute HTTPS reader URL")?;
-      ensure!(
-        !authority.is_empty()
-          && !authority.contains('@')
-          && path.is_empty(),
-        "expected an absolute HTTPS reader URL"
-      );
-      let url = url::Url::parse(&link.href)?;
-      let mut query = url.query_pairs();
-      ensure!(
-        url.fragment().is_none()
-          && query.next().is_some_and(|(name, path)| name
-            == "read"
-            && !path.is_empty())
-          && query.next().is_none(),
-        "expected a single read address in the HTTPS reader URL"
-      );
+    if let Some(address) = link.href.strip_prefix("sarcdoc:") {
+      internal_address(address)?;
+    } else {
+      parse_reader_url(&link.href)
+        .context("expected an absolute HTTPS reader URL with a single read address")?;
     }
   }
   Ok(())

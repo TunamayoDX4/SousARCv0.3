@@ -1,3 +1,5 @@
+import { storageName } from '../publicPath.ts'
+
 export interface DraftCandidate<T> {
   candidateId: string
   sessionId: string
@@ -30,7 +32,7 @@ const localGenerations = new Map<string, number>()
 function database(): Promise<IDBDatabase> {
   if (connection) return connection
   const opening = new Promise<IDBDatabase>((resolve, reject) => {
-    const request = indexedDB.open('sousarc.editor.drafts', 1)
+    const request = indexedDB.open(storageName('sousarc.editor.drafts'), 1)
     request.onupgradeneeded = () => {
       const db = request.result
       db.createObjectStore('accounts')
@@ -55,7 +57,7 @@ function database(): Promise<IDBDatabase> {
 
 function tabIdentity(): string {
   if (browserTab) return browserTab
-  const key = 'sousarc.editor.browser-tab'
+  const key = storageName('sousarc.editor.browser-tab')
   const navigation = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined
   try {
     // 新しいタブに複製された sessionStorage と、既存タブの再読込を区別する。

@@ -4,7 +4,7 @@
 
 検証に使った wasm-pack は 0.15.2。`wasm-pack --version` で確認し、同じ版を導入する場合は `cargo install wasm-pack --version 0.15.2 --locked` を実行する。
 
-稼働中の環境を更新する場合は、[ビルド・配備・停止・再起動](deploy.md)の手順を使う。
+稼働中の環境を更新する場合は、[ビルド・配備・停止・再起動](deploy.md)の手順を使う。以下の URL は直下配備の例。ドメイン配下の特定のパスで使う場合は、[公開 URL と転送経路](public-url.md)を設定する。
 
 ## SSDF v9 への移行
 

@@ -6,10 +6,11 @@ MCPクライアントでBookを検索するには、閲覧権限のあるアカ�
 
 ブラウザーでSousARCにログインします。ログイン先の公開HTTPSオリジンと、検索するBookのUUIDを確認してください。
 
-以下はローカル環境のBash、`curl`、`jq`を使う例です。`SOUSARC_ORIGIN`は`auth.public_origin`の値に合わせます。公開サーバーがシステムで信頼済みの証明書を使っている場合は、`TLS_ARGS=()`にします。`SOUSARC_BOOK`の例はスプライトのサンプルBookです。
+以下はローカル環境のBash、`curl`、`jq`を使う例です。`SOUSARC_ORIGIN`は`auth.public_origin`の値に合わせます。[指定パスでの公開](public-url.md)では `SOUSARC_PUBLIC_URL` に末尾の / を除いた公開 URL を入れます。Origin ヘッダーには引き続き `SOUSARC_ORIGIN` を使います。公開サーバーがシステムで信頼済みの証明書を使っている場合は、`TLS_ARGS=()`にします。`SOUSARC_BOOK`の例はスプライトのサンプルBookです。
 
 ```bash
 SOUSARC_ORIGIN='https://localhost:8443'
+SOUSARC_PUBLIC_URL="$SOUSARC_ORIGIN"  # 指定例 "$SOUSARC_ORIGIN/sousarcv3"
 SOUSARC_BOOK='01a1cdde-1b0b-7a36-8d65-29143df2e2f1'
 TLS_ARGS=(--cacert .sousarc/dev/etc/sousarc/content/tls/public-ca.pem)
 
@@ -23,7 +24,7 @@ SOUSARC_MCP_TOKEN=$(
       --header 'X-Sousarc-CSRF: 1' \
       --header 'Content-Type: application/json' \
       --data "$(jq -nc --arg book "$SOUSARC_BOOK" '{book:$book}')" \
-      "$SOUSARC_ORIGIN/api/v1/search/delegations" |
+      "$SOUSARC_PUBLIC_URL/api/v1/search/delegations" |
     jq -er '.token'
 )
 unset SOUSARC_SESSION
@@ -42,7 +43,7 @@ sousarc_mcp() {
       --header @- \
       --header 'Content-Type: application/json' \
       --header 'Accept: application/json, text/event-stream' \
-      "$@" "$SOUSARC_ORIGIN/api/v1/mcp"
+      "$@" "$SOUSARC_PUBLIC_URL/api/v1/mcp"
 }
 
 sousarc_mcp --data '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'

@@ -1,3 +1,4 @@
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './http.ts'
 import type { CollectionField, CollectionResponse } from './collectionTypes.ts'
 import type { DocumentBody, DocumentHeader, Entry, Hit, MovePageConflict, MovePageReceipt, Tree, TreeMove, Workshop } from './types.ts'
@@ -41,7 +42,7 @@ export const readerRoutes = {
 
 export function createReaderApi(decode: Decoder, fetcher = fetch) {
   return async function get<K extends Kind>(kind: K, path: string, signal: AbortSignal): Promise<ReaderPayload[K]> {
-    const response = await fetcher('/api/v1' + path, {
+    const response = await fetcher(apiPath(path), {
       credentials: 'same-origin',
       cache: 'no-store',
       headers: { Accept: 'application/msgpack' },
@@ -78,7 +79,7 @@ export async function moveTreeEntry(workshop: string, input: TreeMove): Promise<
   const kind = 'entries' in input ? 'moveEntries' : 'destination_parent_key' in input ? 'movePage' : 'reorder'
   const body = new Uint8Array(await encodeWrite(kind, input))
   const route = readerRoutes[kind](workshop)
-  const response = await fetch('/api/v1' + route, {
+  const response = await fetch(apiPath(route), {
     method: 'POST',
     credentials: 'same-origin',
     cache: 'no-store',

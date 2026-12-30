@@ -198,6 +198,94 @@ fn config_checks_both_original_files_and_can_select_one()
   Ok(())
 }
 
+#[test]
+fn config_compares_normalized_public_urls_without_rewriting_them()
+-> Result<()> {
+  let dir = tempfile::tempdir()?;
+  let a = dir.path().join("authority-server.toml");
+  let c = dir.path().join("content-server.toml");
+  let inspect_pair = |role| {
+    inspect(&Check::Config {
+      path: dir.path().to_owned(),
+      role,
+    })
+  };
+  let authority =
+    AUTHORITY.replace("localhost:8443", "localhost");
+  for (path, url, mismatch) in [
+    ("", "", None),
+    ("", "https://LOCALHOST:443/", None),
+    ("/apps/Arc", "https://LOCALHOST:443/apps/Arc/", None),
+    ("/apps/Arc", "https://localhost/apps/Arc", None),
+    ("/apps/Arc", "", Some("auth.public_path")),
+    (
+      "",
+      "https://localhost/apps/Arc",
+      Some("auth.public_path"),
+    ),
+    (
+      "/apps/Arc",
+      "https://localhost/apps/arc",
+      Some("auth.public_path"),
+    ),
+    (
+      "/apps/Arc",
+      "https://other.test/apps/Arc",
+      Some("auth.public_origin"),
+    ),
+    (
+      "/apps/Arc",
+      "https://localhost:8443/apps/Arc",
+      Some("auth.public_origin"),
+    ),
+  ] {
+    let mut auth = authority.clone();
+    if !path.is_empty() {
+      auth.push_str(&format!("public_path = {path:?}\n"));
+    }
+    let mut content = CONTENT.to_owned();
+    if !url.is_empty() {
+      content.push_str(&format!("public_url = {url:?}\n"));
+    }
+    fs::write(&a, &auth)?;
+    fs::write(&c, &content)?;
+    let report = inspect_pair(None)?;
+    let output = report.lines.join("\n");
+    assert_eq!(
+      report.failures,
+      usize::from(mismatch.is_some()),
+      "{output}"
+    );
+    assert!(output.contains("content.public_url"));
+    assert!(!output.contains("://"));
+    if let Some(key) = mismatch {
+      assert!(
+        output.contains("不一致") && output.contains(key),
+        "{output}"
+      );
+    }
+    assert_eq!(fs::read_to_string(&a)?, auth);
+    assert_eq!(fs::read_to_string(&c)?, content);
+  }
+  for role in Role::ALL {
+    let report = inspect_pair(Some(role))?;
+    assert_eq!(report.failures, 0);
+    assert!(report.lines.iter().any(|line| {
+      line.starts_with("未確認")
+        && line.contains("content.public_url")
+        && line.contains("auth.public_path")
+    }));
+  }
+  // The authority must use the canonical origin even for the default port.
+  fs::write(&a, AUTHORITY.replace(":8443", ":443"))?;
+  let report = inspect_pair(None)?;
+  assert_eq!(report.failures, 1);
+  assert!(
+    report.lines.join("\n").contains("auth.public_origin")
+  );
+  Ok(())
+}
+
 #[cfg(unix)]
 mod signed {
   use super::*;
@@ -488,6 +576,10 @@ mod signed {
       prepare_local_tls(&root, &[role], &cert_dir)?;
       let report = inspect(&Check::Startup { dest: root })?;
       assert_eq!(report.failures, 0);
+      assert!(report.lines.iter().any(|line| {
+        line.starts_with("未確認")
+          && line.contains("content.public_url")
+      }));
       assert!(
         report
           .lines
@@ -495,6 +587,75 @@ mod signed {
           .any(|line| line.starts_with("未確認")
             && line.contains("内部 TLS 証明書"))
       );
+    }
+    Ok(())
+  }
+
+  #[test]
+  fn startup_and_preview_check_public_urls_independently_of_listeners()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let cert_dir = dir.path().join("certs");
+    crate::certs::generate(&cert_dir)?;
+    let root = dir.path().join("deployment");
+    prepare_local_tls(&root, &Role::ALL, &cert_dir)?;
+    let a = Layout::new(&root, Role::Authority).config();
+    let c = Layout::new(&root, Role::Content).config();
+    let authority = format!(
+      "{}public_path = '/apps/arc'\n",
+      AUTHORITY.replace("localhost:8443", "localhost")
+    );
+    fs::write(&a, &authority)?;
+    for (url, failures) in [
+      ("https://LOCALHOST:443/apps/arc/", 0),
+      ("https://localhost/arc", 1),
+      ("https://other.test/apps/arc", 1),
+      ("https://localhost:8443/apps/arc", 1),
+    ] {
+      let content = format!("{CONTENT}public_url = {url:?}\n");
+      fs::write(&c, &content)?;
+      let report =
+        inspect(&Check::Startup { dest: root.clone() })?;
+      assert_eq!(
+        report.failures, failures,
+        "{:?}",
+        report.lines
+      );
+      assert!(
+        report
+          .lines
+          .iter()
+          .any(|line| line.starts_with("未確認")
+            && line.contains("公開ポート 443"))
+      );
+      #[cfg(target_os = "linux")]
+      {
+        let preview = preview_preflight(
+          &root,
+          sousarc_config::validate(
+            Role::Authority,
+            &a,
+            &authority,
+          )?,
+          sousarc_config::validate(
+            Role::Content,
+            &c,
+            &content,
+          )?,
+        )?;
+        assert_eq!(
+          preview.failures, failures,
+          "{:?}",
+          preview.lines
+        );
+        assert_eq!(
+          preview
+            .lines
+            .join("\n")
+            .contains("content.public_url"),
+          failures != 0
+        );
+      }
     }
     Ok(())
   }

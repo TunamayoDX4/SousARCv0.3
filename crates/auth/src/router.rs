@@ -91,17 +91,26 @@ impl From<serde_json::Error> for Error {
 
 pub(crate) type Result<T> = std::result::Result<T, Error>;
 
-pub(crate) fn cookie_hash(
-  headers: &HeaderMap,
-  name: &str,
-) -> Option<String> {
-  let mut values = headers
+fn cookie_values<'a>(
+  headers: &'a HeaderMap,
+  name: &'a str,
+) -> impl Iterator<Item = &'a str> {
+  headers
     .get_all(header::COOKIE)
     .iter()
     .filter_map(|header| header.to_str().ok())
     .flat_map(|value| value.split(';'))
     .filter_map(|pair| pair.trim().split_once('='))
-    .filter_map(|(key, value)| (key == name).then_some(value));
+    .filter_map(move |(key, value)| {
+      (key == name).then_some(value)
+    })
+}
+
+pub(crate) fn cookie_hash(
+  headers: &HeaderMap,
+  name: &str,
+) -> Option<String> {
+  let mut values = cookie_values(headers, name);
   let value = values.next()?;
   (values.next().is_none() && is_token::<32>(value))
     .then(|| hash(value))
@@ -180,13 +189,18 @@ impl<T: DeserializeOwned> FromRequest<Auth> for Post<T> {
 }
 
 impl Auth {
+  /// Distinguish missing credentials from a rejected session in a challenge.
+  pub fn has_session_cookie(headers: &HeaderMap) -> bool {
+    cookie_values(headers, SESSION_COOKIE).next().is_some()
+  }
+
   /// ブラウザーの状態変更に必要なOriginとCSRFの両ヘッダーを各1件照合する。
   pub fn is_same_origin_write(
     &self,
     headers: &HeaderMap,
   ) -> bool {
     only_header(headers, header::ORIGIN)
-      == Some(self.0.origin.as_str())
+      == Some(self.public_origin())
       && only_header(headers, "x-sousarc-csrf") == Some("1")
   }
 }

@@ -19,6 +19,18 @@ const capacity = 16 * 1024 * 1024
 const afterFirst = capacity - Buffer.byteLength(JSON.stringify(first.title)) - Buffer.byteLength(JSON.stringify(first.body))
 const done: ReferenceStep = { results: { ref: { blocks: [body['doc-root']] } }, needed: [] }
 
+test('a worker uses its supplied mount for source reads and version checks', async t => {
+  const paths: string[] = []
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    paths.push(path)
+    return Response.json({ sources: JSON.parse(String(init.body)).check ? [] : [first] })
+  })
+  const sources = new ReferenceSources(undefined, undefined, undefined, '/apps/arc')
+  await sources.read([a], signal)
+  await sources.check(signal)
+  assert.deepEqual(paths, ['/apps/arc/api/v1/reference-sources', '/apps/arc/api/v1/reference-sources'])
+})
+
 test('one visible batch shares sources, resolves transitively and verifies all versions before returning', async t => {
   const requests: unknown[] = []
   const replies = [[first], [second], [], []]

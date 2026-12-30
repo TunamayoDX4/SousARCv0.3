@@ -93,7 +93,7 @@ struct Service {
   max_bytes: usize,
   images: Arc<ImageService>,
   hooks: DocumentHooks,
-  origin: String,
+  public_base: String,
   sessions: Arc<sessions::Sessions>,
   jobs: Semaphore,
   pending: Arc<Semaphore>,
@@ -104,7 +104,7 @@ pub fn transfer_router(
   max_bytes: usize,
   images: Arc<ImageService>,
   hooks: DocumentHooks,
-  origin: String,
+  public_base: String,
 ) -> Router {
   Router::new()
     .route("/document-downloads", post(download::prepare))
@@ -126,7 +126,7 @@ pub fn transfer_router(
       max_bytes,
       images,
       hooks,
-      origin,
+      public_base,
       sessions: Default::default(),
       jobs: Semaphore::new(2),
       pending: Arc::new(Semaphore::new(1024)),

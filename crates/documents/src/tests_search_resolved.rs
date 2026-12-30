@@ -15,6 +15,7 @@ fn session(f: &SearchFixture) -> ExternalAccess {
     session_name: None,
     expires_at: u64::MAX,
     public_origin: "https://example.test".into(),
+    public_path: String::new(),
     checks: vec![("session/revoked".into(), None)],
   }
 }

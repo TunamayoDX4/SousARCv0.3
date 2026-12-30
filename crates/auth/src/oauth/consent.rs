@@ -123,16 +123,18 @@ pub(super) async fn authorize(
   if path == MCP && scopes.write {
     return Err(Error::Scope);
   }
+  let mount = s.auth.public_path();
+  let authorize_path = format!("{mount}/oauth/authorize");
   let browser = match Browser::load(&s.auth, &headers).await {
     Err(Error::Login) => {
       // A Strict session cookie may also be absent on the first cross-site
       // navigation. A same-site Continue link resumes this exact request.
       let return_to = format!(
-        "/oauth/authorize?{}",
+        "{authorize_path}?{}",
         uri.query().ok_or(Error::Request)?
       );
       let home = format!(
-        "/?{}",
+        "{mount}/?{}",
         url::form_urlencoded::Serializer::new(String::new())
           .append_pair("oauth_return", &return_to)
           .finish()
@@ -180,8 +182,8 @@ pub(super) async fn authorize(
   let nonce = token::<32>()?;
   let body = format!(
     r#"<p>アカウント <bdi>{}</bdi> で、次のクライアントにアクセスを許可します。</p>
-<dl><dt>連携先</dt><dd><bdi>{}</bdi></dd><dt>登録済みの戻り先</dt><dd><bdi>{}</bdi></dd><dt>アクセス先</dt><dd>{}</dd><dt>要求された権限</dt><dd>{}{image_text}{batch_text}</dd>{renewal}</dl>
-<form method="post" action="/oauth/authorize">
+<dl><dt>連携先</dt><dd><bdi>{}</bdi></dd><dt>登録済みの戻り先</dt><dd><bdi>{}</bdi></dd><dt>アクセス先</dt><dd>{mount}{path}</dd><dt>要求された権限</dt><dd>{}{image_text}{batch_text}</dd>{renewal}</dl>
+<form method="post" action="{authorize_path}">
 <input type="hidden" name="consent" value="{}">
 <p><label>対象の種類 <select name="kind"><option value="book">Book</option><option value="workshop">Workshop</option></select></label></p>
 <p><label>対象の UUID <input name="key" required maxlength="36" autocomplete="off" spellcheck="false"></label></p>
@@ -190,7 +192,6 @@ pub(super) async fn authorize(
     escape(&browser.account.user.id),
     escape(client_url.as_str()),
     escape(&redirect.origin().ascii_serialization()),
-    path,
     scope_text,
     nonce
   );
@@ -245,7 +246,7 @@ pub(super) async fn decide(
   form: std::result::Result<Form<Decision>, FormRejection>,
 ) -> Result<Response> {
   if only_header(&headers, header::ORIGIN)
-    != Some(&s.auth.0.origin)
+    != Some(s.auth.public_origin())
   {
     return Err(Error::Forbidden);
   }
@@ -348,7 +349,7 @@ pub(super) async fn decide(
   }
   callback
     .query_pairs_mut()
-    .append_pair("iss", &s.auth.0.origin);
+    .append_pair("iss", s.auth.public_base());
   // A CSP form-action 'self' can block an HTTP redirect on the form POST.
   // Finish with a new, script-free document navigation and an accessible link.
   let callback = escape(callback.as_str());

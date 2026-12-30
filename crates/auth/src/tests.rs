@@ -216,6 +216,10 @@ struct Harness {
 
 impl Harness {
   async fn start() -> Self {
+    Self::start_at(None).await
+  }
+
+  async fn start_at(public_path: Option<&str>) -> Self {
     let listener =
       TcpListener::bind("127.0.0.1:0").await.unwrap();
     let port = listener.local_addr().unwrap().port();
@@ -226,7 +230,13 @@ impl Harness {
       }
     });
     let store = Arc::new(MemoryStore::default());
-    let auth = Auth::new(store.clone(), config(port)).unwrap();
+    let mut settings = config(port);
+    settings.public_path = public_path.map(str::to_owned);
+    let auth = Auth::new(store.clone(), settings).unwrap();
+    assert_eq!(
+      auth.public_path(),
+      public_path.unwrap_or_default()
+    );
     Self {
       auth,
       store,
@@ -275,7 +285,8 @@ impl Harness {
     let decoded =
       message.replace("=\r\n", "").replace("=3D", "=");
     let prefix = format!(
-      "{ORIGIN}/#auth=email&flow_id={flow}&email_token="
+      "{ORIGIN}{}/#auth=email&flow_id={flow}&email_token=",
+      self.auth.public_path()
     );
     let token = decoded
       .split_once(&prefix)
@@ -917,7 +928,17 @@ async fn rejected_key_does_not_reserve_indexes_or_block_a_fresh_attempt()
 #[tokio::test]
 async fn passkey_registration_login_addition_and_recovery_replacement()
  {
-  let mut harness = Harness::start().await;
+  passkey_flow(Harness::start().await).await;
+}
+
+#[tokio::test]
+async fn mounted_mail_links_preserve_passkey_and_signature_origin()
+ {
+  passkey_flow(Harness::start_at(Some("/sousarcv3")).await)
+    .await;
+}
+
+async fn passkey_flow(mut harness: Harness) {
   let mut browser = harness.browser();
   let flow = harness
     .register(&mut browser, "mio", "Mio@EXAMPLE.test")

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
+import { storageName } from '../publicPath.ts'
 import {
   AuthError, AuthInputError, ConnectionError, currentUser, post,
   type AuthenticationPurpose, type CreateChallenge, type CreateProof, type CreationPurpose, type GetChallenge, type GetProof,
@@ -264,7 +265,7 @@ export default function Account({ children }: { children: (user: User, controls:
 
   useEffect(() => {
     // 同じブラウザのタブは Cookie を共有する。利用者が変わったら古い本文と進行中の処理も破棄する。
-    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel('sousarc-session') : null
+    const channel = typeof BroadcastChannel === 'function' ? new BroadcastChannel(storageName('sousarc-session')) : null
     sessionChannel.current = channel
     const changed = () => reloadSession(false)
     const expired = () => reloadSession(true)

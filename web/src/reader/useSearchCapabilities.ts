@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { apiPath } from '../publicPath.ts'
 import { ReaderHttpError } from './api.ts'
 import { scopedCapabilities } from './searchSettings.ts'
 import type { SearchCapabilities } from './searchTypes.ts'
@@ -7,7 +8,7 @@ export function useSearchCapabilities(ready: boolean, workshop?: string, book?: 
   const params = new URLSearchParams()
   if (workshop) params.set('workshop', workshop)
   if (book) params.set('book', book)
-  const path = '/api/v1/search/capabilities' + (params.size ? '?' + params : '')
+  const path = apiPath('/search/capabilities') + (params.size ? '?' + params : '')
   const [attempt, setAttempt] = useState(0)
   const [loaded, setLoaded] = useState<{ path: string; attempt: number; value?: SearchCapabilities }>()
   useEffect(() => {

@@ -532,18 +532,14 @@ impl Auth {
   pub async fn oauth_access(
     &self,
     headers: &HeaderMap,
-    resource_path: &str,
+    path: &str,
   ) -> std::result::Result<ExternalAccess, StatusCode> {
     let unauthorized = StatusCode::UNAUTHORIZED;
-    if !matches!(resource_path, REST | MCP) {
+    if !matches!(path, REST | MCP) {
       return Err(unauthorized);
     }
     let raw = only_header(headers, header::AUTHORIZATION)
-      .and_then(|v| v.split_once(' '))
-      .filter(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("Bearer")
-      })
-      .map(|(_, v)| v.trim_start_matches(' '))
+      .and_then(sousarc_model::external::bearer_token)
       .ok_or(unauthorized)?;
     let id = access_id(raw).ok_or(unauthorized)?;
     let grant = load::<Grant>(&self.0.store, grant_key(id))
@@ -552,9 +548,8 @@ impl Auth {
       .ok_or(unauthorized)?;
     let expires = grant.access_expires.min(grant.expires);
     if expires <= now()
-      || (resource_path == MCP && grant.scopes.write)
-      || grant.resource
-        != format!("{}{resource_path}", self.0.origin)
+      || (path == MCP && grant.scopes.write)
+      || resource_path(self, &grant.resource).ok() != Some(path)
       || !matches_hash(&grant.access_hash, raw)
     {
       return Err(unauthorized);
@@ -588,7 +583,8 @@ impl Auth {
       read: grant.scopes.read,
       write: grant.scopes.write,
       expires_at: expires,
-      public_origin: self.0.origin.clone(),
+      public_origin: self.public_origin().into(),
+      public_path: self.public_path().into(),
       checks: guards.checks,
     })
   }

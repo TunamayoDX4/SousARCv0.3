@@ -423,6 +423,23 @@ fn noninteractive_updates_refuse_repairs_before_the_build() {
   let before = fs::read(auth.build_info()).unwrap();
   let compiled = fs::read(p.root().join("compiled")).unwrap();
   let old = fs::read_to_string(auth.config()).unwrap();
+  // An unattended update must reject a one-sided mount before
+  // compiling or trying to repair either service's file.
+  let content = Layout::new(&root, Role::Content).config();
+  let original = fs::read_to_string(&content).unwrap();
+  let mounted = original.replace(
+    "[content]",
+    "[content]\npublic_url = 'https://localhost:8443/apps/arc'",
+  );
+  fs::write(&content, &mounted).unwrap();
+  p.fail(&["update", "--dest", "app"]);
+  assert_eq!(fs::read_to_string(&content).unwrap(), mounted);
+  assert_eq!(fs::read_to_string(auth.config()).unwrap(), old);
+  assert_eq!(
+    fs::read(p.root().join("compiled")).unwrap(),
+    compiled
+  );
+  fs::write(&content, &original).unwrap();
   let bad = old.replace(
     "[auth.api_verifier]",
     "[auth.api_verifier]\nunsupported = 'must-be-reviewed'",

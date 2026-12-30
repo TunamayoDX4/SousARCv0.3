@@ -2,6 +2,8 @@
 
 `cargo xtask verify-external-api`を使うと、配信サーバーの公開入口で、検索結果のハンドルを使って、文書の詳細、有効期限、直属の親と子、本文のエクスポートを確認できます。Markdown・平文・HTML・JSONに加え、`annotated` の既定の本文・色・折りたたみ・画像参照を同じ版のSSDFと照合します。画像本体は取得しません。検証には、対象のBookまたはWorkshopの読み取り権限を持つPAT、または公開入口`/api/v1/external`向けに発行されたOAuthアクセストークンを使います。
 
+[指定パスで公開](public-url.md)している場合、下の例の `--origin https://localhost:8443` を `--public-url https://www.tmdx4-lab.jp/sousarcv3` に置き換えます。末尾に `/api/v1/external` は付けません。`--origin` はパスを含まない直下専用です。オプションはどちらか一つだけを指定してください。
+
 リポジトリのルートで実行します。次のBashの例では、入力したトークンを画面に表示せず、標準入力で渡します。開発用証明書で起動した配信サーバーには、`--ca-cert`で公開向けCAのPEMファイルを指定します。公開CAの証明書を使う場合は、このオプションを省略できます。
 
 ```bash
@@ -17,7 +19,14 @@ unset token
 
 ## Cloudflare経由で検索を確認する
 
-公開ホストの `/api/v1/external/search` に認証なしで `OPTIONS` を送ると、配信サーバーは `204`、`Allow: QUERY, OPTIONS`、`Accept-Query: application/json` を返します。上の検証CLIで同じホストを指定すると、Bearer認証とJSON本文を伴う `QUERY` が検索結果を返すところまで確認できます。Cloudflareでメソッドを制限している場合は、外部検索には `QUERY` と `OPTIONS`、ブラウザー検索の `/api/v1/search` には加えて `GET` と `HEAD` を許可してください。拒否された場合はSecurity Eventsで対象ホスト、パス、メソッドに一致したルールを確認します。[Cloudflareのメソッド制限](https://developers.cloudflare.com/use-cases/solutions/discover-secure-api-endpoints/) · [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)
+公開 URL の末尾に `/api/v1/external/search` を付けて、認証なしで `OPTIONS` を送ります。たとえば3階層に配備した場合は次のようにします。
+
+```bash
+base=https://example.test/apps/Arc-1.2_~/sousarcv3
+curl -i -X OPTIONS "$base/api/v1/external/search"
+```
+
+正常な場合、配信サーバーは `204`、`Allow: QUERY, OPTIONS`、`Accept-Query: application/json` を返します。上の検証 CLI で同じ公開 URL を指定すると、Bearer認証とJSON本文を伴う `QUERY` が検索結果を返すところまで確認できます。Cloudflareでメソッドを制限している場合は、外部検索には `QUERY` と `OPTIONS`、同じ公開 URL 配下にあるブラウザー検索の `/api/v1/search` には加えて `GET` と `HEAD` を許可してください。拒否された場合はSecurity Eventsで対象ホスト、パス、メソッドに一致したルールを確認します。[Cloudflareのメソッド制限](https://developers.cloudflare.com/use-cases/solutions/discover-secure-api-endpoints/) · [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)
 
 ## ブラウザーで複数ホップの結果を確認する
 

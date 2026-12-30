@@ -1,3 +1,5 @@
+import { apiPath } from '../publicPath.ts'
+
 export type User = { key: string; id: string; display_name: string }
 export type Method = 'webauthn' | 'ml-dsa-87'
 export type CreationPurpose = 'register' | 'add' | 'replace'
@@ -96,7 +98,7 @@ export function validApiTokenName(name: string) {
 async function authResponse(path: string, options: RequestInit): Promise<Response> {
   let response: Response
   try {
-    response = await fetch('/api/v1/auth' + path, {
+    response = await fetch(apiPath('/auth' + path), {
       ...options,
       credentials: 'same-origin',
       cache: 'no-store',

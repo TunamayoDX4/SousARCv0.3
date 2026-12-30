@@ -119,6 +119,17 @@ async fn normalized_hops_bind_cursors_and_validate_the_configured_limit()
     related(&app, &grant, &f.book, "hierarchy&limit=1&hops=3")
       .await;
   let cursor = multi["next_cursor"].as_str().unwrap();
+  let mut mounted = grant.clone();
+  mounted.public_path = "/sousarcv3".into();
+  for (hops, value) in [("1", cursor1), ("3", cursor)] {
+    let path = format!(
+      "relations?relation=hierarchy&hops={hops}&limit=1&cursor={value}"
+    );
+    assert_eq!(
+      get(&app, &mounted, &f.book, &path).await.status(),
+      StatusCode::BAD_REQUEST
+    );
+  }
   for (hops, value) in [
     ("1", cursor),
     ("3", cursor1),
@@ -271,6 +282,152 @@ async fn links_follow_shortest_visible_paths_resolve_reader_urls_and_break_cycle
   assert_eq!(
     distances(&reverse, "items"),
     [(f.page.key.as_str(), 1), (f.parent.key.as_str(), 2)]
+  );
+}
+
+#[tokio::test]
+async fn reader_links_rebuild_both_v6_indexes_and_follow_only_the_current_mount()
+ {
+  let f = Fixture::new().await;
+  let mut root = f.grant(TargetKind::Workshop);
+  root.target = None;
+  let mut mounted = root.clone();
+  mounted.public_path = "/apps/Arc".into();
+  let base = format!("{ORIGIN}:443/apps/Arc");
+  let parent = "?read=owner%2Fworkshop%2Fbook%2Fparent";
+  let doc = sousarc_ssdf::from_mock(
+    &f.book.key,
+    &serde_json::to_vec(&json!({
+      "schema_version": 9,
+      "doc-root":{"type":"section","heading":{"level":1,"title":"Book"},
+        "children":[{"type":"paragraph","children":[
+          {"type":"link","href":format!("{base}/{parent}"),"children":[{"type":"text","text":"parent"}]}
+        ]}]}
+    })).unwrap(),
+  ).unwrap();
+  let mut global = body(&f.global_tag, "global");
+  global
+    .set_explicit_links(vec![
+      sousarc_model::external::DocumentLink {
+        href: format!("{base}/?read=owner/workshop/peer"),
+        label: None,
+      },
+    ])
+    .unwrap();
+  let mut batch = Batch::default();
+  let stamp =
+    |ns: Namespace| format!("{}/index-format", ns.revision());
+  let stale =
+    |ns: Namespace| format!("{}!in/url-old", ns.index());
+  for ns in [f.ns(), Namespace::Global] {
+    batch.writes.push((stamp(ns), Some(b"6".to_vec())));
+    batch.writes.push((stale(ns), Some(vec![])));
+    advance(&mut batch, ns);
+  }
+  let book_key = f.ns().body(id(&f.book));
+  let book_bytes = sousarc_ssdf::pack(&doc).unwrap();
+  batch
+    .writes
+    .push((book_key.clone(), Some(book_bytes.clone())));
+  batch.writes.push((
+    Namespace::Global.body(id(&f.global_tag)),
+    Some(sousarc_ssdf::pack(&global).unwrap()),
+  ));
+  for (source, href) in [
+    (
+      &f.parent,
+      format!("{base}/?read=%40global%2Fglobalcanary"),
+    ),
+    (&f.peer, format!("{ORIGIN}/{parent}")),
+    (&f.page, format!("{base}/x/../{parent}")),
+  ] {
+    let mut row = entry_row(source);
+    row.overview_markdown = Some(format!("[see]({href})"));
+    batch.writes.push((
+      f.ns().entry(id(source)),
+      Some(encode(&row).unwrap()),
+    ));
+  }
+  assert!(f.store.commit(batch).await.unwrap());
+
+  let app = f.app();
+  for (source, dest) in [
+    (&f.book, &f.parent),
+    (&f.parent, &f.global_tag),
+    (&f.global_tag, &f.peer),
+  ] {
+    assert_eq!(
+      keys(
+        &related(&app, &mounted, source, "outgoing_links")
+          .await
+      ),
+      [&dest.key]
+    );
+    assert_eq!(
+      keys(
+        &related(&app, &mounted, dest, "incoming_links").await
+      ),
+      [&source.key]
+    );
+  }
+  for ns in [f.ns(), Namespace::Global] {
+    assert_eq!(
+      f.store.get(&stamp(ns)).await.unwrap(),
+      Some(b"7".to_vec())
+    );
+    assert_eq!(f.store.get(&stale(ns)).await.unwrap(), None);
+  }
+  assert_eq!(
+    f.store.get(&book_key).await.unwrap(),
+    Some(book_bytes)
+  );
+  let forward =
+    related(&app, &mounted, &f.book, "outgoing_links&hops=4")
+      .await;
+  assert_eq!(
+    distances(&forward, "items"),
+    [
+      (f.parent.key.as_str(), 1),
+      (f.global_tag.key.as_str(), 2),
+      (f.peer.key.as_str(), 3)
+    ]
+  );
+  let reverse =
+    related(&app, &mounted, &f.peer, "incoming_links&hops=4")
+      .await;
+  assert_eq!(
+    distances(&reverse, "items"),
+    [
+      (f.global_tag.key.as_str(), 1),
+      (f.parent.key.as_str(), 2),
+      (f.book.key.as_str(), 3)
+    ]
+  );
+  assert_eq!(
+    keys(
+      &related(&app, &root, &f.parent, "incoming_links").await
+    ),
+    [&f.peer.key]
+  );
+  assert!(
+    keys(
+      &related(&app, &root, &f.book, "outgoing_links&hops=4")
+        .await
+    )
+    .is_empty()
+  );
+  mounted.public_path = "/apps/arc".into();
+  assert!(
+    keys(
+      &related(
+        &app,
+        &mounted,
+        &f.parent,
+        "incoming_links&hops=4"
+      )
+      .await
+    )
+    .is_empty()
   );
 }
 

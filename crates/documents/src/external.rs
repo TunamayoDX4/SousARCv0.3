@@ -29,7 +29,6 @@ use sousarc_model::{
 use sousarc_ssdf::Document;
 use sousarc_store::{Batch, SharedStore, deadline_expired};
 use std::{future::Future, io, sync::Arc};
-use url::Url;
 use uuid::{Uuid, Variant};
 
 pub(crate) mod batch;
@@ -243,7 +242,7 @@ enum Address {
 impl Address {
   fn parse(
     locator: Locator,
-    public_origin: &str,
+    public_base: &str,
   ) -> Result<Self, ReadError> {
     fn key(text: &str) -> Result<Uuid, ReadError> {
       canonical_key(text).ok_or(ReadError::INVALID_LOCATOR)
@@ -272,7 +271,7 @@ impl Address {
           kind: None,
         });
       }
-      return https_read_path(&url, public_origin)
+      return https_read_path(&url, public_base)
         .map(Self::Path)
         .ok_or(ReadError::INVALID_LOCATOR);
     }
@@ -331,35 +330,10 @@ impl Address {
 
 pub(crate) fn https_read_path(
   input: &str,
-  origin: &str,
+  public_base: &str,
 ) -> Option<String> {
-  // WHATWG parsing normalizes dot segments, backslashes and some whitespace.
-  // Require the reader's literal root path before comparing parsed origins.
-  let (authority, path) = input
-    .strip_prefix("https://")?
-    .split_once('?')?
-    .0
-    .split_once('/')?;
-  if !path.is_empty()
-    || authority.contains(['@', '\\'])
-    || input
-      .bytes()
-      .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
-  {
-    return None;
-  }
-  let url = Url::parse(input).ok()?;
-  if url.origin() != Url::parse(origin).ok()?.origin()
-    || url.fragment().is_some()
-  {
-    return None;
-  }
-  let mut query = url.query_pairs();
-  let (name, address) = query.next()?;
-  (name == "read"
-    && !address.is_empty()
-    && query.next().is_none())
-  .then(|| address.into_owned())
+  let (base, address) = sousarc_ssdf::parse_reader_url(input)?;
+  (base == public_base).then_some(address)
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -522,7 +496,7 @@ async fn resolve(
     }
   })?;
   let address =
-    Address::parse(locator, &access.grant.public_origin)?;
+    Address::parse(locator, &access.grant.public_base())?;
   let address = &address;
   let access = &access;
   let limit = state.max_bytes;
