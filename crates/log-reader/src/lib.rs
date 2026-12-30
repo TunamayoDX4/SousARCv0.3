@@ -66,6 +66,8 @@ mod inventory;
 #[cfg(target_os = "linux")]
 mod lines;
 #[cfg(target_os = "linux")]
+mod permission;
+#[cfg(target_os = "linux")]
 mod reader;
 #[cfg(target_os = "linux")]
 mod related;
@@ -74,6 +76,8 @@ pub use access::*;
 pub use extract::*;
 #[cfg(target_os = "linux")]
 pub use files::Generation;
+#[cfg(target_os = "linux")]
+pub use permission::Permission;
 #[cfg(target_os = "linux")]
 pub use reader::*;
 #[cfg(target_os = "linux")]

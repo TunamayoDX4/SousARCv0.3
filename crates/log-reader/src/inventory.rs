@@ -87,7 +87,7 @@ impl Segment {
       .map_err(|_| Error::Incomplete)?;
     let (file, info) = files::open_log(
       &dir,
-      self.owner,
+      source,
       self.position.target.file,
       self.position.generation,
     )
@@ -158,7 +158,7 @@ impl Segment {
         .map_err(|_| Error::Incomplete)?;
       let (file, reopened) = files::open_log(
         &dir,
-        self.owner,
+        source,
         self.position.target.file,
         generation,
       )
@@ -273,12 +273,8 @@ pub(crate) fn inventory(
   let mut seen = BTreeSet::new();
   for generation in names {
     check()?;
-    let file = files::open_log(
-      &dir,
-      source.owner,
-      target.file,
-      generation,
-    );
+    let file =
+      files::open_log(&dir, source, target.file, generation);
     if let Ok((_, info)) = &file
       && !seen.insert(info.id)
     {

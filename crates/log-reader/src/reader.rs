@@ -815,6 +815,11 @@ fn read_segment(
     }
     let reason = match value {
       Frame::Row(row) => {
+        if source.published
+          && (row.actor_hash.is_some() || row.key_id.is_some())
+        {
+          return Err(Error::Revoked);
+        }
         if let Err(reason) = row.check_source(
           position.target.service,
           position.target.file.name(),

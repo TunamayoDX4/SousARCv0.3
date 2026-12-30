@@ -53,6 +53,7 @@ pub struct Source {
   pub(crate) root: PathBuf,
   pub(crate) service: Service,
   pub(crate) owner: u32,
+  pub(crate) published: bool,
   pub(crate) files: Vec<LogFile>,
 }
 
@@ -73,6 +74,7 @@ impl Source {
       root: root.into(),
       service,
       owner,
+      published: false,
       files,
     }
   }

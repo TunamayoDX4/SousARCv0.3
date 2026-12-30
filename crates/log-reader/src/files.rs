@@ -9,7 +9,7 @@ use std::{
   fs::File,
   os::fd::{AsRawFd, OwnedFd},
   os::unix::fs::MetadataExt,
-  path::Component,
+  path::{Component, Path},
   time::SystemTime,
 };
 use time::{Date, Month};
@@ -88,18 +88,20 @@ impl From<Errno> for Failure {
   }
 }
 
-const FLAGS: OFlag = OFlag::O_RDONLY
+pub(crate) const FLAGS: OFlag = OFlag::O_RDONLY
   .union(OFlag::O_NOFOLLOW)
   .union(OFlag::O_CLOEXEC)
   .union(OFlag::O_NONBLOCK);
-const DIRECTORY: OFlag = FLAGS.union(OFlag::O_DIRECTORY);
+pub(crate) const DIRECTORY: OFlag =
+  FLAGS.union(OFlag::O_DIRECTORY);
 
 /// 全要素を FD 基準で開く。最初の / 以外は絶対パスを渡さない。
-pub(crate) fn directory(
-  source: &Source,
-) -> Result<OwnedFd, Failure> {
+pub(crate) fn root(path: &Path) -> Result<OwnedFd, Failure> {
+  if !path.is_absolute() || path.as_os_str().len() > 4096 {
+    return Err(Failure::Unreadable);
+  }
   let mut fd = open("/", DIRECTORY, Mode::empty())?;
-  for component in source.root.components() {
+  for component in path.components() {
     match component {
       Component::RootDir | Component::CurDir => {}
       Component::Normal(name) => {
@@ -108,9 +110,24 @@ pub(crate) fn directory(
       _ => return Err(Failure::Unreadable),
     }
   }
+  Ok(fd)
+}
+
+pub(crate) fn directory(
+  source: &Source,
+) -> Result<OwnedFd, Failure> {
+  let mut fd = root(&source.root)?;
   for name in ["var", "log", "sousarc", source.service.as_str()]
   {
     fd = openat(&fd, name, DIRECTORY, Mode::empty())?;
+    if source.published {
+      let stat = fstat(&fd)?;
+      if stat.st_uid != source.owner
+        || stat.st_mode & 0o027 != 0
+      {
+        return Err(Failure::Unreadable);
+      }
+    }
   }
   let stat = fstat(&fd)?;
   if stat.st_uid != source.owner || stat.st_mode & 0o022 != 0 {
@@ -157,14 +174,19 @@ pub(crate) fn inspect(
 
 pub(crate) fn open_log(
   dir: &OwnedFd,
-  owner: u32,
+  source: &Source,
   file: LogFile,
   generation: Generation,
 ) -> Result<(File, Info), Failure> {
   let name = generation.name(file);
   let fd = openat(dir, name.as_str(), FLAGS, Mode::empty())?;
   let file = File::from(fd);
-  let info = inspect(&file, owner)?;
+  let info = inspect(&file, source.owner)?;
+  if source.published
+    && !matches!(fstat(&file)?.st_mode & 0o7777, 0o400 | 0o440)
+  {
+    return Err(Failure::Unreadable);
+  }
   Ok((file, info))
 }
 
