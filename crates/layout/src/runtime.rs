@@ -6,12 +6,11 @@ use crate::{
 use anyhow::Context;
 use anyhow::{Result, ensure};
 use sousarc_startup::StartupError;
-#[cfg(target_os = "linux")]
-use std::fs;
 #[cfg(unix)]
 use std::os::unix::fs::MetadataExt;
 use std::{
-  env,
+  env, fs,
+  io::{self, Write},
   path::{Component, Path, PathBuf},
 };
 
@@ -28,7 +27,7 @@ impl ServerArgs {
         "配備情報の確認",
         cause,
         "対象の --sousarc-root-dir を確認し、cargo xtask verify --dest DIR で配備を検査してください。",
-      ).with_target(self.root_dir.display())
+      )
     };
     let embedded = embedded.ok_or_else(|| {
       StartupError::new(
@@ -38,7 +37,17 @@ impl ServerArgs {
       )
     })?;
     if self.build_info {
-      print!("{embedded}");
+      let mut output = io::stdout().lock();
+      output
+        .write_all(embedded.as_bytes())
+        .and_then(|_| output.flush())
+        .map_err(|_| {
+          StartupError::new(
+            "ビルド情報の確認",
+            "ビルド情報を出力できません。",
+            "標準出力の接続先を確認してください。",
+          )
+        })?;
       return Ok(None);
     }
     #[cfg(unix)]
@@ -52,15 +61,11 @@ impl ServerArgs {
     let file = layout.build_info();
     let bytes = BuildInfo::read_bytes(&file).map_err(|_| {
       diagnostic("ビルド情報を読み取れません。")
-        .with_target(file.display())
     })?;
     if embedded.as_bytes() != bytes {
-      return Err(
-        diagnostic(
-          "実行ファイルと配置されたビルド情報が一致しません。",
-        )
-        .with_target(file.display()),
-      );
+      return Err(diagnostic(
+        "実行ファイルと配置されたビルド情報が一致しません。",
+      ));
     }
     let info =
       BuildInfo::decode(&bytes, role).map_err(|_| {
@@ -175,6 +180,22 @@ impl Layout {
         self.images().is_dir(),
         "missing image directory"
       );
+    }
+    // Older layouts may lack these directories. The writer and key
+    // store check ownership and open their own files under the lock.
+    for dir in [self.log_state(), self.log_maintenance()]
+      .into_iter()
+      .chain(self.log_keys())
+    {
+      check_path(&dir)?;
+      match fs::symlink_metadata(dir) {
+        Ok(meta) => {
+          ensure!(meta.is_dir(), "invalid log directory")
+        }
+        Err(error)
+          if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+      }
     }
     Ok(())
   }
@@ -300,6 +321,58 @@ mod tests {
         .root_dir,
       Path::new(env!("CARGO_PKG_NAME"))
     );
+  }
+
+  #[test]
+  fn logging_directories_are_role_scoped_and_optional_for_old_trees()
+  -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    for role in Role::ALL {
+      let layout = Layout::new(dir.path(), role);
+      assert_eq!(
+        layout.log_state(),
+        layout.data().join("log-state")
+      );
+      assert_eq!(
+        layout.log_maintenance(),
+        layout.log_state().join("maintenance")
+      );
+      assert_eq!(
+        layout.log_keys(),
+        (role == Role::Authority)
+          .then(|| layout.data().join("log-keys"))
+      );
+      let paths = serde_json::to_string(layout.paths())?;
+      assert!(
+        !paths.contains("log-state")
+          && !paths.contains("log-keys")
+      );
+      for folder in [
+        layout.db(),
+        layout.connect_keys(),
+        layout.cache(),
+        layout.log(),
+      ] {
+        fs::create_dir_all(folder)?;
+      }
+      if role == Role::Authority {
+        fs::create_dir_all(layout.images())?;
+      }
+      layout.check_runtime_paths()?;
+      fs::create_dir_all(layout.log_state())?;
+      fs::write(layout.log_maintenance(), b"invalid")?;
+      assert!(layout.check_runtime_paths().is_err());
+      fs::remove_file(layout.log_maintenance())?;
+      #[cfg(unix)]
+      {
+        let link = layout
+          .log_keys()
+          .unwrap_or_else(|| layout.log_maintenance());
+        std::os::unix::fs::symlink(dir.path(), &link)?;
+        assert!(layout.check_runtime_paths().is_err());
+      }
+    }
+    Ok(())
   }
 
   #[test]

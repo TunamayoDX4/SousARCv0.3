@@ -37,6 +37,7 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
         .count(),
       1
     );
+    assert!(stderr.contains("工程　実行環境の初期化"));
     assert!(stderr.contains("設定項目　TOKIO_WORKER_THREADS"));
     assert!(stderr.contains("修正　1 以上の整数"));
     assert!(!stderr.contains(value));
@@ -67,6 +68,9 @@ fn deployment_is_verified_before_runtime_initialization() {
   } else {
     assert!(stderr.contains("ビルド情報を読み取れません"));
   }
+  assert!(stderr.contains("工程　"));
+  assert!(stderr.contains("修正　"));
+  assert!(!stderr.contains(root.path().to_str().unwrap()));
   assert!(!stderr.contains("TOKIO_WORKER_THREADS"));
   assert!(!stderr.contains("fixture-runtime-value"));
 }
@@ -93,9 +97,35 @@ fn build_info_does_not_require_a_deployment_or_runtime() {
       assert!(output.stdout.is_empty());
       let stderr = String::from_utf8(output.stderr).unwrap();
       assert!(stderr.contains("ビルド情報がありません"));
+      assert!(stderr.contains("工程　ビルド情報の確認"));
+      assert!(stderr.contains("修正　"));
+      assert!(!stderr.contains(root.path().to_str().unwrap()));
       assert!(!stderr.contains("fixture-runtime-value"));
     }
   }
+}
+
+#[test]
+#[cfg(target_os = "linux")]
+fn closed_build_info_output_returns_one_safe_failure() {
+  if option_env!("SOUSARC_BUILD_INFO_CONTENT").is_none() {
+    return;
+  }
+  let output =
+    Command::new(env!("CARGO_BIN_EXE_sousarc-content-server"))
+      .arg("--build-info")
+      .stdout(std::fs::File::create("/dev/full").unwrap())
+      .output()
+      .unwrap();
+  assert_eq!(output.status.code(), Some(1));
+  let stderr = String::from_utf8(output.stderr).unwrap();
+  assert_eq!(
+    stderr.matches("の起動に失敗しました。").count(),
+    1
+  );
+  assert!(stderr.contains("工程　ビルド情報の確認"));
+  assert!(stderr.contains("標準出力の接続先"));
+  assert!(!stderr.contains("/dev/full"));
 }
 
 #[test]

@@ -30,16 +30,16 @@ fn invalid_authority_url_reports_a_safe_repair() {
     let error = FileConfig::read(&file).err().unwrap();
     let diagnostic = error.to_string();
     assert!(
-      diagnostic
-        .contains(&format!("設定ファイル　{}", file.display()))
+      diagnostic.contains("工程　権威サーバーの接続先確認")
+    );
+    assert!(!diagnostic.contains(file.to_str().unwrap()));
+    assert!(
+      !diagnostic.contains(layout.root().to_str().unwrap())
     );
     assert!(
       diagnostic.contains("設定項目　content.authority_url")
     );
-    assert!(
-      diagnostic
-        .contains("修正　https://authority.example:8443")
-    );
+    assert!(diagnostic.contains("修正　HTTPS のホスト"));
     for secret in
       ["fixture-user", "fixture-password", "fixture.invalid"]
     {
@@ -213,6 +213,10 @@ async fn invalid_settings_fail_before_tls_or_database() {
   fs::create_dir_all(layout.config_dir()).unwrap();
   let file = layout.config();
   for input in [
+    format!(
+      "{CONTENT}\n[logging.authority]\nkey_rotation_days = 30"
+    ),
+    format!("{CONTENT}\n[logging]\nsegment_mib = 0"),
     format!("{CONTENT}\n[authority]\nmax_document_bytes = 0"),
     format!("{CONTENT}\n[images]\nmax_upload_bytes = 0"),
     format!(
@@ -226,6 +230,7 @@ async fn invalid_settings_fail_before_tls_or_database() {
         .to_string();
     let actual = run(&layout).await.unwrap_err().to_string();
     assert_eq!(actual, expected);
+    assert!(!actual.contains(file.to_str().unwrap()));
     assert!(!layout.db().exists());
   }
 }

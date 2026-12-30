@@ -32,7 +32,6 @@ impl TlsFile<'_> {
   ) -> StartupError {
     StartupError::new("TLS の構成", cause, repair)
       .with_setting(self.setting)
-      .with_target(self.path.display())
   }
 
   fn open(self) -> Result<BufReader<File>, StartupError> {
@@ -45,7 +44,7 @@ impl TlsFile<'_> {
   }
 }
 
-fn certs(
+pub(super) fn certs(
   file: TlsFile<'_>,
 ) -> Result<Vec<CertificateDer<'static>>, StartupError> {
   let mut reader = file.open()?;
@@ -120,7 +119,6 @@ fn identity_failure(
     "同じ鍵ペアの証明書と秘密鍵を指定し、証明書チェーンと PEM 形式を確認してください。",
   )
     .with_setting(format!("{}、{}", cert.setting, key.setting))
-    .with_target(format!("{}、{}", cert.path.display(), key.path.display()))
 }
 
 fn protocol_failure(_: rustls::Error) -> StartupError {
@@ -132,7 +130,7 @@ fn protocol_failure(_: rustls::Error) -> StartupError {
 }
 
 // Share the same trust stores and verification policy with the offline checks.
-fn provider() -> Arc<CryptoProvider> {
+pub(super) fn provider() -> Arc<CryptoProvider> {
   Arc::new(rustls::crypto::ring::default_provider())
 }
 

@@ -639,7 +639,8 @@ fn diagnostic(output: Output) -> String {
     1,
     "{stderr}"
   );
-  assert!(!stderr.contains("SENSITIVE_"), "{stderr}");
+  assert!(stderr.contains("修正　"));
+  assert!(!stderr.contains("SENSITIVE_"));
   assert!(
     !String::from_utf8_lossy(&output.stdout)
       .contains("SENSITIVE_")
@@ -665,10 +666,9 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
       error.contains("別の xtask がロックを保持"),
       "{error}"
     );
-    assert!(
-      error.contains(&path.display().to_string()),
-      "{error}"
-    );
+    assert!(error.contains("実行中の xtask の完了を待って"));
+    assert!(!error.contains(path.to_str().unwrap()));
+    assert!(!error.contains(fixture.root().to_str().unwrap()));
     // A parallel test may briefly inherit the descriptor between fork
     // and exec. Release the open-file-description lock explicitly.
     lock.unlock().unwrap();
@@ -708,11 +708,13 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
   fs::remove_file(&ca).unwrap();
   let error =
     diagnostic(fixture.command("deploy", "").output().unwrap());
-  assert!(error.contains("public-ca.pem"), "{error}");
+  assert!(error.contains("公開 HTTPS 証明書に対応する CA"));
+  assert!(!error.contains("public-ca.pem"));
+  assert!(!error.contains(fixture.root().to_str().unwrap()));
   write(&ca, b"test TLS", 0o640);
   let error =
     diagnostic(fixture.command("deploy", "").output().unwrap());
-  assert!(error.contains("対象　curl"), "{error}");
+  assert!(error.contains("curl をインストール"));
 
   let tls = fixture
     .layout(Role::Authority)
@@ -731,9 +733,10 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
     .unwrap();
   let error =
     diagnostic(fixture.command("start", "").output().unwrap());
+  assert!(error.contains("cargo xtask dev-build"));
+  assert!(!error.contains("usr/bin/sousarc-authority-server"));
   assert!(
-    error.contains("usr/bin/sousarc-authority-server"),
-    "{error}"
+    !error.contains(fixture.deployment.to_str().unwrap())
   );
   assert!(!fixture.root().join("runtime/operations").exists());
 }
@@ -749,7 +752,8 @@ fn command_errors_discard_child_output_and_preserve_the_original_failure()
       .unwrap(),
   );
   assert!(
-    error.contains("systemctl") && error.contains("22"),
+    error.contains("systemctl の照会が失敗")
+      && !error.contains("22"),
     "{error}"
   );
   for action in ["stop", "status"] {
@@ -777,25 +781,15 @@ fn command_errors_discard_child_output_and_preserve_the_original_failure()
     let error = diagnostic(
       fixture.command("start", mode).output().unwrap(),
     );
-    assert!(
-      error
-        .contains("対象　sousarc-v3-preview-content.service"),
-      "{error}"
-    );
-    assert!(
-      error.contains("systemd-run") && error.contains("23"),
-      "{error}"
-    );
-    assert!(
-      error.contains(&format!(
-        "journalctl --user -u {CONTENT} -n 80 --no-pager"
-      )),
-      "{error}"
-    );
+    assert!(error.contains("systemd-run の実行に失敗"));
+    assert!(error.contains("ユニットの状態を確認"));
+    assert!(!error.contains(CONTENT));
+    assert!(!error.contains("23"));
+    assert!(!error.contains(fixture.root().to_str().unwrap()));
     assert!(error.contains(note), "{error}");
     if mode == "restore-failure" {
       assert!(
-        error.contains(AUTHORITY) && error.contains("24"),
+        !error.contains(AUTHORITY) && !error.contains("24"),
         "{error}"
       );
     } else {
@@ -812,18 +806,12 @@ fn startup_wait_reports_the_units_after_five_seconds() {
     fixture.command("start", "timeout").output().unwrap(),
   );
   assert!(start.elapsed() >= Duration::from_secs(5));
-  for unit in [AUTHORITY, CONTENT] {
-    assert!(
-      error.contains(&format!("{unit}（状態 activating")),
-      "{error}"
-    );
-    assert!(
-      error.contains(&format!(
-        "journalctl --user -u {unit} -n 80 --no-pager"
-      )),
-      "{error}"
-    );
-  }
+  assert!(error.contains("工程　プレビューの起動・停止待ち"));
+  assert!(error.contains("ユニットの起動・停止が失敗した原因"));
+  assert!(!error.contains("activating"));
+  assert!(
+    !error.contains(AUTHORITY) && !error.contains(CONTENT)
+  );
   assert!(
     error.contains("5 秒") && error.contains("復元しました"),
     "{error}"
@@ -994,7 +982,8 @@ fn deployment_restores_a_previously_running_service_after_start_failure()
       .unwrap(),
   );
   assert!(
-    error.contains("systemctl") && error.contains("23"),
+    error.contains("systemctl の実行に失敗")
+      && !error.contains("23"),
     "{error}"
   );
   assert!(error.contains("復元しました"), "{error}");
@@ -1081,7 +1070,7 @@ fn deploy_rechecks_https_prerequisites_after_build_before_stop()
   );
   let error =
     diagnostic(fixture.command("deploy", "").output().unwrap());
-  assert!(error.contains("対象　curl"), "{error}");
+  assert!(error.contains("curl をインストール"));
   assert_eq!(fs::read(&operations).unwrap(), before);
   fixture.assert_state(["active", "active"]);
   success(&mut fixture.command("stop", ""));
@@ -1291,13 +1280,10 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
         assert!(error.contains("check startup"), "{error}");
       }
       if invalid.contains("public-ca.pem") {
+        assert!(error.contains("check startup"));
+        assert!(!error.contains("public-ca.pem"));
         assert!(
-          error.contains("原典サーバー証明書"),
-          "{error}"
-        );
-        assert!(
-          error.contains("content.authority_ca"),
-          "{error}"
+          !error.contains(fixture.root().to_str().unwrap())
         );
       }
       assert_eq!(fs::read(&operations).unwrap(), before);

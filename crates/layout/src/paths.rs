@@ -38,6 +38,19 @@ pub struct Paths {
 const SHARE: &str = "/usr/share/sousarc";
 
 impl Paths {
+  // Derived paths keep the signed build-info format compatible with
+  // existing deployments.
+  pub fn log_state(&self) -> String {
+    format!("{}/log-state", self.data)
+  }
+
+  pub fn log_keys(&self) -> Option<String> {
+    self
+      .images
+      .as_ref()
+      .map(|_| format!("{}/log-keys", self.data))
+  }
+
   pub fn for_role(role: Role) -> Self {
     let name = role.name();
     let data = format!("/var/lib/sousarc/{name}");
@@ -73,11 +86,22 @@ impl Paths {
   }
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct Layout {
   pub(crate) paths: Paths,
   pub(crate) role: Role,
   pub(crate) root: PathBuf,
+}
+
+impl std::fmt::Debug for Layout {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.debug_struct("Layout")
+      .field("role", &self.role)
+      .finish_non_exhaustive()
+  }
 }
 
 macro_rules! getters {
@@ -103,6 +127,18 @@ impl Layout {
 
   pub fn root(&self) -> &Path {
     &self.root
+  }
+
+  pub fn log_state(&self) -> PathBuf {
+    self.resolve(&self.paths.log_state())
+  }
+
+  pub fn log_maintenance(&self) -> PathBuf {
+    self.log_state().join("maintenance")
+  }
+
+  pub fn log_keys(&self) -> Option<PathBuf> {
+    self.paths.log_keys().map(|path| self.resolve(&path))
   }
 
   pub fn paths(&self) -> &Paths {

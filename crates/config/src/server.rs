@@ -19,6 +19,11 @@ use std::{
 
 #[derive(Deserialize)]
 pub struct AuthorityFile {
+  #[serde(
+    default = "crate::logging::authority_default",
+    deserialize_with = "crate::logging::authority"
+  )]
+  pub logging: sousarc_log_schema::LoggingSettings,
   pub authority: Authority,
   pub storage: Storage,
   pub auth: AuthConfig,
@@ -59,6 +64,11 @@ fn database_env() -> String {
 }
 #[derive(Deserialize)]
 pub struct ContentFile {
+  #[serde(
+    default = "crate::logging::content_default",
+    deserialize_with = "crate::logging::content"
+  )]
+  pub logging: sousarc_log_schema::LoggingSettings,
   pub content: Content,
   #[serde(default)]
   pub authority: DocumentLimits,
@@ -192,6 +202,7 @@ impl ContentFile {
       cfg.search_dictionary.as_deref(),
     )?;
     Ok(Inspection {
+      logging: self.logging,
       limits: Limits {
         max_document_bytes: config.authority.max_document_bytes,
         max_relation_hops: config
@@ -237,7 +248,7 @@ pub fn authority_origin(
     StartupError::new(
       "権威サーバーの接続先確認",
       cause,
-      "https://authority.example:8443 のように、HTTPS のホストと必要に応じてポートを指定してください。",
+      "HTTPS のホストと必要に応じてポートを指定してください。",
     )
     .with_config(file)
     .with_setting("content.authority_url"),
@@ -274,11 +285,7 @@ impl Authority {
 }
 
 impl Storage {
-  fn validate(
-    &self,
-    file: &Path,
-    db: Option<&Path>,
-  ) -> Result<(), StartupError> {
+  fn validate(&self, file: &Path) -> Result<(), StartupError> {
     let path = match self {
       Self::Fjall { path } | Self::Postgresql { path, .. } => {
         path
@@ -290,10 +297,7 @@ impl Storage {
         "storage.path は旧配置の設定です。",
         "既存データをバックアップし、Fjall のデータを配備先の var/lib/sousarc/authority/db に移行してから storage.path を削除してください。",
       ).with_config(file).with_setting("storage.path");
-      return Err(match db {
-        Some(path) => error.with_target(path.display()),
-        None => error,
-      });
+      return Err(error);
     }
     if let Self::Postgresql { url_env, .. } = self
       && !valid_env_name(url_env)
@@ -361,19 +365,18 @@ impl AuthorityFile {
   ) -> Result<Self, StartupError> {
     let file = layout.config();
     let config = settings::<Self>(&file)?;
-    config.validate_common(&file, Some(&layout.db()))?;
+    config.validate_common(&file)?;
     Ok(config)
   }
 
   fn validate_common(
     &self,
     file: &Path,
-    db: Option<&Path>,
   ) -> Result<(), StartupError> {
     let cfg = &self.authority;
     validate_document_limit(file, cfg.max_document_bytes)?;
     cfg.session_seconds(file)?;
-    self.storage.validate(file, db)?;
+    self.storage.validate(file)?;
     validate_dictionary(
       file,
       Role::Authority,
@@ -425,6 +428,7 @@ impl AuthorityFile {
         .insert(setting);
     }
     Ok(Inspection {
+      logging: self.logging,
       limits: Limits {
         max_document_bytes: cfg.max_document_bytes,
         max_relation_hops: cfg.max_relation_hops.get(),
@@ -512,7 +516,7 @@ pub fn validate(
   match role {
     Role::Authority => {
       let config = decode::<AuthorityFile>(file, text)?;
-      config.validate_common(file, None)?;
+      config.validate_common(file)?;
       config.inspect_service(file)
     }
     Role::Content => {

@@ -32,7 +32,8 @@ fn build_info_does_not_require_a_subcommand_or_runtime() {
       );
     }
   }
-  assert!(!stderr.contains("private-value"), "{stderr}");
+  assert!(!stderr.contains("private-value"));
+  assert!(!stderr.contains("../invalid"));
 }
 
 #[test]
@@ -75,7 +76,11 @@ fn every_command_requires_a_valid_deployment_before_starting_runtime()
         1,
         "{stderr}"
       );
-      assert!(stderr.contains("ビルド情報"), "{stderr}");
+      assert!(stderr.contains("ビルド情報"));
+      assert!(stderr.contains("工程　"));
+      assert!(stderr.contains("修正　"));
+      assert!(!stderr.contains(root.to_str().unwrap()));
+      assert!(!stderr.contains("user"));
       assert!(
         !stderr.contains("TOKIO_WORKER_THREADS"),
         "{stderr}"

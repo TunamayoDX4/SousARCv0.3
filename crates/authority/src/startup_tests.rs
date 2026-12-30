@@ -73,12 +73,15 @@ async fn assert_failure(
       .downcast_ref::<StartupError>()
       .unwrap()
       .to_string();
+    assert!(diagnostic.contains("工程　"));
+    assert!(diagnostic.contains("修正　"));
     assert!(
-      diagnostic.contains(&format!(
-        "設定ファイル　{}",
-        config.layout.config().display()
-      )),
-      "{diagnostic}"
+      !diagnostic
+        .contains(config.layout.root().to_str().unwrap())
+    );
+    assert!(
+      !diagnostic
+        .contains(config.layout.config().to_str().unwrap())
     );
     assert!(
       diagnostic.contains(&format!("設定項目　{setting}")),
@@ -101,6 +104,16 @@ async fn assert_failure(
         .is_none()
     );
   }
+}
+
+#[tokio::test]
+async fn invalid_logging_precedes_service_and_maintenance_storage()
+ {
+  let config = TestConfig::write(&format!(
+    "{}\n[logging]\naudit_days = 209",
+    settings("", FJALL, "")
+  ));
+  assert_failure(&config, "logging", "合計以上").await;
 }
 
 #[tokio::test]
@@ -244,6 +257,10 @@ async fn invalid_origin_does_not_initialize_the_database() {
   );
   assert!(!diagnostic.contains("private-value"));
   assert!(
+    !diagnostic
+      .contains(config.layout.root().to_str().unwrap())
+  );
+  assert!(
     fs::read_dir(config.layout.db())
       .unwrap()
       .next()
@@ -260,17 +277,15 @@ async fn tls_and_dictionary_use_their_deployed_directories() {
     .downcast::<StartupError>()
     .unwrap()
     .to_string();
+  assert!(error.contains("工程　TLS の構成"));
+  assert!(error.contains("設定項目　authority.client_ca"));
   assert!(
-    error.contains(
-      &config
-        .layout
-        .config_dir()
-        .join("client-ca.pem")
-        .display()
-        .to_string()
-    ),
-    "{error}"
+    error.contains("修正　") && error.contains("読み取り権限")
   );
+  assert!(
+    !error.contains(config.layout.root().to_str().unwrap())
+  );
+  assert!(!error.contains("client-ca.pem"));
   assert!(
     fs::read_dir(config.layout.db())
       .unwrap()
@@ -294,17 +309,17 @@ async fn tls_and_dictionary_use_their_deployed_directories() {
   .downcast::<StartupError>()
   .unwrap()
   .to_string();
+  assert!(error.contains("工程　Lindera 辞書の初期化"));
   assert!(
-    error.contains(
-      &config
-        .layout
-        .dictionaries()
-        .join("ipadic")
-        .display()
-        .to_string()
-    ),
-    "{error}"
+    error.contains("設定項目　authority.search_dictionary")
   );
+  assert!(
+    error.contains("修正　") && error.contains("dictionaries")
+  );
+  assert!(
+    !error.contains(config.layout.root().to_str().unwrap())
+  );
+  assert!(!error.contains("ipadic"));
   assert!(
     fs::read_dir(config.layout.db())
       .unwrap()
@@ -379,7 +394,8 @@ fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
     stderr.contains("設定項目　TOKIO_WORKER_THREADS"),
     "{stderr}"
   );
-  assert!(stderr.contains("正の整数"), "{stderr}");
+  assert!(stderr.contains("工程　実行環境の初期化"));
+  assert!(stderr.contains("修正　1 以上の整数"));
   assert!(!stderr.contains("private-value"), "{stderr}");
 }
 

@@ -31,6 +31,132 @@ client_key = "tls/client.key"
 const FILE: &str = "no-config-dir/settings.toml";
 
 #[test]
+fn logging_defaults_and_partial_tables_follow_the_role() {
+  use sousarc_log_schema::{Level, LoggingSettings, Service};
+  for (role, service, input) in [
+    (Role::Authority, Service::Authority, AUTHORITY),
+    (Role::Content, Service::Content, CONTENT),
+  ] {
+    let defaults = LoggingSettings::for_service(service);
+    assert_eq!(inspect(role, input).logging, defaults);
+    let input = format!(
+      "{input}\n[logging]\nlevel = 'TRACE'\ndb_level = 'WARN'\nconnection_level = 'ERROR'\nslow_db_ms = 1\n"
+    );
+    let settings = inspect(role, &input).logging;
+    assert_eq!(
+      settings,
+      LoggingSettings {
+        level: Level::Trace,
+        db_level: Level::Warn,
+        connection_level: Level::Error,
+        slow_db_ms: 1,
+        ..defaults
+      }
+    );
+    let input = format!(
+      "{input}\n[logging.authority]\nkey_rotation_days = 7"
+    );
+    if role == Role::Authority {
+      let policy =
+        inspect(role, &input).logging.authority.unwrap();
+      assert_eq!(policy.key_rotation_days, 7);
+      assert_eq!(policy.deleted_lookup_days, 180);
+      assert_eq!(policy.pre_delete_history_days, 30);
+    } else {
+      invalid(role, &input, "logging.authority", "Content");
+    }
+  }
+}
+
+#[test]
+fn logging_rejects_unknown_keys_duplicates_and_invalid_ranges()
+{
+  for (role, base) in
+    [(Role::Authority, AUTHORITY), (Role::Content, CONTENT)]
+  {
+    for suffix in [
+      "private-key = 'private-value'",
+      "path = '/private-value'",
+      "filter = 'private-value'",
+      "level = 'private-value'",
+      "level = 'trace'",
+      "db_level = 'OFF'",
+      "connection_level = 'INFO'\nconnection_level = 'WARN'",
+      "slow_db_ms = -1",
+      "slow_db_ms = 0",
+      "slow_db_ms = 600001",
+      "segment_mib = 0",
+      "segment_mib = 1025",
+      "segment_mib = 4294967295",
+      "operational_cap_mib = 255",
+      "audit_cap_mib = 127",
+      "audit_cap_mib = 1048577",
+      "db_days = 0",
+      "error_days = 3651",
+      "application_days = 1.5",
+      "audit_days = 9223372036854775807",
+      "[logging.authority]\nprivate-key = 'private-value'",
+      "[logging.authority]\nkey_rotation_days = 0",
+      "[logging.authority]\npre_delete_history_days = 4294967295",
+    ] {
+      let text = format!("{base}\n[logging]\n{suffix}");
+      let error =
+        validate(role, Path::new(FILE), &text).unwrap_err();
+      assert_eq!(
+        error.code(),
+        sousarc_log_schema::Code::StartupConfig
+      );
+      let message = error.to_string();
+      assert!(message.contains("修正　"));
+      assert!(!message.contains("private-"));
+      assert!(!message.contains(FILE));
+    }
+    let text = format!(
+      "{base}\n[logging]\nsegment_mib = 1024\noperational_cap_mib = 4096\naudit_cap_mib = 2048\nslow_db_ms = 600000\nerror_days = 3650"
+    );
+    assert_eq!(inspect(role, &text).logging.segment_mib, 1024);
+  }
+  for suffix in [
+    "audit_days = 209",
+    "[logging.authority]\ndeleted_lookup_days = 181",
+    "[logging.authority]\npre_delete_history_days = 31",
+  ] {
+    let text = format!("{AUTHORITY}\n[logging]\n{suffix}");
+    invalid(Role::Authority, &text, "logging", "合計以上");
+  }
+  for input in [
+    format!("{CONTENT}\n[logging.authority]"),
+    format!("logging.authority = {{}}\n{CONTENT}"),
+  ] {
+    invalid(
+      Role::Content,
+      &input,
+      "logging.authority",
+      "Content",
+    );
+  }
+}
+
+#[test]
+fn inspection_debug_omits_paths_urls_and_environment_names() {
+  let text = CONTENT
+    .replace("tls/web.pem", "private-key.pem")
+    .replace(
+      "https://localhost:9443",
+      "https://private.test:9443",
+    );
+  let inspected = inspect(Role::Content, &text);
+  assert!(!format!("{inspected:?}").contains("private"));
+  let public =
+    PublicUrl::parse("https://private.test").unwrap();
+  assert!(!format!("{public:?}").contains("private"));
+  let storage = StorageConfig::Filesystem {
+    root: Some("private-dir".into()),
+  };
+  assert!(!format!("{storage:?}").contains("private"));
+}
+
+#[test]
 fn public_urls_keep_the_origin_and_internal_destination_separate()
  {
   let authority = inspect(Role::Authority, AUTHORITY);
@@ -245,7 +371,9 @@ fn invalid(
   let error = validate(role, Path::new(FILE), input)
     .unwrap_err()
     .to_string();
-  assert!(error.contains(FILE), "{error}");
+  assert!(error.contains("工程　"));
+  assert!(error.contains("修正　"));
+  assert!(!error.contains(FILE));
   assert!(error.contains(setting), "{error}");
   assert!(error.contains(cause), "{error}");
   for secret in [

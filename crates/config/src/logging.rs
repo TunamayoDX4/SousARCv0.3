@@ -1,0 +1,88 @@
+//! Apply partial TOML tables to the defaults for the receiving service.
+use serde::{Deserialize, Deserializer, de::Error};
+use sousarc_log_schema::{
+  AuthorityPolicy, Level, LoggingSettings, Service,
+};
+
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Overrides {
+  level: Option<Level>,
+  db_level: Option<Level>,
+  connection_level: Option<Level>,
+  slow_db_ms: Option<u64>,
+  segment_mib: Option<u32>,
+  operational_cap_mib: Option<u32>,
+  audit_cap_mib: Option<u32>,
+  application_days: Option<u32>,
+  db_days: Option<u32>,
+  connection_days: Option<u32>,
+  error_days: Option<u32>,
+  audit_days: Option<u32>,
+  authority: Option<AuthorityPolicy>,
+}
+
+pub fn authority_default() -> LoggingSettings {
+  LoggingSettings::for_service(Service::Authority)
+}
+
+pub fn content_default() -> LoggingSettings {
+  LoggingSettings::for_service(Service::Content)
+}
+
+pub fn authority<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<LoggingSettings, D::Error> {
+  read(input, Service::Authority)
+}
+
+pub fn content<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<LoggingSettings, D::Error> {
+  read(input, Service::Content)
+}
+
+fn read<'de, D: Deserializer<'de>>(
+  input: D,
+  service: Service,
+) -> Result<LoggingSettings, D::Error> {
+  let table = Overrides::deserialize(input)?;
+  let defaults = LoggingSettings::for_service(service);
+  let settings = LoggingSettings {
+    level: table.level.unwrap_or(defaults.level),
+    db_level: table.db_level.unwrap_or(defaults.db_level),
+    connection_level: table
+      .connection_level
+      .unwrap_or(defaults.connection_level),
+    slow_db_ms: table.slow_db_ms.unwrap_or(defaults.slow_db_ms),
+    segment_mib: table
+      .segment_mib
+      .unwrap_or(defaults.segment_mib),
+    operational_cap_mib: table
+      .operational_cap_mib
+      .unwrap_or(defaults.operational_cap_mib),
+    audit_cap_mib: table
+      .audit_cap_mib
+      .unwrap_or(defaults.audit_cap_mib),
+    application_days: table
+      .application_days
+      .unwrap_or(defaults.application_days),
+    db_days: table.db_days.unwrap_or(defaults.db_days),
+    connection_days: table
+      .connection_days
+      .unwrap_or(defaults.connection_days),
+    error_days: table.error_days.unwrap_or(defaults.error_days),
+    audit_days: table.audit_days.unwrap_or(defaults.audit_days),
+    authority: table.authority.or(defaults.authority),
+  };
+  settings.validate(service).map_err(|_| {
+    if service == Service::Content
+      && settings.authority.is_some()
+    {
+      D::Error::custom("invalid setting logging.authority")
+    } else {
+      D::Error::custom("invalid setting logging")
+    }
+  })?;
+  Ok(settings)
+}
