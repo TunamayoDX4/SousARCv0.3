@@ -655,9 +655,7 @@ async fn external_json_and_image_have_distinct_children_and_one_public_result()
   );
 }
 
-#[tokio::test]
-async fn legacy_and_current_mcp_have_distinct_observation_boundaries()
- {
+async fn read_only_mcp() -> (Router, Arc<Capture>) {
   use axum::{Json, response::IntoResponse};
   let routes = Router::new().fallback(|req: Request| async move {
     if req.uri().path().ends_with("/principal") {
@@ -666,22 +664,37 @@ async fn legacy_and_current_mcp_have_distinct_observation_boundaries()
     (StatusCode::OK, PRIVATE).into_response()
   });
   let (logger, sink) = capture();
-  let app = app(authority(routes).await, logger);
+  (app(authority(routes).await, logger), sink)
+}
+
+fn mcp_request(params: serde_json::Value) -> Request {
+  let mut req = input(
+    Method::POST,
+    "/api/v1/mcp",
+    Body::from(
+      serde_json::json!({
+        "jsonrpc": "2.0", "id": 7, "method": "tools/call",
+        "params": params,
+      })
+      .to_string(),
+    ),
+  );
+  req
+    .headers_mut()
+    .insert(header::HOST, "example.test".parse().unwrap());
+  req.headers_mut().insert(
+    header::ACCEPT,
+    "application/json, text/event-stream".parse().unwrap(),
+  );
+  req
+}
+
+#[tokio::test]
+async fn legacy_and_current_mcp_have_distinct_observation_boundaries()
+ {
+  let (app, sink) = read_only_mcp().await;
   for legacy in [true, false] {
-    let mut req = input(
-      Method::POST,
-      "/api/v1/mcp",
-      Body::from(
-        r#"{"jsonrpc":"2.0","id":7,"method":"tools/call","params":{}}"#,
-      ),
-    );
-    req
-      .headers_mut()
-      .insert(header::HOST, "example.test".parse().unwrap());
-    req.headers_mut().insert(
-      header::ACCEPT,
-      "application/json, text/event-stream".parse().unwrap(),
-    );
+    let mut req = mcp_request(serde_json::json!({}));
     if legacy {
       req.headers_mut().insert(
         header::AUTHORIZATION,
@@ -724,6 +737,48 @@ async fn legacy_and_current_mcp_have_distinct_observation_boundaries()
       } else {
         Outcome::Denied
       })
+    );
+  }
+}
+
+#[tokio::test]
+async fn mcp_tool_denial_is_distinct_from_authentication() {
+  use serde_json::json;
+  let (app, sink) = read_only_mcp().await;
+  for params in [
+    json!({"name":"manage_session","arguments":{"action":"create"}}),
+    json!({"name":"get_documents","arguments":{"handles":[PRIVATE]}}),
+  ] {
+    let reply =
+      app.clone().oneshot(mcp_request(params)).await.unwrap();
+    assert_eq!(reply.status(), StatusCode::OK);
+    let trace = inquiry(reply.headers()).to_owned();
+    let body = to_bytes(reply.into_body(), 4096).await.unwrap();
+    let rpc: serde_json::Value =
+      serde_json::from_slice(&body).unwrap();
+    assert_eq!(rpc["result"]["isError"], true);
+    let checks: Vec<_> = sink
+      .rows()
+      .into_iter()
+      .filter(|r| {
+        r.trace_id.as_str() == trace && r.category.is_audit()
+      })
+      .collect();
+    assert_eq!(checks.len(), 2);
+    assert!(
+      checks
+        .iter()
+        .all(|r| r.operation == Some(Operation::AccessCheck))
+    );
+    assert!(
+      checks.iter().any(|r| r.stage == Some(Stage::Verify)
+        && r.outcome == Some(Outcome::Success)
+        && r.code.is_none())
+    );
+    assert!(
+      checks.iter().any(|r| r.stage == Some(Stage::Dispatch)
+        && r.outcome == Some(Outcome::Denied)
+        && r.code == Some(Code::AuthRejected))
     );
   }
 }

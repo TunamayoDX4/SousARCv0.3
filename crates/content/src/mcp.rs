@@ -139,9 +139,11 @@ impl Service for Upstream {
       serde_json::from_value(Value::Object(params))
         .map_err(|_| RpcError::INVALID_PARAMS)?;
     schema::validate(&tool)?;
+    // The transport has already logged credential verification.
+    // A missing tool permission denies dispatch within the same RPC.
     if tool.name == "get_documents" && !grant.batch_export() {
       crate::operations::access(
-        sousarc_logging::Stage::Verify,
+        sousarc_logging::Stage::Dispatch,
         sousarc_logging::Code::AuthRejected,
       )
       .await;
@@ -165,7 +167,7 @@ impl Service for Upstream {
       ) || tool.arguments.contains_key("session_code"))
     {
       crate::operations::access(
-        sousarc_logging::Stage::Verify,
+        sousarc_logging::Stage::Dispatch,
         sousarc_logging::Code::AuthRejected,
       )
       .await;
