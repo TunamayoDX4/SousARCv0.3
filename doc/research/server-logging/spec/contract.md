@@ -4,7 +4,7 @@
 
 ## 保存先と転記規則
 
-`<配備ルート>/var/log/sousarc/authority/` と `<配備ルート>/var/log/sousarc/content/` に各6本を置く。先頭の `/` は[配備ツリー内の論理パス](../../../../crates/layout/src/paths.rs#L5)。実パスは [Layout::log()](../../../../crates/layout/src/paths.rs#L112) で解決する。各ファイル名の `.log` を除いた部分が `category` になる。`error` は転記先だけに使う。
+`<配備ルート>/var/log/sousarc/authority/` と `<配備ルート>/var/log/sousarc/content/` に各6本を置く。先頭の `/` は[配備ツリー内の論理パス](../../../../crates/layout/src/paths.rs#L5)。実パスは [Layout::log()](../../../../crates/layout/src/paths.rs#L137) で解決する。各ファイル名の `.log` を除いた部分が `category` になる。`error` は転記先だけに使う。
 
 | 用途 | Authority の稼働中ファイル名（案） | Content の稼働中ファイル名（案） | `error.log` にも記録する ERROR |
 | --- | --- | --- | --- |
@@ -45,10 +45,10 @@
 | 分類 | `event` | 通常行の規則 |
 | --- | --- | --- |
 | application | `service.start`、`service.stop`、`component.ready`、`job.run`、`log.health` | 起動・停止の段階、機能の準備結果、回収・再配送などの処理結果、出力障害や欠落件数 |
-| application | `http.response`、`http.body`、`client.tls` | 応答生成には method、route、status、duration_ms。本文転送終了・中断は別結果。公開 TLS は Content のみ |
+| application | `http.response`、`http.body`、`client.tls` | 後述の秘匿対象を除く。応答生成には method、route、status、duration_ms。本文転送終了・中断は別結果。公開 TLS は Content のみ |
 | application | `resource.operation` | 許可した operation と outcome 必須。文書・画像の確定、閲覧やハンドル操作など。本人や資源の識別子は残さない |
-| db | `db.open`、`db.pool`、`db.operation`、`db.close` | driver 必須。操作には operation、所要時間。比較不一致・期限到達で `false` のときは `outcome=denied`、`DB_NOT_APPLIED` とし、業務成功や DB 障害と扱わない |
-| conn_content / conn_authority | `connection.tls`、`connection.close`、`upstream.request`、`upstream.body` | 接続を確認した段階だけを記録。上流要求と本文の結果は Content 側。相手の HTTP エラーは受信成功と状態コードを記録 |
+| db | `db.open`、`db.pool`、`db.operation`、`db.close` | driver 必須。操作には operation、所要時間。作成・更新・削除を伴う確定は INFO、通常の個別読取は DEBUG。比較不一致・期限到達で `false` のときは `outcome=denied`、`DB_NOT_APPLIED` とし、業務成功や DB 障害と扱わない |
+| conn_content / conn_authority | `connection.tls`、`connection.close`、`upstream.request`、`upstream.body` | 秘匿対象の要求・本文は発行しない。接続を確認した段階だけを記録。上流要求と本文の結果は Content 側。相手の HTTP エラーは受信成功と状態コードを記録 |
 | user_important_ops | `account.operation` | operation と outcome が必要。Authority は登録確定・表示名更新、Content は対応する経路の中継結果。ID 変更と削除は対象機能追加時 |
 | user_security_ops | `security.operation` | operation と outcome が必要。認証・再認証・復旧・認証器・PAT・OAuth・外部権限など。Content で確定結果を判定できないときは `unknown` |
 | user_security_ops | `key.rotation`、`audit.lookup` | Authority 限定。交代の理由と結果、照会の成否と件数。対象者・照会者の生識別子や検索語は載せない |
@@ -66,10 +66,19 @@
 
 ## 非同期処理とサーバー間の伝搬
 
-1. **発行する。** Content はルーターの外側で公開入力の `X-Request-ID`、内部用ヘッダー、`traceparent` 等を捨てる。ルートの新しい `trace_id` と `span_id` を作り、要求 extensions に格納する。認可前の拒否、404、405、413 でも同じ扱い。非キャッシュの API 応答だけ `X-Request-ID` を上書きし問い合わせ ID とする。共有キャッシュ、静的ファイル、リダイレクト先 URL へは渡さない。
+1. **発行する。** Content はルーターの外側で公開入力の `X-Request-ID`、内部用ヘッダー、`traceparent` 等を捨てる。ルートの新しい `trace_id` と `span_id` を作り、要求 extensions に格納する。認可前の拒否、404、405、413 でも同じ扱い。非キャッシュの API 応答だけ `X-Request-ID` を上書きし問い合わせ ID とする。共有キャッシュ、静的ファイル、リダイレクト先 URL へは渡さない。秘匿対象は下の規則を優先する。
 2. **上流に渡す。** [通常](../../../../crates/content/src/main.rs#L361)・[キャッシュ照合](../../../../crates/content/src/main.rs#L239)・[辞書 HEAD](../../../../crates/content/src/search_dictionary.rs#L99)・[外部 JSON](../../../../crates/content/src/external/authority.rs#L137)・[画像](../../../../crates/content/src/external/authority.rs#L209)の各送信で子 span を新設。転送ヘッダーを選別した後に `X-SousARC-Trace-Id` と `X-SousARC-Parent-Span-Id` を各1値、現在の trace と送信 span で設定する。外部サービスや OAuth の外向き通信には付けない。
 3. **受ける。** Authority は相互 TLS 検証済みの Content 専用経路だけで両値が単一、規定長、小文字16進、非零なら継承し、受信側の新しい子 span を切る。片方欠落、重複、結合値、不正、旧版、信頼不明では両方を捨てて新規ルートとする。ID の不備だけで本来の要求を拒否しない。接続認証自体に失敗した場合は要求を通さない。HTTP 到達前の TLS は独自の trace とし、近い時刻から結ばない。
 4. **並行処理を分離する。** `LogContext` は所有する ID と明示的な参照だけを持つ。子タスクは生成時に親 ID をコピーし新規 span を持つ。非同期は [Instrument](https://docs.rs/tracing/0.1.44/tracing/struct.Span.html#in-asynchronous-code) を Future ごとに適用し、`enter()` のガードを `.await` 越しに保持しない。フィルターや再起動に依存する `tracing::span::Id` は永続化しない。定期ジョブは別 trace。接続再利用でも要求は毎回別 trace。
 5. **必要な因果だけ渡す。** 記録処理が返す `EventRef` はイベント ID のみ。`RefSet` に直接原因 `caused_by`、直前の試行 `retry_of`、復旧対象 `recovery_of`、他の既知の関連 `related_to` の順で重複を除いて最大8件、同順位は呼出元の指定順で保持する。兄弟で共有する「直前のログ」や過去の本文は持たない。伝播するのは実際に受け取った参照のみ。前の試行 ID が取れなければ省略し、サーバー間では trace を用いる。永続再配送の同一結果は新規 ID を発行しない。
 
 文書の [request_id](../../../../crates/documents/src/mutations/external_edit.rs#L332)、文書イベント ID、RPC ID、アカウント、Cookie、鍵世代を相関 ID に流用しない。ログ用 ID も認可・キャッシュ・業務上の重複排除には使わない。[W3C Trace Context のプライバシー上の考慮](https://www.w3.org/TR/trace-context/#privacy-considerations)を参照した独自の内部規約である。
+
+## 復旧要求を秘匿する例外
+
+[復旧メールの不一致](../../../../crates/auth/src/flows.rs#L650)は即時 202 となり、[一致時だけ送信を待つ](../../../../crates/auth/src/flows.rs#L675)。[処理基盤の失敗](../../../../crates/auth/src/router.rs#L59)は 503 になり得る。個別の状態や処理時間から存在を推定できるため、`recovery.start` と `recovery.email` では以下を両役割の通常規則より優先する。
+
+- ルート判定時に出力制限を設定し、抽出失敗、上流、DB、SMTP、子タスク、本文の終了、TRACE、要約、タイムアウトまで保持する。外部ヘッダーから制限の解除を許さない。経路の識別は[既存の定義](../../../../crates/auth/src/router.rs#L347)に合わせ、本文を解析し直さない。
+- 到達した役割ごとに、本人照合前の入口で `security.operation`、該当 operation、`stage=start`、`level=INFO`、`outcome=unknown` を1件だけ記録する。個別行は必須項目とこの3項目（operation、stage、outcome）のみ。両側は独立の新規ルートとし、この要求に限って内部相関ヘッダーの付与・継承と公開の問い合わせ ID を省く。仮名、存在有無、結果の詳細、件数、所要時間、参照、接続 ID を出さない。
+- この処理に属する個別の `http.response`、`http.body`、上流送信・本文、DB、メールは発行しない。実接続の観測を要求と結び付けない。送信・処理基盤の障害は定期処理の別 trace に集約し、`job.run` の `auth.recovery.summary` と固定コードで通知。特定の1要求に対応する時刻・件数・状態別の内訳は示さない。
+- 復旧証明の検証と置換は、別経路で本人を確認した後に[監査の確定条件](audit.md)に従う。本規則はログ上の推測を減らす。実際の HTTP 応答・所要時間の相違そのものを解消する場合は、別途認証 API の変更を検討する。

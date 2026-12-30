@@ -4,7 +4,7 @@
 
 ## 何を調べられるようにするか
 
-1. 例えば Content から返った 502 の問い合わせ ID で `application.log` を検索し、`refs` から `conn_authority.log` の原因に移る。証明書の名前不一致なら、時刻・検証段階・意味・確認先を表示する。[具体的な4行](fixtures.md)は要約を重ねても2事実になる。
+1. 例えば Content から返った 502 の問い合わせ ID で `application.log` と `conn_authority.log` を横断検索し、`refs` から `conn_authority.log` の原因に移る。証明書の名前不一致なら、時刻・検証段階・意味・確認先を表示する。[具体的な4行](fixtures.md)は[画面例](reader.md)のとおり要約を重ねても2事実になる。
 2. Authority がログインを確定した後に中継が途切れた場合は、Authority の成功、Content の通信失敗、Content からは操作結果不明という3つを区別する。同時刻の他人のログを時刻だけで結ばない。
 3. 本人確認を要する照会は Authority でのみ実施する。通常の運用者は氏名や UUID を扱わず、問い合わせ ID と障害コードから調べる。本人のアカウントを照合する担当者には、対象期間の許可された事実だけを返す。
 
@@ -47,7 +47,7 @@
 | 7 調査の統合・再割当 | [実装タスク、先行条件、指示書の切出し](work.md) |
 | 8 全体設計 | このページ、[記録先と転記規則](contract.md)、[監査と縮退](audit.md) |
 | 9 領域別仕様 | [出力禁止の型と検査](safety.md) ・ [仮名化、照会、監査予約](audit.md) ・ [配備と停止](runtime.md) ・ [読込と検索](reader.md) |
-| 10 レビュー | [調査・試験の根拠とレビュー記録](verification.md) ・ [実装時の受入試験](acceptance.md) |
+| 10 レビュー | [調査・試験の根拠とレビュー記録](verification.md#review) ・ [実装時の受入試験](acceptance.md) |
 
 ## 実装前に押さえる差分
 

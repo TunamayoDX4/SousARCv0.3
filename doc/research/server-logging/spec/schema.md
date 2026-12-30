@@ -32,7 +32,7 @@
         "document.create","image.write","image.update","image.delete","image.storage","mail","external.discovery",
         "browse","browse.open","browse.list","browse.move","browse.close","browse.extend","admin.seed","admin.reindex",
         "public.root","public.prefix","handle.issue","handle.update","handle.lookup","oauth.discovery","search.reindex",
-        "search.cleanup","mcp.list","mcp.resource"
+        "search.cleanup","mcp.list","mcp.resource","auth.recovery.summary"
       ]
     }
   },
@@ -81,7 +81,7 @@
     "route": {
       "enum": [
         "auth.options","auth.register","auth.login","auth.me","auth.profile","auth.logout","auth.reauth",
-        "auth.recovery","auth.credentials","auth.integrations","auth.pat","auth.oauth","oauth","documents",
+        "auth.recovery.verify","auth.credentials","auth.integrations","auth.pat","auth.oauth","oauth","documents",
         "images","external.rest","external.mcp","external.session","mcp","search","dictionary","static","api",
         "unmatched","redirect","oauth.discovery","public.root","public.prefix"
       ]
@@ -234,6 +234,24 @@
             ]
           }
         }
+      }
+    },
+    {
+      "if": {"required":["operation"],"properties":{"operation":{"enum":["recovery.start","recovery.email"]}}},
+      "then": {
+        "required": ["stage","outcome"],
+        "properties": {"level":{"const":"INFO"},"stage":{"const":"start"},"outcome":{"const":"unknown"},"projection":{"const":"full"}},
+        "propertyNames": {"enum":[
+          "schema_version","timestamp","service","level","category","projection","event","log_event_id","trace_id",
+          "span_id","operation","outcome","stage"
+        ]}
+      }
+    },
+    {
+      "if": {"required":["operation"],"properties":{"operation":{"const":"auth.recovery.summary"}}},
+      "then": {
+        "properties": {"event":{"const":"job.run"}},
+        "propertyNames": {"enum":["schema_version","timestamp","service","level","category","projection","event","log_event_id","trace_id","span_id","operation","outcome","code"]}
       }
     }
   ]
