@@ -12,6 +12,20 @@ use std::fs;
 const STREAMS: &[&str] = &["stdout", "stderr", "db", "journal"];
 const DB: &[u8] = b"{\"event\":\"db.open\"}\n";
 
+// Run the same gate during ordinary workspace tests. Keep diagnostics
+// here constant even if a file name itself contains a synthetic secret.
+#[test]
+fn workspace_output_sites_are_reviewed() {
+  let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+    .ancestors()
+    .nth(2)
+    .unwrap();
+  assert!(
+    guard::scan(root).is_empty(),
+    "run cargo xtask check-log-output"
+  );
+}
+
 fn capture(db: &[u8], extra: Option<(&str, &[u8])>) -> Capture {
   let mut captured = Capture::default();
   for &stream in STREAMS {
