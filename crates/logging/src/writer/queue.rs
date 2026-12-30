@@ -1,6 +1,6 @@
-use super::{Snapshot, Status};
+use super::{Snapshot, Status, health::ClosedDrops};
 use crate::{
-  Code, EmitFailure, Level, Prepared, Service, Sink,
+  Category, Code, EmitFailure, Level, Prepared, Service, Sink,
 };
 use std::{
   collections::VecDeque,
@@ -133,6 +133,7 @@ pub(super) struct Queue {
   pending: Mutex<Pending>,
   wake: Condvar,
   space: Notify,
+  closed_drops: ClosedDrops,
   pub status: Arc<Mutex<Status>>,
 }
 
@@ -144,6 +145,7 @@ impl Queue {
       pending: Mutex::default(),
       wake: Condvar::new(),
       space: Notify::new(),
+      closed_drops: ClosedDrops::default(),
       status: Default::default(),
     }
   }
@@ -251,7 +253,11 @@ impl Queue {
     Ok(())
   }
 
-  fn rejected(&self, failure: EmitFailure, lost: u64) {
+  fn rejected(
+    &self,
+    failure: EmitFailure,
+    lost: Option<(Category, u32)>,
+  ) {
     let mut status =
       self.status.lock().unwrap_or_else(|e| e.into_inner());
     match failure {
@@ -269,7 +275,23 @@ impl Queue {
       }
       _ => return,
     }
-    status.lost_lines = status.lost_lines.saturating_add(lost);
+    let Some((category, lines)) = lost else {
+      // A reserved item remains in the durable outbox.
+      return;
+    };
+    status.lost_lines =
+      status.lost_lines.saturating_add(u64::from(lines));
+    drop(status);
+    // If shutdown raced a full queue, the consumer may already have
+    // drained the last notification. Never report via the closed sink.
+    if failure == EmitFailure::Closed || self.pending().closed {
+      self.closed_drops.add(
+        self.service,
+        &self.status,
+        category,
+        lines,
+      );
+    }
   }
 
   pub fn notify_rejections(
@@ -305,10 +327,13 @@ impl Sink for Queue {
     if item.record().category.is_audit() {
       return Err(EmitFailure::Invalid);
     }
-    let lines = 1 + u64::from(item.summary().is_some());
+    let lost = Some((
+      item.record().category,
+      1 + u32::from(item.summary().is_some()),
+    ));
     self
       .accept(item, None)
-      .inspect_err(|e| self.rejected(*e, lines))
+      .inspect_err(|e| self.rejected(*e, lost))
   }
 
   async fn submit_audit(
@@ -318,7 +343,10 @@ impl Sink for Queue {
     if !item.record().category.is_audit() {
       return Err(EmitFailure::Invalid);
     }
-    let lines = 1 + u64::from(item.summary().is_some());
+    let lost = Some((
+      item.record().category,
+      1 + u32::from(item.summary().is_some()),
+    ));
     let deadline = tokio::time::Instant::now() + OBSERVE_WAIT;
     loop {
       // Register before checking capacity so a concurrent
@@ -328,13 +356,13 @@ impl Sink for Queue {
         Err(EmitFailure::Full) => (),
         result => {
           return result
-            .inspect_err(|e| self.rejected(*e, lines));
+            .inspect_err(|e| self.rejected(*e, lost));
         }
       }
       if tokio::time::timeout_at(deadline, space).await.is_err()
         || tokio::time::Instant::now() >= deadline
       {
-        self.rejected(EmitFailure::Timeout, lines);
+        self.rejected(EmitFailure::Timeout, lost);
         return Err(EmitFailure::Timeout);
       }
     }
@@ -352,7 +380,7 @@ impl Sink for Queue {
     let (tx, rx) = oneshot::channel();
     self
       .accept(item, Some(tx))
-      .inspect_err(|e| self.rejected(*e, 0))?;
+      .inspect_err(|e| self.rejected(*e, None))?;
     rx.await.map_err(|_| EmitFailure::Closed)?
   }
 }

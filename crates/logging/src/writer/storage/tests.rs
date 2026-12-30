@@ -451,6 +451,103 @@ async fn full_audit_on_restart_keeps_reservations_and_operations_available()
 }
 
 #[tokio::test]
+async fn closed_submissions_notify_once_even_after_shutdown() {
+  use crate::Sink as _;
+  const CHILD: &str = "SOUSARC_CLOSED_WRITER_FIXTURE";
+  if std::env::var_os(CHILD).is_none() {
+    let result = std::process::Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "writer::storage::tests::closed_submissions_notify_once_even_after_shutdown", "--nocapture"])
+      .env(CHILD, "1")
+      .output()
+      .unwrap();
+    assert!(result.status.success());
+    let stderr = std::str::from_utf8(&result.stderr).unwrap();
+    let mut lines = stderr.lines();
+    assert!(
+      lines.next()
+        == Some(
+          "SousARC LOG_DROPPED service=content category=user_security_ops count=1"
+        )
+    );
+    assert!(
+      lines.next()
+        == Some(
+          "SousARC LOG_DROPPED service=content category=application count=2"
+        )
+    );
+    assert!(lines.next().is_none());
+    return;
+  }
+  let root = paths();
+  let data = root.path().join("data");
+  let writer = super::super::Writer::open(
+    Service::Content,
+    LoggingSettings::for_service(Service::Content),
+    &root.path().join("log"),
+    &data,
+  )
+  .unwrap();
+  let ctx = writer.logger().root().unwrap();
+  let handle = writer.handle();
+  // The writer has stopped accepting and is still syncing its queues.
+  let dir =
+    Directory::open(&data.join("log-state/maintenance"))
+      .unwrap();
+  let held = dir.locked().unwrap();
+  let shutdown =
+    tokio::spawn(writer.shutdown(Duration::from_secs(5)));
+  tokio::time::timeout(Duration::from_secs(2), async {
+    while !handle.status().closed {
+      tokio::task::yield_now().await;
+    }
+  })
+  .await
+  .unwrap();
+  let direct = || {
+    ctx
+      .event(Event::SecurityOperation, Level::Error)
+      .operation(Operation::LoginFinish)
+      .outcome(Outcome::Failure)
+      .code(Code::AuthUnavailable)
+      .observe()
+  };
+  assert_eq!(direct().await, Err(EmitFailure::Closed));
+  drop(held);
+  shutdown.await.unwrap().unwrap();
+  assert_eq!(direct().await, Err(EmitFailure::Closed));
+  // The first rejection in another category happens after thread exit.
+  for _ in 0..8 {
+    assert_eq!(
+      ctx
+        .event(Event::JobRun, Level::Error)
+        .code(Code::JobFailed)
+        .emit(),
+      Err(EmitFailure::Closed)
+    );
+  }
+  assert_eq!(handle.status().rejected_closed, 10);
+  assert_eq!(handle.status().lost_lines, 18);
+
+  // A durable reservation still belongs to its owner for redelivery.
+  let other = paths();
+  let reserved = super::super::Writer::open(
+    Service::Authority,
+    settings(),
+    &other.path().join("log"),
+    &other.path().join("data"),
+  )
+  .unwrap();
+  let handle = reserved.handle();
+  let item = audit(&reserved.logger());
+  reserved.shutdown(Duration::from_secs(5)).await.unwrap();
+  assert_eq!(
+    handle.queue.deliver(item).await,
+    Err(EmitFailure::Closed)
+  );
+  assert_eq!(handle.status().lost_lines, 0);
+}
+
+#[tokio::test]
 async fn shutdown_timeout_keeps_exclusion_until_the_thread_finishes()
  {
   let root = paths();

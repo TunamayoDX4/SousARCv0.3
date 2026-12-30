@@ -10,7 +10,7 @@ use super::Failure;
   target_os = "macos",
   windows
 ))]
-use crate::{Code, LogWrapperDiagnostic, Service};
+use crate::{Category, Code, LogWrapperDiagnostic, Service};
 #[cfg(any(
   target_os = "linux",
   target_os = "macos",
@@ -59,6 +59,88 @@ struct History {
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl History {
+  fn new() -> Self {
+    Self {
+      last: Instant::now(),
+      count: 0,
+    }
+  }
+
+  fn increment_due(&mut self, count: u32) -> Option<u32> {
+    let now = Instant::now();
+    let due = self.count == 0
+      || now.duration_since(self.last)
+        >= Duration::from_secs(60);
+    self.count = self.count.saturating_add(count);
+    if due {
+      self.last = now;
+      Some(self.count)
+    } else {
+      None
+    }
+  }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+fn emergency(
+  service: Service,
+  status: &Mutex<Status>,
+  dest: Option<Destination>,
+  code: Code,
+  count: u32,
+) {
+  let mut diagnostic = LogWrapperDiagnostic::new(code)
+    .service(service)
+    .count(count);
+  if let Some(Destination::Full(category)) = dest {
+    diagnostic = diagnostic.category(category);
+  }
+  if crate::diagnostic::write_diagnostic(diagnostic).is_err() {
+    let mut state =
+      status.lock().unwrap_or_else(|e| e.into_inner());
+    state.stderr_failures =
+      state.stderr_failures.saturating_add(1);
+  }
+}
+
+// The consumer may have exited. Keep the throttle with the last
+// producers, independent of the queue and of all storage locks.
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+#[derive(Default)]
+pub(super) struct ClosedDrops(
+  Mutex<HashMap<Category, History>>,
+);
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
+impl ClosedDrops {
+  pub(super) fn add(
+    &self,
+    service: Service,
+    status: &Mutex<Status>,
+    category: Category,
+    lines: u32,
+  ) {
+    let due = self
+      .0
+      .lock()
+      .unwrap_or_else(|e| e.into_inner())
+      .entry(category)
+      .or_insert_with(History::new)
+      .increment_due(lines);
+    if let Some(count) = due {
+      emergency(
+        service,
+        status,
+        Some(Destination::Full(category)),
+        Code::LogDropped,
+        count,
+      );
+    }
+  }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos", windows))]
 pub(super) struct Health {
   pub status: Arc<Mutex<Status>>,
   service: Service,
@@ -84,19 +166,7 @@ impl Health {
     code: Code,
     count: u32,
   ) {
-    let mut diagnostic = LogWrapperDiagnostic::new(code)
-      .service(self.service)
-      .count(count);
-    if let Some(Destination::Full(category)) = dest {
-      diagnostic = diagnostic.category(category);
-    }
-    if crate::diagnostic::write_diagnostic(diagnostic).is_err()
-    {
-      let mut state =
-        self.status.lock().unwrap_or_else(|e| e.into_inner());
-      state.stderr_failures =
-        state.stderr_failures.saturating_add(1);
-    }
+    emergency(self.service, &self.status, dest, code, count);
   }
 
   pub fn notice(
@@ -105,19 +175,12 @@ impl Health {
     code: Code,
     count: u32,
   ) {
-    let now = Instant::now();
-    let history =
-      self.issues.entry(Issue(dest, code)).or_insert(History {
-        last: now,
-        count: 0,
-      });
-    let due = history.count == 0
-      || now.duration_since(history.last)
-        >= Duration::from_secs(60);
-    history.count = history.count.saturating_add(count);
-    if due {
-      history.last = now;
-      let count = history.count;
+    let due = self
+      .issues
+      .entry(Issue(dest, code))
+      .or_insert_with(History::new)
+      .increment_due(count);
+    if let Some(count) = due {
       self.notify(dest, code, count);
     }
   }
