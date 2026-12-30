@@ -1,6 +1,6 @@
 mod support;
 
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use serde::Deserialize;
 use serde_json::json;
 use sousarc_lindera::DictionaryAnalyzer;
@@ -13,11 +13,13 @@ use sousarc_ssdf::{
 };
 use std::{
   collections::{BTreeMap, BTreeSet},
-  fs,
+  fmt, fs,
   hint::black_box,
+  io::{self, Write},
   path::Path,
   time::{Duration, Instant},
 };
+use support::Dictionary;
 
 const LIMIT: usize = 5;
 const ITERATIONS: usize = 100;
@@ -123,8 +125,140 @@ struct ResultId {
 #[derive(Deserialize)]
 struct Query {
   query: String,
-  category: String,
+  category: Category,
   expected: Vec<ResultId>,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Category {
+  Id,
+  PlainTerm,
+  Ambiguous,
+  MultiTerm,
+  Inflection,
+  Heading,
+  Table,
+  Normalization,
+  NoMatch,
+  NamedEntity,
+}
+
+impl Category {
+  fn label(self) -> &'static str {
+    match self {
+      Self::Id => "id",
+      Self::PlainTerm => "plain_term",
+      Self::Ambiguous => "ambiguous",
+      Self::MultiTerm => "multi_term",
+      Self::Inflection => "inflection",
+      Self::Heading => "heading",
+      Self::Table => "table",
+      Self::Normalization => "normalization",
+      Self::NoMatch => "no_match",
+      Self::NamedEntity => "named_entity",
+    }
+  }
+}
+
+#[derive(Clone, Copy)]
+enum Method {
+  Legacy,
+  Auto,
+  Lindera(Dictionary),
+}
+
+impl Method {
+  fn label(self) -> &'static str {
+    match self {
+      Self::Legacy => "legacy",
+      Self::Auto => "auto",
+      Self::Lindera(kind) => kind.name(),
+    }
+  }
+}
+
+enum SearchMetric {
+  Header,
+  Load(Dictionary, Duration),
+  Query {
+    method: Method,
+    category: Category,
+    number: usize,
+    document_rank: Option<usize>,
+    section_rank: Option<usize>,
+    p50: f64,
+    p95: f64,
+    hits: usize,
+  },
+  Summary {
+    method: Method,
+    document_in_top5: usize,
+    section_in_top5: usize,
+    positive_queries: usize,
+    p50: f64,
+    p95: f64,
+  },
+}
+
+impl fmt::Display for SearchMetric {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    match self {
+      Self::Header => f.write_str(
+        "method\tcategory\tquery_no\tdocument_rank\tentry_anchor_rank\tp50_us\tp95_us\thits",
+      ),
+      Self::Load(kind, elapsed) => write!(
+        f,
+        "{} load: {:.3} ms",
+        kind.name(),
+        elapsed.as_secs_f64() * 1_000.0
+      ),
+      Self::Query {
+        method,
+        category,
+        number,
+        document_rank,
+        section_rank,
+        p50,
+        p95,
+        hits,
+      } => {
+        let rank = |rank: Option<usize>| {
+          rank.map_or_else(|| "-".into(), |n| n.to_string())
+        };
+        write!(
+          f,
+          "{}\t{}\t{number}\t{}\t{}\t{p50:.2}\t{p95:.2}\t{hits}",
+          method.label(),
+          category.label(),
+          rank(*document_rank),
+          rank(*section_rank)
+        )
+      }
+      Self::Summary {
+        method,
+        document_in_top5,
+        section_in_top5,
+        positive_queries,
+        p50,
+        p95,
+      } => write!(
+        f,
+        "{}: top {LIMIT} known document {document_in_top5}/{positive_queries}, \
+         known entry + anchor {section_in_top5}/{positive_queries}, \
+         p50 {p50:.2} µs, p95 {p95:.2} µs",
+        method.label()
+      ),
+    }
+  }
+}
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only fixed search categories, counts, ranks and timings reach stderr"
+)]
+fn write_metric(metric: SearchMetric) -> io::Result<()> {
+  writeln!(io::stderr().lock(), "{metric}")
 }
 
 struct LegacyRow<'a> {
@@ -184,20 +318,14 @@ fn compare_mode(
   docs: &[SearchDocument],
   queries: &[Query],
   legacy: &[LegacyRow<'_>],
-  mode: &str,
+  method: Method,
   dictionary: Option<&DictionaryAnalyzer>,
 ) -> Result<()> {
-  let ids: BTreeMap<_, _> = docs
-    .iter()
-    .map(|doc| {
-      (doc.entry.key.as_str(), doc.entry.id.as_deref().unwrap())
-    })
-    .collect();
   let mut all_times = Vec::new();
   let mut document_in_top5 = 0;
   let mut section_in_top5 = 0;
   let mut positive_queries = 0;
-  for query in queries {
+  for (index, query) in queries.iter().enumerate() {
     let mut request = SearchRequest {
       query: query.query.clone(),
       book: Some(docs[0].entry.key.clone()),
@@ -209,7 +337,8 @@ fn compare_mode(
       request.methods =
         Some(BTreeMap::from([("bm25".into(), 1.0)]));
     }
-    let (hits, mut times) = if mode == "legacy" {
+    let (hits, mut times) = if matches!(method, Method::Legacy)
+    {
       measure(|| legacy_top5(legacy, &query.query))
     } else {
       let (response, times) = measure(|| {
@@ -220,10 +349,11 @@ fn compare_mode(
             .map(|d| d as &dyn sousarc_search::Analyzer),
         )
       });
-      let response = response.map_err(anyhow::Error::msg)?;
+      let response = response
+        .map_err(|_| anyhow::anyhow!("search failed"))?;
       ensure!(
         !response.incomplete,
-        "{mode} skipped part of the fixture"
+        "search skipped part of the fixture"
       );
       let hits = response
         .hits
@@ -254,40 +384,32 @@ fn compare_mode(
       document_in_top5 += usize::from(document_rank.is_some());
       section_in_top5 += usize::from(section_rank.is_some());
     }
-    let top5 = hits
-      .iter()
-      .map(|hit| {
-        let id = ids[hit.entry_key.as_str()];
-        match &hit.anchor {
-          Some(anchor) => format!("{id}#{anchor}"),
-          None => id.to_owned(),
-        }
-      })
-      .collect::<Vec<_>>()
-      .join(", ");
     let (p50, p95) = percentiles(&mut times);
     all_times.extend(times);
-    let show_rank = |rank: Option<usize>| {
-      rank.map_or_else(|| "-".into(), |rank| rank.to_string())
-    };
-    eprintln!(
-      "{mode}\t{}\t{}\t{}\t{}\t{p50:.2}\t{p95:.2}\t{top5}",
-      query.category,
-      query.query,
-      show_rank(document_rank),
-      show_rank(section_rank),
-    );
+    write_metric(SearchMetric::Query {
+      method,
+      category: query.category,
+      number: index + 1,
+      document_rank,
+      section_rank,
+      p50,
+      p95,
+      hits: hits.len(),
+    })?;
   }
   let (p50, p95) = percentiles(&mut all_times);
-  eprintln!(
-    "{mode}: top {LIMIT} known document {document_in_top5}/{positive_queries}, known entry + anchor {section_in_top5}/{positive_queries}, p50 {p50:.2} µs, p95 {p95:.2} µs"
-  );
+  write_metric(SearchMetric::Summary {
+    method,
+    document_in_top5,
+    section_in_top5,
+    positive_queries,
+    p50,
+    p95,
+  })?;
   Ok(())
 }
 
-#[test]
-#[ignore = "manual release-mode comparison using the two fixture ZIPs"]
-fn compare_rank_and_latency() -> Result<()> {
+fn compare_fixtures() -> Result<()> {
   let root =
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
   let assets = root.join(ASSETS);
@@ -302,11 +424,8 @@ fn compare_rank_and_latency() -> Result<()> {
   )?;
   let query_path =
     root.join("tests/search-fixtures/queries.json");
-  let queries: Vec<Query> = serde_json::from_slice(
-    &fs::read(&query_path).with_context(|| {
-      format!("read {}", query_path.display())
-    })?,
-  )?;
+  let queries: Vec<Query> =
+    serde_json::from_slice(&fs::read(query_path)?)?;
   ensure!(!queries.is_empty(), "missing judged queries");
   let legacy: Vec<_> = docs
     .iter()
@@ -319,20 +438,54 @@ fn compare_rank_and_latency() -> Result<()> {
     })
     .collect();
 
-  eprintln!(
-    "method\tcategory\tquery\tdocument_rank\tentry_anchor_rank\tp50_us\tp95_us\ttop5"
-  );
-  compare_mode(&docs, &queries, &legacy, "legacy", None)?;
-  compare_mode(&docs, &queries, &legacy, "auto", None)?;
-  for name in ["ipadic", "ipadic-neologd"] {
-    let (_temp, dictionary) = support::open_dictionary(name)?;
+  write_metric(SearchMetric::Header)?;
+  compare_mode(&docs, &queries, &legacy, Method::Legacy, None)?;
+  compare_mode(&docs, &queries, &legacy, Method::Auto, None)?;
+  for kind in Dictionary::ALL {
+    let (_temp, dictionary, elapsed) =
+      support::open_dictionary(kind)?;
+    write_metric(SearchMetric::Load(kind, elapsed))?;
     compare_mode(
       &docs,
       &queries,
       &legacy,
-      name,
+      Method::Lindera(kind),
       Some(&dictionary),
     )?;
   }
   Ok(())
+}
+
+#[test]
+#[ignore = "manual release-mode comparison using the two fixture ZIPs"]
+fn compare_rank_and_latency() {
+  support::protect_panics();
+  assert!(
+    compare_fixtures().is_ok(),
+    "search comparison failed"
+  );
+}
+
+#[test]
+fn search_metrics_reject_unlisted_categories() {
+  let unknown = r#"{"query":"private","category":"private\ntext","expected":[]}"#;
+  assert!(serde_json::from_str::<Query>(unknown).is_err());
+}
+
+#[test]
+fn search_metrics_only_render_fixed_labels_and_numbers() {
+  let metric = SearchMetric::Query {
+    method: Method::Lindera(Dictionary::Ipadic),
+    category: Category::PlainTerm,
+    number: 2,
+    document_rank: Some(1),
+    section_rank: None,
+    p50: 1.25,
+    p95: 2.0,
+    hits: 3,
+  };
+  assert!(
+    metric.to_string()
+      == "ipadic\tplain_term\t2\t1\t-\t1.25\t2.00\t3"
+  );
 }
