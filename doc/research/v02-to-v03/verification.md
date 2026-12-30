@@ -179,7 +179,7 @@ cargo test --locked -p sousarc-content --bin sousarc-content-server -- external:
 (cd web && node --test --test-concurrency=3 tests/{editor-heading-links,editor-link-paste,editor-picked-link,editor-reference-v13,editor-references,formula-picker,function-cells,function-clipboard,linked-inputs,reference-inspection,reference-picker,reference-roundtrip,reference-sources,reference-view,reader-wysiwyg-v7}.test.ts)
 ```
 
-WASM は [xtask の手順](../../../crates/xtask/src/build.rs#L187)でビルドだけ `--release` に変更し、Node.js 向けの生成物と試料を一時ディレクトリに置いた。
+WASM は [xtask の手順](../../../crates/xtask/src/build.rs#L100)でビルドだけ `--release` に変更し、Node.js 向けの生成物と試料を一時ディレクトリに置いた。
 
 ## 部分参照の追加後
 

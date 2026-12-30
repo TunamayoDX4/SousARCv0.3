@@ -90,20 +90,20 @@ PNG・JPEG・GIF・WebP の**原本をそのまま保存**する。1ファイル
 }
 ```
 
-- SSDF v9〜v13 の `image` は節・引用・リスト項目・折りたたみ・囲み枠に配置できる。`inline_image` は段落または[表の通常セル](table-v9.md)の直下で使える。v10 以降の[関数セル](function-cells.md)が `.inner()` で画像を表示しても、保存する画像参照は参照先の本文にあるものだけになる。
+- SSDF v9〜v15 の `image` は節・引用・リスト項目・折りたたみ・囲み枠に配置できる。`inline_image` は段落または[表の通常セル](table-v9.md)の直下で使える。v10 以降の[関数セル](function-cells.md)が `.inner()` で画像を表示しても、保存する画像参照は参照先の本文にあるものだけになる。
 - `alt` と `element_description` は文字列。`thumbnail` は任意で、指定時の `width` と `height` は正の10進数（整数部1〜5桁、任意の小数部1〜3桁）に小文字の `px` または `em` を付ける。
 - [文書保存](../../crates/documents/src/mutations.rs#L762)では、既存の本文と比べて新たに現れた画像 UUID を検査する。本人の Web セッションから本人の登録済み画像を指定した場合に許可する。原本が削除された文書も参照を保ったまま再保存できる。
 - 外部 API と MCP は SSDF 内の既存参照を保持できる。未参照の UUID の追加や管理はできない。文書読み取りと画像読み取りの両方を明示的に許可した場合は、文書の版と画像の挿入位置から[原本または縮小版を個別取得](document-api-contract.md#画像)できる。検索と平文・Markdown・HTML 出力には Alt とキャプションを使い、認証付きの配信 URL を含めない。[外部出力](../../crates/ssdf/src/document/external/render.rs#L309) ・ [外部編集の試験](../../crates/documents/src/mutations/external_edit/tests.rs)
 
 ## Web 画像 API
 
-[権威サーバー](../../crates/authority/src/main.rs#L372)が Web の認証済み利用者から所有者を決める。基点は `/api/v1/images`。変更要求は Origin と `X-SousARC-CSRF` ヘッダーを検査する。[ルーティングと入力処理](../../crates/images/src/api.rs#L22)
+[権威サーバー](../../crates/authority/src/main.rs#L258)が Web の認証済み利用者から所有者を決める。基点は公開 URL に `/api/v1/images` を付けた先。[指定パスで公開](public-url.md)する場合の例は `/apps/arc/api/v1/images`。変更要求は Origin と `X-SousARC-CSRF` ヘッダーを検査する。[ルーティングと入力処理](../../crates/images/src/api.rs#L22)
 
 | 基点からの操作 | 入出力 |
 | --- | --- |
 | GET | 新しい順に最大50枚。任意の `q` は ID・画像名の部分一致、`cursor` は次のページの開始点。使用量・予約量・容量・1枚の上限をバイト単位で返す |
 | POST | 1枚ごとに multipart/form-data で `request_id`、`id`、`display_name`、`description`、`file` を送る。201 と登録情報を返す |
-| GET /{key} | 原本をストリームで返す。他人の画像や削除済みの画像には404を返す |
+| GET /{key} | 原本をストリームで返す。`HEAD /{key}` では本文を送らず、`Content-Length` に原本のバイト数を返す。他人の画像や削除済みの画像には404を返す |
 | GET /{key}/metadata | 画像の情報と更新版 `revision` を返す |
 | POST /{key}/metadata | JSON で `revision`、`id`、`display_name`、`description` を送り、更新した情報を返す |
 | POST /{key}/delete | JSON で `revision` を送り、成功時は204。編集中や閲覧中の同じウィンドウに削除を通知する |

@@ -34,7 +34,7 @@ unset SOUSARC_SESSION
 
 ## 接続して検索する
 
-クライアントをStreamable HTTPで`/api/v1/mcp`に接続すると、`tools/list`で`search`を取得できます。各POSTに`Authorization: Bearer <token>`を付けます。次の例は、初期化と検索までのやり取りを順に実行します。
+クライアントをStreamable HTTPで`$SOUSARC_PUBLIC_URL/api/v1/mcp`に接続すると、`tools/list`で`search`を取得できます。各POSTに`Authorization: Bearer <token>`を付けます。次の例は、初期化と検索までのやり取りを順に実行します。
 
 ```bash
 sousarc_mcp() {
@@ -70,7 +70,7 @@ sousarc_mcp --header "$MCP_VERSION_HEADER" \
 
 - 発行時のHTTP 401はブラウザーセッション、HTTP 403は`Origin`と`X-Sousarc-CSRF: 1`を確認してください。
 - HTTP 404は、指定したBookを発行元アカウントで現在閲覧できるか確認してください。委任トークンの使用時にも閲覧権限を照合します。
-- `/mcp`でHTTP 401が返った場合は、ログインして新しい委任トークンを発行してください。ログアウト、セッションの失効、トークンの期限切れ、権威プロセスの再起動でトークンは使えなくなります。
+- `$SOUSARC_PUBLIC_URL/api/v1/mcp`でHTTP 401が返った場合は、ログインして新しい委任トークンを発行してください。ログアウト、セッションの失効、トークンの期限切れ、権威プロセスの再起動でトークンは使えなくなります。
 - 発行時のHTTP 429は、保持できる委任数の上限に達しています。トークンの有効期限を過ぎてから再度発行してください。
 - HTTP 200でも`result.isError`が`true`の場合は、`result.content[0].text`を確認して検索引数を修正してください。
 - 検索結果のJSONが8 MiBを超えると、MCPは内部エラーを返します。`limit`を下げるか、検索条件を絞ってください。

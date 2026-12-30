@@ -30,14 +30,14 @@
 
 ## masterからの機能別差分
 
-2026年12月9日時点の統合対象を、GUIモックを中心とした従来のmaster（`9fae7a332f3c0`）と比較しています。動作を試す場合は[起動手順](run.md)と[試験手順](run.md#試験)、実施済みの結果を確認する場合は[検証記録](verification.md)を参照してください。
+GUIモックを中心とした従来のmaster（`9fae7a332f3c0`）から、2026年12月30日の[指定パスへの配備](verification.md#public-url-merge)までの主な変更をまとめています。動作を試す場合は[起動手順](run.md)と[試験手順](run.md#試験)、実施済みの結果を確認する場合は[検証記録](verification.md)を参照してください。
 
 | 機能 | 追加・変更した内容と実装 | 主な試験 |
 | --- | --- | --- |
 | 公開 URL | 同じ配布物をドメイン直下でも指定パスでも使える。[設定・前段での転送・OAuth 検出](public-url.md) | [公開経路とブラウザーの通信](../../web/tests/e2e/public-url.spec.ts) |
 | Rustの2サーバー | 権威サーバーが認証・文書操作・保存を担い、コンテンツ提供サーバーが公開HTTPSでWebアセットと外部API・MCPを提供する。ブラウザー向けの内部APIは相互TLSで権威へ中継する。[権威](../../crates/authority/src/main.rs)・[コンテンツ提供](../../crates/content/src/main.rs)・[設定](config.md) | [公開入口と権限](../../web/tests/e2e/private-library.spec.ts)・[公開HTTPSの試験環境](../../web/tests/e2e/harness.ts) |
-| 保存・認証 | 共通の比較付きバッチをfjallとPostgreSQLで実装し、文書、版、索引、再送結果を保存する。パスキーとML-DSA-87による登録・ログイン、認証器の追加・復旧、任意のメール確認を追加した。[保存契約](../../crates/store/src/lib.rs)・[認証ルート](../../crates/auth/src/router.rs)・[認証仕様](auth.md) | [fjall](../../crates/fjall/src/tests.rs)・[PostgreSQL](../../crates/postgres/tests/postgres.rs)・[認証契約](../../crates/auth/src/tests.rs)・[メール配送](../../web/tests/e2e/email-delivery.spec.ts) |
-| 検索・SSDF | サンプル文書を取り込み、前方一致と条件式・重み・辞書を用いた詳細検索を提供する。Book内検索は条件を満たすとWASMで実行する。共有SSDFはv1〜v5を扱い、表示・編集・索引・外部出力に使う。[検索コア](../../crates/search/src/lib.rs)・[検索用データの抽出](../../crates/documents/src/search/projection.rs)・[WASM](../../crates/ssdf/src/wasm.rs)・[検索契約](search.md) | [検索コア](../../crates/search/tests/search.rs)・[検索経路の照合](../../web/tests/e2e/search-connectors.spec.ts)・[SSDF往復](../../crates/ssdf/tests/wasm.cjs) |
+| 保存・認証 | 共通の比較付きバッチをfjallとPostgreSQLで実装し、文書、版、索引、再送結果を保存する。パスキー、FIDO2 セキュリティキー、ML-DSA-87による登録・ログイン、認証器の追加・復旧、任意のメール確認を追加した。[保存契約](../../crates/store/src/lib.rs)・[認証ルート](../../crates/auth/src/router.rs)・[認証仕様](auth.md) | [fjall](../../crates/fjall/src/tests.rs)・[PostgreSQL](../../crates/postgres/tests/postgres.rs)・[認証契約](../../crates/auth/src/tests.rs)・[メール配送](../../web/tests/e2e/email-delivery.spec.ts) |
+| 検索・SSDF | サンプル文書を取り込み、前方一致と条件式・重み・辞書を用いた詳細検索を提供する。Book内検索は条件を満たすとWASMで実行する。共有SSDFはv9〜v15を扱い、表示・編集・索引・外部出力に使う。[検索コア](../../crates/search/src/lib.rs)・[検索用データの抽出](../../crates/documents/src/search/projection.rs)・[WASM](../../crates/ssdf/src/wasm.rs)・[検索契約](search.md) | [検索コア](../../crates/search/tests/search.rs)・[検索経路の照合](../../web/tests/e2e/search-connectors.spec.ts)・[SSDF往復](../../crates/ssdf/tests/wasm.cjs) |
 | 外部HTTP・MCP | PATとOAuthによる対象範囲付きアクセス、ハンドルによる取得・検索、RESTでの作成・編集、MCPの読み取りツールを追加した。本文、節、ノードで文字色・背景色と折りたたみを取得できる。画像読み取りを許可した場合は文書に挿入された画像を個別に取得できる。セッションを許可したPATではRESTとMCPで閲覧位置を共有できる。[公開REST](../../crates/content/src/external.rs)・[MCP](../../crates/content/src/mcp.rs)・[外部API](external-api.md)・[OpenAPI](external-api.openapi.json)・[閲覧セッション](browsing.md) | [REST・書き込み・周辺関係](../../web/tests/e2e/external-api.spec.ts)・[文書補足・画像](../../web/tests/e2e/document-resources.spec.ts)・[MCP](../../web/tests/e2e/mcp-functional.spec.ts)・[閲覧セッション](../../web/tests/e2e/browsing.spec.ts)・[OAuth](../../web/tests/e2e/oauth-cimd.spec.ts) |
 | Web UI・GUIモック | Web本体には閲覧タブとペイン、ツリーの選択・移動、文書とタグの編集、下書き、連携管理を追加した。既存のGUIモックではBook・Page・Tagに一言要約を読み込めるようにし、サンプルは権威の投入CLIでも使う。[Web閲覧画面](../../web/src/reader/Reader.tsx)・[Web編集画面](../../web/src/editor/DocumentEditor.tsx)・[モックの読込](../../src/static-doc/mock/sousarc-v3-mock/src/app/documents/loadWorkshop.ts)・[投入処理](../../crates/documents/src/seed.rs) | [タブ・ペイン](../../web/tests/e2e/ui.spec.ts)・[ツリー移動](../../web/tests/e2e/tree-move.spec.ts)・[編集](../../web/tests/e2e/editor.spec.ts)・[連携管理](../../web/tests/e2e/account-integrations.spec.ts)・[モックの文書ツリー試験](../../src/static-doc/mock/sousarc-v3-mock/tests/doc-nav.test.ts) |
 
@@ -47,7 +47,7 @@ Web版では、ログインした利用者が自分のWorkShopで文書を閲覧
 
 | 機能 | 使える操作 |
 | --- | --- |
-| アカウント | パスキーまたはML-DSA-87の暗号化鍵ファイルとPINで登録・ログインできる。「ユーザオプション」で表示名を変更し、認証器を追加できる。認証器を紛失した場合は復旧手続きで交換できる。外部連携の一括失効とHTTP・MCPの検証も行える。[設定画面の操作](account-options.md) |
+| アカウント | パスキー、FIDO2 セキュリティキー、または ML-DSA-87の暗号化鍵ファイルとPINで登録・ログインできる。「ユーザオプション」で表示名を変更し、認証器を追加できる。認証器を紛失した場合は復旧手続きで交換できる。外部連携の一括失効とHTTP・MCPの検証も行える。[設定画面の操作](account-options.md) |
 | メール | TOMLの `[auth] email_delivery_enabled` は既定で `false`。メールなしで登録した利用者は未使用の復旧コード1個で復旧する。メール確認済みの利用者は、配送停止中もログインでき、新たに復旧を始めるには配送再開後にメールとコードの両方を使う。[認証と復旧](auth.md) |
 | 文書 | 所有者のWorkShopに「スプライト設定」1冊と6ページを投入できる。ブラウザではページ階層をたどり、Tagから関連するBookを開ける。 |
 | 文書ツリー | WorkShopツリーの各行に六点ノブを表示する。Pageを別のPageの中央に落とすと、その最後の子になる。上端・下端に落とすとそのPageの直前・直後に入り、Bookに落とすとBook直下の最後のPageになる。子孫も一緒に移動する。 |
@@ -104,6 +104,8 @@ Rustの共有ストアは `SharedStore = Arc<dyn Store>` を提供する。`get`
 設定 `[storage]` の driver は `postgresql` または `fjall`。各DBは独立した領域であり、起動時に選択する。postgresql は url_env（既定 SOUSARC_DATABASE_URL）、fjall は path を使う。専用DBにアプリ用テーブルを初期化し、データ形式の版を検査する。fjall は権威プロセスが排他オープンする。
 
 ## 文書APIと表示
+
+以下の API パスは直下配備の例です。[指定パスでの公開](public-url.md)では、ブラウザーからの要求に配置パスを付けます。たとえば `/apps/arc/` で開いた画面は `/apps/arc/api/v1/workshops` に接続します。権威サーバーへの中継時に Content が `/apps/arc` を取り除きます。
 
 認可済みの次のGETは application/msgpack の文字列キーmap、またはその配列を返す。JSON表現の全UUIDは文字列。Rustの型は sousarc-model に置く。
 

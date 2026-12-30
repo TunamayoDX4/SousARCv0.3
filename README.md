@@ -12,7 +12,7 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 **従来のスクリプトを使う場合**　`cargo xtask build` はコンパイル専用に変わりました。開発用の配備や部分ビルドには `cargo xtask dev-build` を使ってください。配備済みの環境は `cargo xtask update --dest .sousarc/dev` で更新できます。
 
-既存環境の移行、更新、プレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。[配置とビルド情報の仕様](doc/implement/deployment-layout.md)で、更新するファイルと保持するデータを確認できます。
+既存環境の移行、更新、プレビューの起動・停止には、[ビルド・配備・停止・再起動の手順](doc/implement/deploy.md)を参照してください。`/sousarcv3/` や `/apps/arc/` で公開する場合は、[公開 URL の設定と転送経路](doc/implement/public-url.md)を参照してください。[配置とビルド情報の仕様](doc/implement/deployment-layout.md)で、更新するファイルと保持するデータを確認できます。
 
 外部アプリから文書を検索・取得・編集する手順と、MCPクライアントの接続方法を用意しています。[外部API](doc/implement/external-api.md)・[指定色と折りたたみの読み取り・画像の個別取得](doc/implement/document-api-contract.md)・[公開HTTPS入口の検証](doc/implement/verify-external-api.md)
 

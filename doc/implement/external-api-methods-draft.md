@@ -2,6 +2,8 @@
 
 外部文書APIとブラウザーの詳細検索は、JSON本文を受ける `QUERY` を使います。旧クライアントは次の表に沿って送信先とメソッドを更新してください。検索のPOSTを送ると `405 Method Not Allowed` と `Allow` が返ります。[公開APIの操作一覧](external-api.md#http操作) · [OpenAPI 3.2仕様](external-api.openapi.json)
 
+表と要求例は直下配備です。[指定パスで公開](public-url.md)している場合は、新旧どちらのパスにも配置パスを付けます。たとえば `/apps/arc/` に配備した外部検索は `QUERY /apps/arc/api/v1/external/search` です。
+
 | 操作 | 従来 | 現在 |
 | --- | --- | --- |
 | 外部RESTの詳細検索 | `POST /api/v1/external/search` | `QUERY /api/v1/external/search` |
@@ -37,6 +39,7 @@ Accept: application/json
 
 | メソッド | 操作 |
 | --- | --- |
+| `HEAD` | 画面や文書ダウンロードのヘッダーを確認する。文書の取得権は消費しない。[文書転送](document-transfer.md#ブラウザー-api) |
 | `GET` | 前方一致検索、ハンドル詳細、周辺関係、メタデータ、SSDF、ノード一覧・単体、見出しの節、エクスポート、トークン・接続の一覧。周辺関係のホップ範囲や取得件数はURLで指定する。 |
 | `QUERY` | JSONの条件式、検索方式の重み、起点文書などを指定する詳細検索。 |
 | `OPTIONS` | 検索で使えるメソッドと本文形式を確認する。外部検索は認証不要で `Allow: QUERY, OPTIONS` と `Accept-Query: application/json` を返す。 |

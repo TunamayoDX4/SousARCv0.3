@@ -29,7 +29,7 @@ Web の参照元と Book 健全性は保存済みの原文を対象とし、ブ�
 
 ## 参照元と Book 健全性の照会
 
-どちらも Web のログイン中に行う QUERY。型と取得処理は [inspection.ts](../../web/src/references/inspection.ts)。初回は offset を 0、limit を 50 とし、1〜100件に変更できる。次は offset に items の件数を足し、前の応答の version も送る。409 では古い行を破棄して先頭から読み直す。利用箇所への移動時にも版と権限を再確認する。閲覧を拒否されたら直前の一覧も隠す。
+どちらも Web のログイン中に行う QUERY。以下のパスは直下配備の例で、[指定パスで公開](public-url.md)する場合は先頭に配置パスを付ける。型と取得処理は [inspection.ts](../../web/src/references/inspection.ts)。初回は offset を 0、limit を 50 とし、1〜100件に変更できる。次は offset に items の件数を足し、前の応答の version も送る。409 では古い行を破棄して先頭から読み直す。利用箇所への移動時にも版と権限を再確認する。閲覧を拒否されたら直前の一覧も隠す。
 
 - `/api/v1/reference-usages` の `view=locations` では、document に輸出や取寄の対象文書を指定する。kind で import と retrieve を切り替える。export_id の指定時は該当する輸入に絞る。documents は利用文書の数、total は挿入箇所の数。items の anchor は利用文書側の節、key は参照ノード。v15 で[式の外部入力](body-functions.md#別文書の内容を式に渡す)を使う場合は `formula: true` を付け、key に関数セルまたは本文出力のキーを返す。
 - 同じ照会先の [`view=exports`](../../crates/documents/src/api/reference_usages/exports.rs#L91) で、利用箇所と同じ document と version を使って輸出候補を得る。search は名前または ID の部分一致で128文字まで。ID 昇順で more が真なら末尾の export_id を次の after に指定する。未使用の定義と、輸出解除後も利用箇所の残る ID を含む。definitions は現存する定義の ID と名前の対応表で最大256件。409 では両方の一覧を先頭から取り直す。

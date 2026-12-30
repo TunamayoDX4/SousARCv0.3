@@ -150,7 +150,7 @@ cargo xtask keys mtls --dest "$HOME/sousarc"
 
 ### 起動する
 
-サービスを起動するには、各 [TOMLとTLSファイル](config.md) を用意し、権威、コンテンツ提供の順に実行する。ブラウザーの公開URLを変更したら証明書の名前、`auth.public_origin`、`auth.rp_id` も確認する。PostgreSQLを使う場合は権威の起動環境にDBの接続URLを設定する。
+サービスを起動するには、各 [TOMLとTLSファイル](config.md) を用意し、権威、コンテンツ提供の順に実行する。[公開 URL](public-url.md) を変更したら、`content.public_url` と権威側の `auth.public_origin`・`auth.public_path` を照合する。ホスト名を変更した場合は証明書の名前と `auth.rp_id` も確認する。PostgreSQLを使う場合は権威の起動環境にDBの接続URLを設定する。
 
 ```sh
 # 端末1
@@ -168,15 +168,15 @@ SOUSARC_ROOT_DIR="$HOME/sousarc" "$HOME/sousarc/usr/bin/sousarc-content-server"
 
 ```sh
 root=.sousarc/dev
-cargo xtask check config "$root/etc/sousarc/authority/authority-server.toml"
+cargo xtask check config "$root"
 cargo xtask check startup --dest "$root"
 cargo xtask check ssdf --dest "$root"
 ```
 
 | 検査 | 確認する内容 |
 | --- | --- |
-| `check config PATH [--role authority\|content]` | TOMLファイル、配備ルート、または設定ディレクトリ直下のTOMLをサーバーと同じ型と規則で検査。原文を検査し、書き換えない |
-| `check startup --dest DIR` | 配備の署名と権限、設定、TLS証明書・鍵・CAの読み込み、辞書、保存先、環境変数の指定を確認。両サービスがある場合は上限、待ち受け、接続先、内部 TLS の証明書も照合 |
+| `check config PATH [--role authority\|content]` | TOMLファイル、配備ルート、または設定ディレクトリ直下のTOMLをサーバーと同じ型と規則で検査。両設定があれば公開オリジンと配置パスも照合する。原文は書き換えない |
+| `check startup --dest DIR` | 配備の署名と権限、設定、TLS証明書・鍵・CAの読み込み、辞書、保存先、環境変数の指定を確認。両サービスがある場合は公開 URL、上限、待ち受け、接続先、内部 TLS の証明書も照合 |
 | `check ssdf --dest DIR` | 署名を検証し、サーバーとWebのSSDF対応版を実行中のxtaskの対応版と比較。版の不一致と、ビルド情報v1で版が不明な場合は失敗として表示 |
 | `check systemd` | Linuxでプレビュー用のユーザーユニットを照会。`--scope system` でシステムユニットに切り替え |
 

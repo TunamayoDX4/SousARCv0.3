@@ -18,6 +18,8 @@
 
 Book と Page の「Workshop タグを含める」は対象への付与と文書からの直接参照に限る。「Workshop タグを反映する」がオフなら同梱分を追加先の Book タグに変換し、オンなら WorkShop のタグとして扱う。どちらも初期値はオフ。依存する Global タグは UUID か一意の表示 ID で照合し、追加先の定義を読み取り専用で再利用する。一致しない場合は Book タグに変換する。収録範囲外のリンクはそのまま残す。文書を参照しているだけでその文書がファイルに含まれることはない。
 
+ダウンロード時に、本文・概要・明示リンクの閲覧 URL が[現在の公開 URL](public-url.md)と一致し、収録対象の文書を一意に指す場合は、転送ファイル内で `sarcdoc:UUID` に変換する。別の配置や収録範囲外への URL はそのまま残す。追加先でコピーした文書を指す内部リンクには、新しい UUID を使う。[指定パスでの転送試験](../../crates/documents/src/tests_portable/body.rs#L119)
+
 ### 重複と競合
 
 同じ親・同じ種類の文書を検索し、文書 UUID、来歴、表示 ID またはタイトルの順で候補を探す。複数の候補があればユーザーが選ぶ。自動で確定する処理はない。同名でも比較基準がない場合は「既存を保持」「アップロード側を採用」「別名で追加」から選ぶ。既存の文書を更新するときは追加先の UUID と表示 ID を維持する。新規追加で表示 ID が衝突した場合は `-2` 以降の空いた連番を付ける。
@@ -62,7 +64,7 @@ v0.2 の参照版は `e83d23b56a26c438b2436c1d40a625e4568b19c7`。同リポジ�
 
 ### 収集から確定まで
 
-[ダウンロード](../../crates/documents/src/mutations/portable/download.rs#L228)では所有者の可視ツリーから収集し、保存済みの版と原本の存在を照合してファイルを発行する。追加先では [受信](../../crates/documents/src/mutations/portable/upload.rs#L43)、[配置の確定](../../crates/documents/src/mutations/portable/preview/placement.rs#L179)、参照の置換、[比較と確認](../../crates/documents/src/mutations/portable/preview.rs#L64)の順に進める。全配置を先に決めるので、後に現れるタグや子ページにもリンクできる。画像は所有者とバイト列が一致したときだけ再利用する。
+[ダウンロード](../../crates/documents/src/mutations/portable/download.rs#L241)では所有者の可視ツリーから収集し、保存済みの版と原本の存在を照合してファイルを発行する。追加先では [受信](../../crates/documents/src/mutations/portable/upload.rs#L43)、[配置の確定](../../crates/documents/src/mutations/portable/preview/placement.rs#L179)、参照の置換、[比較と確認](../../crates/documents/src/mutations/portable/preview.rs#L64)の順に進める。全配置を先に決めるので、後に現れるタグや子ページにもリンクできる。画像は所有者とバイト列が一致したときだけ再利用する。
 
 [確定処理](../../crates/documents/src/mutations/portable/apply.rs#L64)は確認済みのプランだけを受け付ける。[画像の容量確保と原本の準備](../../crates/images/src/catalog/transfer.rs#L301)を行い、文書、順序、版、付与、索引、画像の公開、変更通知、再送結果を同じ比較付きバッチで保存する。失敗時は準備した画像を回収する。ダウンロードや受け入れの際に、所有者・文書別に直近8件の比較基準を保持する。基準には過去の本文を保存しない。転送ファイルが指定する基準 ID は追加先の記録と照合する。
 

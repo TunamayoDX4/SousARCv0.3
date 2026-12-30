@@ -32,7 +32,7 @@
 | WYSIWYG と SSDF | [本文編集](implement/wysiwyg-v6.md) ・ [囲み枠と文字装飾](implement/wysiwyg-v7.md) ・ [画像](implement/images.md) ・ [表と v9 移行](implement/table-v9.md) ・ [本文関数と v14](implement/body-functions.md) ・ [式言語4と v15](research/v02-to-v03/v15.md) ・ [関数セルと v10 保存](implement/function-cells.md) ・ [表の検索・集計と v12 保存](implement/table-functions.md) ・ [文書参照と目次](implement/document-references.md) ・ [部分参照と v13 保存](implement/reference-v13.md) ・ [参照展開の負荷](implement/reference-cost.md) ・ [ウィンドウ](implement/window-widget.md) |
 | 検索と索引 | [検索方式](implement/search.md) ・ [検索辞書](implement/lindera.md) ・ [MCP 検索](implement/search-mcp.md) ・ [文書索引と閲覧セッション](implement/browsing.md) |
 | アカウントと外部連携 | [認証](implement/auth.md) ・ [アカウント設定](implement/account-options.md) ・ [外部 API](implement/external-api.md) ・ [OpenAPI](implement/external-api.openapi.json) ・ [文書と画像の読み取り](implement/document-api-contract.md) ・ [HTTPS 検証](implement/verify-external-api.md) |
-| 起動と配備 | [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |
+| 起動と配備 | [指定パスでの公開](implement/public-url.md) ・ [初回起動](implement/run.md) ・ [設定](implement/config.md) ・ [配備と更新](implement/deploy.md) ・ [配置](implement/deployment-layout.md) ・ [旧環境からの移行](implement/deployment-migration.md) ・ [xtask](implement/xtask-design.md) |
 | 開発の記録 | [事前調査](implement/research.md) ・ [Web 版の検証結果](implement/verification.md) ・ [Orca 作業記録](implement/orca.md) |
 | 外部 API の検討経緯 | [表と装飾の調査](implement/document-api-review.md) ・ [v0.2 の画像取得](implement/image-resources-v02.md) ・ [拡張案と受入条件](implement/document-api-extension.md) ・ [HTTP メソッド移行案](implement/external-api-methods-draft.md) |
 

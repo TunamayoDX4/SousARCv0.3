@@ -22,7 +22,7 @@
 
 ## 1. WYSIWYG から SSDF v9 に何が残るか
 
-[リボンの定義](../../web/src/editor/toolbarTabs.json#L8-L63) → [編集内容の変換](../../web/src/editor/adapter.ts#L83-L180) → [保存前の検証](../../crates/ssdf/src/document.rs#L722-L763) → [閲覧表示](../../web/src/reader/DocumentContent.tsx#L26-L124) の順に照合した。通常の本文は `schema_version: 9` と `doc-root` を持ち、表がない場合も v9 になる。
+[リボンの定義](../../web/src/editor/toolbarTabs.json#L8-L63) → [編集内容の変換](../../web/src/editor/adapter.ts#L83-L180) → [保存前の検証](../../crates/ssdf/src/document.rs#L844) → [閲覧表示](../../web/src/reader/DocumentBlocks.tsx#L204) の順に照合した。通常の本文は `schema_version: 9` と `doc-root` を持ち、表がない場合も v9 になる。
 
 ### 表
 
@@ -38,7 +38,7 @@
 | 太字、強調、斜体、縮小、打消、コード、リンク、ルビ | ルビは `reading` と親文字を保持する。平文は「月影（つきかげ）」、Markdown・HTML は `ruby` と `rt` | [書式](../../web/src/editor/inlineSpecs.ts#L29-L56) ・ [出力試験](../../crates/ssdf/tests/v7.rs#L362-L422) |
 | 文字色と文字の背景色 | `text_color` と `background_color` がそれぞれ `key, color, children` を持つ。保存値は小文字の `#rrggbb`。両者は入れ子にできる。同種の重複した入れ子は拒否する | [色の検証](../../crates/ssdf/src/document.rs#L585-L601) ・ [入れ子の検証](../../crates/ssdf/src/document.rs#L931-L945) ・ [組合せ例](../../crates/ssdf/tests/v7.rs#L43-L63) |
 | 複数セルの色 | 各セル内の文字を対象にする。空セルやインライン画像は塗らない。見出しや偶数行の背景は画面の CSS。セルの保存属性に塗り、罫線、列幅はない | [適用処理](../../web/src/editor/inlineFormats.ts#L114-L173) ・ [複数セル試験](../../web/tests/editor-inline-formats.test.ts#L195-L230) ・ [閲覧 CSS](../../web/src/reader/document.css#L306-L320) |
-| 折りたたみ範囲 | `collapse` は任意の `title`、必須の `default_close`、`children` を持つ。挿入画面の既定は閉じる。閲覧時に初期値を反映し、無題なら「詳細」と表示する | [設定画面](../../web/src/editor/FormatDialog.tsx#L57-L77) ・ [保存型](../../crates/ssdf/src/document.rs#L317-L342) ・ [閲覧](../../web/src/reader/DocumentContent.tsx#L109-L119) |
+| 折りたたみ範囲 | `collapse` は任意の `title`、必須の `default_close`、`children` を持つ。挿入画面の既定は閉じる。閲覧時に初期値を反映し、無題なら「詳細」と表示する | [設定画面](../../web/src/editor/FormatDialog.tsx#L57-L77) ・ [保存型](../../crates/ssdf/src/document.rs#L367) ・ [閲覧](../../web/src/reader/DocumentBlocks.tsx#L185) |
 | 見出しの開閉、囲み枠 | 見出しの一時開閉は編集・閲覧中の表示状態。`section` に開閉値は保存しない。`box.kind` は `plain, note, tip, important, warning, caution`。囲み枠に初期開閉値はない | [一時開閉](../../web/src/editor/blockFrames.ts#L117-L171) ・ [書き戻し](../../web/src/editor/adapter.ts#L132-L149) ・ [枠の種類](../../crates/ssdf/src/document.rs#L358-L366) |
 
 ### 画像と本人用 API

@@ -71,6 +71,8 @@
 
 ## データと設定の分担
 
+[公開 URL の設定](public-url.md)で配置パスを指定しても、ファイルの配置は同じ。配信側は `usr/share/sousarc/frontend/` を公開入口に対応させる。たとえば `/apps/arc/assets/` の配信元は `usr/share/sousarc/frontend/assets/` になる。
+
 各役割の `etc/sousarc/<role>/<role>-server.toml` に動作設定を置く。Fjall の `storage.path`、`content.handle_store`、`content.ui_dir` は省略し、明示された場合は旧構成として修正方法を案内する。PostgreSQL は `storage.url_env` を維持する。ローカル画像は `var/lib/sousarc/authority/images` を基準とし、組み込み local の root は省略する。別の保存先を併用する場合にも S3 の設定を維持する。
 
 TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Authority は authority.pem・authority.key・client-ca.pem、Content は web.pem・web.key・authority-ca.pem・client.pem・client.key と、公開 HTTPS を自動生成した場合の public-ca.pem を使う。実展開では[相互 TLS と公開 HTTPS](deploy.md#鍵と証明書を生成する) の持ち込みと自動生成を別々に選べる。相互 TLS の6ファイルと公開 HTTPS の3ファイルのうち、選択したグループを展開処理でまとめて配置する。公開 HTTPS、内部サーバー、内部クライアントはそれぞれ専用の CA を使う。辞書を使う場合は `search_dictionary` に `usr/share/sousarc/dictionaries` 内の版別ディレクトリ名を指定する。

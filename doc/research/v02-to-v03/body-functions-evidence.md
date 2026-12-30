@@ -141,7 +141,7 @@ cargo test --locked -p sousarc-content --bin sousarc-content-server -- external:
 (cd web && node --test --test-concurrency=3 tests/{editor-reference-v13,editor-references,formula-picker,function-cells,function-clipboard,linked-inputs,reference-inspection,reference-roundtrip,reference-view}.test.ts)
 ```
 
-追加観察を再現する場合は、[xtask の手順](../../../crates/xtask/src/build.rs#L187)で `write_wasm_fixtures` の出力と Node.js 用バインディングを一時領域に用意する。今回は現在のワークツリーの `--release` ビルドを使った。
+追加観察を再現する場合は、[xtask の手順](../../../crates/xtask/src/build.rs#L100)で `write_wasm_fixtures` の出力と Node.js 用バインディングを一時領域に用意する。今回は現在のワークツリーの `--release` ビルドを使った。
 
 1. `writes/table-functions-update.json` の `body` を元に `schema_version` を13へ変更。輸出定義の `target` を `cell`、表キー `report0000A`、セルキー `totalCell0A` に変更する。試料の段落・セルにある2つの輸入は同じ ID を指す。
 2. [既存の呼出例](../../../crates/ssdf/tests/wasm.cjs#L485)に従い、`step([])` で必要な文書を確認し、`step([source])` で元文書を渡す。配置の比較では文中参照と同じ `ref` を持つ別キーのブロック参照を利用側へ追加し、両方を同時に解決する。

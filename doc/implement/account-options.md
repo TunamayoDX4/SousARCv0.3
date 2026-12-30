@@ -37,7 +37,7 @@ OAuth は `documents:read` と `documents:batch-read` をアプリが要求し�
 
 ## ブラウザーセッション用管理API
 
-すべての経路は `/api/v1/auth` 配下に置く。書き込みでは本人のセッション、同一Origin、`X-SousARC-CSRF: 1` を照合する。
+公開 URL に `/api/v1/auth` を付けた基点を使う。[指定パスで公開](public-url.md)する場合の例は `/apps/arc/api/v1/auth`。書き込みでは本人のセッション、同一Origin、`X-SousARC-CSRF: 1` を照合する。
 
 | 経路 | 入出力 |
 | --- | --- |

@@ -13,7 +13,7 @@ ZIP 内の `manifest.json` に並ぶ `markdown` は文書ごとのファイル�
 
 |使い道|形式|内容|
 |---|---|---|
-|保存と復元|SSDF v9〜v14、既存の転送ファイル|式、出力の型と名前、永続キー、輸出・輸入・取寄の指定。表示結果は保存しない|
+|保存と復元|SSDF v9〜v15、既存の転送ファイル|式、出力の型と名前、永続キー、輸出・輸入・取寄の指定。表示結果は保存しない|
 |編集と構造確認|単独の `format=json`|文書情報と SSDF 原文。部分取得は選択した原文の構造|
 |読む、配る|Markdown、HTML、平文|既定で計算と参照を反映。原文指定では式と参照位置の印|
 |装飾や出典を調べる|annotated|本文、色、折りたたみ、画像情報。展開時は出典と診断も含む|
@@ -32,6 +32,8 @@ ZIP 内の `manifest.json` に並ぶ `markdown` は文書ごとのファイル�
 Markdown は表示と配布に使う。結合や見出しを保持する表には HTML も含む。原文 Markdown にも表示用の変換が入るので、式の厳密な比較や編集には JSON の `formula.source` と永続キーを使う。保存形式や SSDF の版に変更はない。
 
 ## 一括取得
+
+以下の HTTP パスは直下配備の例。[指定パスで公開](public-url.md)するときは、Web と REST のどちらにも配置パスを付ける。たとえば `/apps/arc/` での Web の一括出力は `QUERY /apps/arc/api/v1/document-exports` を使う。
 
 - Web の「Markdown 一括出力」は `QUERY /api/v1/document-exports` に `root`（Book または Page の UUID）か `keys`（選択した文書の UUID 配列）を渡す。応答は ZIP。連番と安全な題名を使った文書別の .md、出力順・版・診断を示す manifest.json、原文指定時は対応する .json を格納する。画像は代替文と説明で表す。
 - REST は `QUERY /api/v1/external/document-exports`、MCP は `get_documents`。要求は `{"root_handle":"xxxxxxxxxxx"}` または `{"handles":["xxxxxxxxxxx","yyyyyyyyyyy"],"resolution":"source"}`。どちらも `resolution` と `strict` は任意。指定するときは `resolution` に文字列 `"resolved"` または `"source"`、`strict` に真偽値を渡す。既定値を使う項目は省略する。明示的な `null` は受け付けない。

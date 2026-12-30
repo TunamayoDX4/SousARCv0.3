@@ -10,7 +10,7 @@
 
 ## 共通契約
 
-転送は名前付きMessagePack。権威サーバーは認証済み所有者・親・所属を確かめ、書き込みでは既存のOriginとCSRF検査を適用する。文書サイズには設定済みの展開上限を使う。
+以下の API パスは直下配備の例。[指定パスで公開](public-url.md)する場合は、たとえば `POST /apps/arc/api/v1/pages` のように配置パスを付ける。転送は名前付きMessagePack。権威サーバーは認証済み所有者・親・所属を確かめ、書き込みでは既存のOriginとCSRF検査を適用する。文書サイズには設定済みの展開上限を使う。
 
 | 操作 | 入力 | 成功応答 |
 | --- | --- | --- |
@@ -23,7 +23,7 @@
 
 版は文書ごとの連番を10進文字列で返す。既存の原本は「0」、最初の作業版は「1」。同一所有者・要求ID・内容の再送には同じ結果を返す。競合はHTTP 409。元の本文を持たない文書のタイトルのみの変更では本文を未登録のまま保つ。読み取りヘッダに can_create_child_page と can_update_document を加える。未対応の古い応答からは書き込み権限を得ない。
 
-既存の SSDF v9〜v14 を読み取る。新規作成と本文保存は `schema_version: 10` を基本とし、[参照ブロックや輸出定義](document-references.md)を使うと v11 以上、[条件検索や集計](table-functions.md)を使うと v12 以上、[表や本文の部分参照](reference-v13.md)を使うと v13 以上、[本文関数や名前付き出力](body-functions.md)を使うと v14 になる。保存済みの本文版を維持する。タイトルやタグだけの更新では本文を維持する。コードブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。文字列キーは全ノードで8バイトのBase64URLを使い、節は `anchor`、表は `header.metadata.key` をリンク先として使う。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
+既存の SSDF v9〜v15 を読み取る。新規作成と本文保存は `schema_version: 10` を基本とし、[参照ブロックや輸出定義](document-references.md)を使うと v11 以上、[条件検索や集計](table-functions.md)を使うと v12 以上、[表や本文の部分参照](reference-v13.md)を使うと v13 以上、[本文関数や名前付き出力](body-functions.md)を使うと v14 以上、[式言語4](../research/v02-to-v03/v15.md)を使うと v15 になる。保存済みの本文版を維持する。タイトルやタグだけの更新では本文を維持する。コードブロックは {type: "code_block", key, language, text}、本文リンクは {type: "link", key, href, children} とする。文字列キーは全ノードで8バイトのBase64URLを使い、節は `anchor`、表は `header.metadata.key` をリンク先として使う。リンク先はHTTP(S)または sarcdoc:<文書UUID>[#<節・表のアンカー>]。既存の表示用WASMと編集用のすべてのキーを保持する変換を用意する。JSのWASM境界は decode("editSnapshot" または "saveReceipt", bytes) と encode_write("create" または "update", value)。サーバーは sousarc_ssdf::decode_named::<T>(bytes) で厳密な名前付き入力を検査する。
 
 インライン書式 `italic`（斜体）、`small`（小字）、`strike`（取り消し線）は `{type, key, children}` でインラインを包む。`emphasis` は傍点、`Mod-i` は斜体の切り替え。
 
@@ -229,9 +229,9 @@ Altを押して離すとリボンのキーを表示する。表セルではAlt�
 
 編集用タブには `EditorTarget` の `mode`、`sessionId`、`entry` を保持する。通常の新規作成では確定した子の `entry` を持つ更新用タブを開く。以前の作成下書きは `create` を持つ編集セッションで再開できる。保存後はヘッダ・本文・検索・関連一覧を再取得する。内部リンクは `DocumentContent` の `onDocumentLink(key, anchor)` を通して、既存の権限付きヘッダで解決する。
 
-本文コンポーネントRichTextEditorはsessionId、initialBody、onChange(body)を受け、文書ごとのProseMirror状態を持つ。forgetEditorSession(sessionId)で解放する。本文の見かけとCSSは閲覧と共用。CodeMirrorのコードブロックは単一のProseMirror履歴に参加し、language属性の初期値はmarkdown。Markの文字区間とキー付きSSDFの入れ子を往復させ、分割時は前半が元のキーを継承する。編集可能な一時状態も端末下書きに保持し、確定時に検証する。下書きはIndexedDBに利用者・セッション別に保存し、ログアウト時に消去する。
+本文コンポーネントRichTextEditorはsessionId、initialBody、onChange(body)を受け、文書ごとのProseMirror状態を持つ。forgetEditorSession(sessionId)で解放する。本文の見かけとCSSは閲覧と共用。CodeMirrorのコードブロックは単一のProseMirror履歴に参加し、language属性の初期値はmarkdown。Markの文字区間とキー付きSSDFの入れ子を往復させ、分割時は前半が元のキーを継承する。編集可能な一時状態も端末下書きに保持し、確定時に検証する。下書きは IndexedDB に配置パス・利用者・セッション別に保存し、ログアウト時に現在の配置の下書きを消去する。
 
-v10〜v14 で保存結果を確認できない場合は、要求IDと送信内容を保存し、同じ要求を再送する。更新時の送信内容には基準版も含まれる。以前の作成下書きは閉じたタブの候補も含めて親ごとに再開できる。編集中に保存要求を送った後で入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
+v10〜v15 で保存結果を確認できない場合は、要求IDと送信内容を保存し、同じ要求を再送する。更新時の送信内容には基準版も含まれる。以前の作成下書きは閉じたタブの候補も含めて親ごとに再開できる。編集中に保存要求を送った後で入力した箇所は次の保存に残す。別のタブで先に更新されていた場合はサーバーの最新版を表示できる。自分が変更した項目をその版に適用して再度保存するか、サーバーの版を採用するかを利用者が選ぶ。本文のない文書は「本文を追加」で初めて本文を持つ。
 
 v1〜v9の本文を含む未確定要求は所有者・対象・要求IDで照合する。確認済みなら作成済みの文書や更新後の内容を読み、後から入力した変更を残す。未受領なら変換した下書きを保持し、再度の保存操作で新しい要求IDを発行する。変換・照合に失敗した場合は元の記録を維持する。
 

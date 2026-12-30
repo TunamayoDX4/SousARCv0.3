@@ -30,6 +30,8 @@
 
 ## HTTP API
 
+表は直下配備の例。[指定パスで公開](public-url.md)する場合は、ブラウザーと MCP の要求先に配置パスを付ける。たとえば `/apps/arc/` では `QUERY /apps/arc/api/v1/search` を使い、`Origin` はスキーム・ホスト・ポートまでとする。Book 検索の Worker にも同じ配置パスを渡す。
+
 | メソッドとパス | 用途 |
 | --- | --- |
 | `GET /api/v1/search?q=語&workshop=UUID` | v0.3既存クライアント用。正規化した前方一致で節とツリー順を保持し、従来のMessagePack Hit配列を返す。 |

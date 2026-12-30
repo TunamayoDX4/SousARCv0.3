@@ -56,7 +56,7 @@ Alt＋↑／↓ はフォーカス中のノブで同じ根集合を作り、**�
 
 ## 共有 wire 契約
 
-正規化後の根が1件なら既存の `POST …/tree/reorder`（同じ兄弟の前後、204）または `POST …/tree/move-page`（Page の別親の前後または子末尾、200）を今の規則で選ぶ。2件以上なら **`POST /api/v1/workshops/{key}/tree/move-entries` を1回**送る。ブラウザーは同一オリジンの認証、`X-SousARC-CSRF: 1`、Accept と Content-Type の `application/msgpack` を既存の書込と共有する。
+正規化後の根が1件なら既存の `POST …/tree/reorder`（同じ兄弟の前後、204）または `POST …/tree/move-page`（Page の別親の前後または子末尾、200）を今の規則で選ぶ。2件以上なら **`POST /api/v1/workshops/{key}/tree/move-entries` を1回**送る。[指定パスで公開](public-url.md)するときは、これらの要求先に配置パスを付ける。ブラウザーは同一オリジンの認証、`X-SousARC-CSRF: 1`、Accept と Content-Type の `application/msgpack` を既存の書込と共有する。
 
 Rust の `sousarc_model` と TS の型名・フィールド名を次で共通にする。UUID は文字列、版は不透明な文字列、列挙は小文字の文字列、nullable は値が nil でもフィールド必須。Rust 側のキーと版は `String`、nullable なキーは `Option<String>`、根の配列は `Vec<MoveEntrySource>`、配置は既存の `PagePlacement` とする。
 

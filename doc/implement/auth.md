@@ -21,7 +21,7 @@
 
 ## 通信と Cookie
 
-初期公開 URL は `https://localhost:8443`、WebAuthn の RP ID は `localhost`。以下のパスはすべて `/api/v1/auth` からの相対パス。権威サーバーは設定の公開 Origin と照合する。配信サーバーはブラウザの `Origin`・`Cookie` と、応答の各 `Set-Cookie` を中継する。
+初期公開 URL は `https://localhost:8443`、WebAuthn の RP ID は `localhost`。以下のパスは公開 URL に `/api/v1/auth` を付けた基点からの相対パス。[指定パスで公開](public-url.md)する場合、たとえば `/apps/arc/` の画面からは `GET /apps/arc/api/v1/auth/me` を送る。確認メールのリンクは公開 URL に `/#auth=email&…` を付けたものになる。権威サーバーはパスを含まない `auth.public_origin` と `Origin` を照合し、WebAuthn と ML-DSA-87 の署名にもこのオリジンを使う。配信サーバーはブラウザの `Origin`・`Cookie` と、応答の各 `Set-Cookie` を中継する。
 
 - 全 POST は `Content-Type: application/json` と `X-SousARC-CSRF: 1` を必須とする。権威は `Origin` が公開 Origin と完全一致する場合だけ受け付ける。欠落・`null`・異なるポートは拒否し、別 Origin に CORS を許可しない。開始・ログアウトも同じ検査を行う。ブラウザは同一 Origin に Cookie 付きで送る。全応答は `Cache-Control: no-store`。[OWASP のカスタムヘッダーによる CSRF 対策](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html#employing-custom-request-headers-for-ajaxapi)
 - `/register/start`・`/login/start`・`/recovery/start` は、成功時に新たな乱数を `__Host-sousarc-pre` として発行する（15分）。後続のフローと challenge はこの Cookie のハッシュに結び付け、各要求で pre の有効性も確認する。メール中の値や JSON の ID だけで別ブラウザから完了することはできない。開始し直したブラウザでは最新の Cookie を使用する。通常セッションが有効な間、これらの開始は `409 invalid_flow`。

@@ -22,7 +22,9 @@
 
 ## 位置を保存して読む
 
-公開RESTの基点は `/api/v1/external` です。MCPでは `POST /api/v1/mcp` に対して対応するツールを呼びます。セッションに触れるときは発行元のBearerも指定します。
+公開 URL に `/api/v1/external` を付けた基点で REST を使います。MCP は同じ公開 URL に `/api/v1/mcp` を付けて POST します。[指定パスで公開](public-url.md)する場合、たとえば `/apps/arc/` では `POST /apps/arc/api/v1/external/sessions` でセッションを作り、`POST /apps/arc/api/v1/mcp` で同じ現在地を参照できます。セッションの操作には発行元の Bearer トークンを指定します。
+
+閲覧履歴は配置ごとに分かれます。配置パスを変更したら、新しい入口で閲覧セッションを作成してください。直下に戻すと、同じ有効な PAT で期限内の直下のセッションを再開できます。
 
 | REST | MCP | 動作 |
 | --- | --- | --- |
