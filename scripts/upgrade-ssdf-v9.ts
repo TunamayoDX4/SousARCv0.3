@@ -1,4 +1,5 @@
 // This converter's stdout is a private protocol with the migration process.
+export {}
 const limit = 512 * 1024 * 1024
 
 function fail() {
