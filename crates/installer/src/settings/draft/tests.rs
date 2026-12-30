@@ -41,7 +41,7 @@ fn locate(draft: &Draft, key: &str) -> (Tab, Field) {
       }
     }
   }
-  panic!("missing field: {key}");
+  panic!("missing expected field");
 }
 
 fn field(draft: &Draft, key: &str) -> Field {

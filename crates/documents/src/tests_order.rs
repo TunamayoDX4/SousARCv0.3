@@ -475,9 +475,7 @@ async fn concurrent_create_and_other_group_reorder_retry_but_same_group_conflict
     (StatusCode::CONFLICT, StatusCode::NO_CONTENT) => {
       [&a.key, &c.key, &b.key]
     }
-    statuses => {
-      panic!("unexpected reorder statuses: {statuses:?}")
-    }
+    _ => panic!("unexpected reorder statuses"),
   };
   let live = tree(&app, &owner, &workshop).await;
   assert_eq!(ids(&live.entries[2..]), expected);

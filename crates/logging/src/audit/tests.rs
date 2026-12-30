@@ -760,7 +760,7 @@ async fn stopped_after_sync_and_lost_ack() {
   let f = Fixture::new().await;
   f.db.stop_ack.store(true, SeqCst);
   tokio::select! {
-    result = f.handle.deliver_once() => panic!("delivery finished: {result:?}"),
+    _ = f.handle.deliver_once() => panic!("delivery finished early"),
     _ = f.db.entered.notified() => {}
   }
   f.db.stop_ack.store(false, SeqCst);

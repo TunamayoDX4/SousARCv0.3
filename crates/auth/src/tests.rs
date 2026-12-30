@@ -612,7 +612,7 @@ async fn delivery_defaults_off_and_only_enabled_delivery_requires_smtp()
     let Err(diagnostic) =
       Auth::unmeasured_for_test(store.clone(), config)
     else {
-      panic!("invalid enabled SMTP setting: {field}");
+      panic!("accepted invalid SMTP setting");
     };
     assert!(diagnostic.is::<sousarc_startup::StartupError>());
     assert!(
@@ -1578,7 +1578,7 @@ async fn pre_expiring_in_writer_queue_cannot_issue_challenge() {
     .unwrap();
   tokio::select! {
     biased;
-    response = &mut request => panic!("completed with writer held: {}", response.status),
+    _ = &mut request => panic!("completed with writer held"),
     () = tokio::time::sleep(remaining) => {}
   }
   drop(writer);

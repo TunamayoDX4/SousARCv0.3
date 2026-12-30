@@ -242,7 +242,7 @@ async fn db_contract(db: SharedStore) {
   let (receipt, id, token) = match (first, second) {
     (Ok(r), Err(Error::Quota)) => (r, "a", a),
     (Err(Error::Quota), Ok(r)) => (r, "b", b),
-    other => panic!("unexpected concurrent results {other:?}"),
+    _ => panic!("unexpected concurrent results"),
   };
   let key = receipt.key;
   assert_eq!(

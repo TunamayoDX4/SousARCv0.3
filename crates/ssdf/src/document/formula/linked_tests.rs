@@ -126,7 +126,7 @@ fn projections_search_and_statistics_use_expanded_values() {
           "Cell000019A" => {
             serde_json::from_value(image.clone()).unwrap()
           }
-          _ => panic!("unexpected input {cell:?}"),
+          _ => panic!("unexpected input"),
         })
       });
   assert_eq!(seen.len(), 5);
@@ -172,7 +172,7 @@ fn selected_roots_only_follow_their_actual_dependencies() {
       Ok(match String::from(cell).as_str() {
         "Cell000009A" => text("青葉"),
         "Cell000012A" => text("31"),
-        _ => panic!("unrelated or skipped dependency {cell:?}"),
+        _ => panic!("unrelated or skipped dependency"),
       })
     },
   );
@@ -259,7 +259,7 @@ fn failed_inputs_are_cached_and_never_become_lookup_misses() {
         "Cell000004A" => "参照先を利用できません",
         "Cell000009A" => "参照が循環しています",
         "Cell000012A" => "参照の展開上限を超えました",
-        _ => panic!("unexpected input {cell:?}"),
+        _ => panic!("unexpected input"),
       })
     });
   for (cell, error) in [

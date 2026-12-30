@@ -561,6 +561,18 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
     ("panic-hook", "fn f(){ std::panic::take_hook(); }"),
     (
       "diagnostic-replay",
+      r#"fn f(){ panic!("received {private:?}"); }"#,
+    ),
+    (
+      "diagnostic-replay",
+      r#"fn f(){ tokio::select!{ x = future => panic!("{x:?}"), } }"#,
+    ),
+    (
+      "diagnostic-replay",
+      r#"fn f(){ tokio::select!{ x = future => assert_eq!(x.stderr, b""), } }"#,
+    ),
+    (
+      "diagnostic-replay",
       r#"fn f(){ assert!(!error.is_empty(), "{error}"); }"#,
     ),
     (

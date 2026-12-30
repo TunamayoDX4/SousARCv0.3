@@ -157,7 +157,7 @@ pub async fn verify_queued_expiry(
     .duration_since(SystemTime::now())?;
   tokio::select! {
     biased;
-    result = &mut request => panic!("batch completed with writer held: {result:?}"),
+    _ = &mut request => panic!("batch completed with writer held"),
     () = tokio::time::sleep(remaining) => {}
   }
   release_writer.await?;

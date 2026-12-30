@@ -339,25 +339,16 @@ impl Guard<'_> {
       }
     }
     if let Ok(args) = parsed {
-      if matches!(
-        leaf(&path),
-        "assert"
-          | "assert_eq"
-          | "assert_ne"
-          | "panic"
-          | "unreachable"
-          | "debug_assert"
-          | "debug_assert_eq"
-          | "debug_assert_ne"
-          | "expect"
-      ) && assertion_replays(leaf(&path), &args)
-      {
+      if assertion_replays(leaf(&path), &args) {
         self.reject(mac.path.span(), ASSERTION);
       }
       for arg in &args {
         self.visit_expr(arg);
       }
     } else {
+      if is_assertion(leaf(&path)) {
+        self.reject(mac.path.span(), ASSERTION);
+      }
       // json!、select!、macro_rules! 等は一般の式列としては解析できない。
       self.tokens(mac.tokens.clone());
     }
@@ -384,6 +375,19 @@ impl Guard<'_> {
             if let Some(reason) = macro_rule(&name) {
               self.reject(id.span(), reason);
             }
+            if is_assertion(leaf(&name))
+              && let Some(TokenTree::Group(group)) =
+                tokens.peek()
+            {
+              let args =
+                Punctuated::<Expr, Token![,]>::parse_terminated
+                  .parse2(group.stream());
+              if !args.as_ref().is_ok_and(|args| {
+                !assertion_replays(leaf(&name), args)
+              }) {
+                self.reject(id.span(), ASSERTION);
+              }
+            }
           } else if matches!(tokens.peek(), Some(TokenTree::Group(g)) if g.delimiter() == proc_macro2::Delimiter::Parenthesis)
             && let Some(reason) = sink(&name)
           {
@@ -409,10 +413,42 @@ fn instrument(meta: &Meta) -> bool {
         if matches!(&lit.lit, syn::Lit::Str(value) if value.value() == "sousarc::scope"))))
 }
 
+fn is_assertion(name: &str) -> bool {
+  matches!(
+    name,
+    "assert"
+      | "assert_eq"
+      | "assert_ne"
+      | "debug_assert"
+      | "debug_assert_eq"
+      | "debug_assert_ne"
+      | "panic"
+      | "unreachable"
+      | "todo"
+      | "unimplemented"
+      | "expect"
+  )
+}
+
 fn assertion_replays(
   name: &str,
   args: &Punctuated<Expr, Token![,]>,
 ) -> bool {
+  if !is_assertion(name) {
+    return false;
+  }
+  if matches!(
+    name,
+    "panic" | "unreachable" | "todo" | "unimplemented"
+  ) {
+    // A panic may reach a test harness or a process without our hook.
+    return !args.is_empty()
+      && !(args.len() == 1
+        && matches!(
+          &args[0], Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Str(text)
+            if !text.value().contains(['{', '}']))
+        ));
+  }
   // assert!(condition) prints the source expression, not its runtime operands.
   // Equality/inequality assertions also print both operands with Debug.
   let skip =
