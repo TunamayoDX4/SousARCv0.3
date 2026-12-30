@@ -1,8 +1,8 @@
 use super::Plan;
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{
-  Build, BuildInfo, Environment, GitInfo, Mode, Paths, Role,
-  SCHEMA_VERSION,
+  Build, BuildInfo, Environment, GitInfo, LOG_SCHEMA_VERSION,
+  LogsBuildInfo, Mode, Paths, Role, SCHEMA_VERSION,
 };
 use std::{
   env, io,
@@ -55,6 +55,8 @@ impl Provenance {
     let info = BuildInfo {
       schema_version: SCHEMA_VERSION,
       ssdf_schema_version: Some(sousarc_ssdf::SCHEMA_VERSION),
+      log_schema_version: (target != "web")
+        .then_some(LOG_SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: self.git.clone(),
@@ -77,6 +79,13 @@ impl Provenance {
     let bytes = serde_json::to_string(&info)?;
     BuildInfo::check_public(bytes.as_bytes(), role)?;
     Ok(bytes)
+  }
+
+  pub(super) fn logs_json(
+    &self,
+    binary: &Path,
+  ) -> Result<Vec<u8>> {
+    LogsBuildInfo::generate(binary, &self.environment.target)
   }
 }
 

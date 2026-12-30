@@ -168,7 +168,9 @@ fn standalone_uses_adjacent_payload_for_every_target()
           },
           Job::Deploy,
         )
-        | (Task::Update(options), Job::Update) => options,
+        | (Task::Update { options, .. }, Job::Update) => {
+          options
+        }
         _ => panic!("unexpected task"),
       };
       assert_eq!(options.dest, Path::new(dest));
@@ -242,7 +244,7 @@ fn xtask_can_use_a_payload_or_return_to_local_build() {
         },
         Job::Deploy,
       )
-      | (Task::Update(options), Job::Update) => options,
+      | (Task::Update { options, .. }, Job::Update) => options,
       _ => panic!("unexpected task"),
     };
     assert_eq!(
@@ -271,7 +273,7 @@ fn xtask_can_use_a_payload_or_return_to_local_build() {
         assert_eq!(options.target, Some(Target::All));
         options
       }
-      (Task::Update(options), Job::Update) => {
+      (Task::Update { options, .. }, Job::Update) => {
         assert_eq!(options.target, None);
         options
       }
@@ -424,9 +426,9 @@ fn deploy_chooses_profile_and_target_update_uses_installed_metadata()
   navigate(&mut m, &[Enter, End, Enter]);
   submit(&mut m, "root");
   assert!(
-    matches!(press(&mut m, Enter), Some(Some(Task::Update(Options {
+    matches!(press(&mut m, Enter), Some(Some(Task::Update { with_logs: false, options: Options {
     interactive: true, target: None, release: false, dest, ..
-  }))) if dest == Path::new("root"))
+  }})) if dest == Path::new("root"))
   );
 }
 
@@ -620,6 +622,10 @@ fn reordered_build_preserves_checks_and_profile() -> Result<()>
   navigate(&mut m, &[Enter, Enter]);
   assert!(screen(&m)?.contains("›[x]Authority"));
   navigate(&mut m, &[Char(' '), Home]);
+  if cfg!(target_os = "linux") {
+    assert!(screen(&m)?.contains("›[]ログ閲覧ツール（Linux）"));
+    navigate(&mut m, &[Down]);
+  }
   assert!(
     screen(&m)?.contains("›[]Rustテスト・補助プログラム")
   );

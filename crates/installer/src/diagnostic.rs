@@ -80,7 +80,7 @@ impl Task {
       | Self::Installer(_)
       | Self::PrepareInstall { .. } => Stage::Build,
       Self::Deploy { .. } => Stage::Install,
-      Self::Update(_) => Stage::Update,
+      Self::Update { .. } => Stage::Update,
       Self::Verify { .. } => Stage::Verify,
       Self::Config(_) => Stage::Settings,
       Self::Keys(_) | Self::DevCerts { .. } => Stage::Keys,
@@ -105,6 +105,8 @@ pub enum Cause {
   ApiRead,
   ApiWrite,
   MissingLogDirectory,
+  LogsUnavailable,
+  LogsIncompatible,
   InvalidSignature,
   LimitsMismatch,
   ApiTimeout,
@@ -128,6 +130,8 @@ impl fmt::Display for Cause {
       Self::PublicPath => f.write_str("content.public_url と auth.public_path の配置パスが不一致です。直下では auth.public_path を省略してください。"),
       Self::TerminalRestore => f.write_str("端末の復元に失敗しました。端末の状態を確認してください。"),
       Self::MissingLogDirectory => f.write_str("ログ管理ディレクトリがありません。旧配備は更新してください。"),
+      Self::LogsUnavailable => f.write_str("閲覧ツールの追加・更新には Linux 用の索引 v3 が必要です。"),
+      Self::LogsIncompatible => f.write_str("閲覧ツールとサーバーのログ形式が一致しません。対象の全サーバーの対応版を確認してください。"),
       Self::InvalidSignature => f.write_str("署名、ハッシュまたはビルド情報の検証に失敗しました。"),
       Self::LimitsMismatch => f.write_str("文書サイズ、関係探索、画像サイズの上限を両サーバーで一致させてください。"),
       Self::Http(status) => write!(f, "HTTP {status}"),
@@ -345,6 +349,8 @@ impl fmt::Display for Fingerprint<'_> {
 /// Fixed progress notices. Only typed public values can be provided.
 pub enum Progress<'a> {
   Installed(sousarc_layout::Role),
+  LogsInstalled,
+  LogsVerified,
   Config(sousarc_layout::Role, bool),
   SingleService(sousarc_layout::Role),
   Verified,
@@ -392,6 +398,14 @@ impl Progress<'_> {
         out,
         "{}  サーバー・ビルド情報・設定を配置しました。",
         role.name()
+      )?,
+      LogsInstalled => writeln!(
+        out,
+        "sousarc-logs  閲覧ツールを配置しました。次回の起動から有効です。"
+      )?,
+      LogsVerified => writeln!(
+        out,
+        "sousarc-logs  release  署名・ビルド情報・権限を確認しました。"
       )?,
       Config(role, changed) => writeln!(
         out,

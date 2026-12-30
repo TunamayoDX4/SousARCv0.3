@@ -85,8 +85,8 @@ fn run(stage: &mut Stage) -> Result<ExitCode> {
     Err(code) => return Ok(code),
   };
   *stage = task.stage();
-  if let Task::Deploy { options, .. } | Task::Update(options) =
-    &task
+  if let Task::Deploy { options, .. }
+  | Task::Update { options, .. } = &task
   {
     ensure!(
       !options.release
@@ -105,6 +105,27 @@ mod tests {
   #[test]
   fn standalone_commands_use_shared_arguments() {
     command().debug_assert();
+    let args =
+      ["tool", "update", "--dest", "app", "--with-logs"];
+    let matches = command().try_get_matches_from(args).unwrap();
+    assert!(matches!(
+      Task::from_arg_matches(&matches).unwrap(),
+      Task::Update {
+        with_logs: true,
+        ..
+      }
+    ));
+    assert!(
+      command()
+        .try_get_matches_from([
+          "tool",
+          "deploy",
+          "--dest",
+          "app",
+          "--with-logs"
+        ])
+        .is_err()
+    );
     for name in
       ["build", "installer", "prepare", "dev-build", "preview"]
     {
@@ -119,7 +140,7 @@ mod tests {
       let options =
         match Task::from_arg_matches(&matches).unwrap() {
           Task::Deploy { options, .. }
-          | Task::Update(options) => options,
+          | Task::Update { options, .. } => options,
           _ => panic!("expected deploy or update"),
         };
       assert!(options.from.is_none());

@@ -7,7 +7,7 @@ use super::{
 use crate::build::copy_tree;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use sousarc_layout::Role;
+use sousarc_layout::{LogsPaths, Role};
 use std::{
   collections::BTreeMap,
   fs,
@@ -35,8 +35,13 @@ pub(crate) fn standalone(
   })
   .collect();
   let tests = args.selected(Resource::Tests);
+  let logs = args.selected(Resource::Logs);
+  ensure!(
+    !logs || cfg!(target_os = "linux"),
+    "ログ閲覧ツールは Linux 専用です。"
+  );
   let mut publish = Vec::new();
-  if !roles.is_empty() || tests {
+  if !roles.is_empty() || tests || logs {
     let rustc = rustc_info(&workspace)?;
     let target = host_target(&rustc)?;
     if !roles.is_empty() {
@@ -55,6 +60,18 @@ pub(crate) fn standalone(
         )?;
         publish.push(relative);
       }
+    }
+    if logs {
+      let relative = Path::new("bin").join(LogsPaths::BINARY);
+      build_binary(
+        compile_cargo(),
+        workspace.as_path(),
+        target,
+        release,
+        LogsPaths::BINARY,
+        &stage.path().join(&relative),
+      )?;
+      publish.push(relative);
     }
     if tests {
       let relative = PathBuf::from("tests");
@@ -94,33 +111,41 @@ pub(crate) fn build_installer(
   destination: &Path,
 ) -> Result<()> {
   let rustc = rustc_info(workspace)?;
-  let mut command = compile_cargo();
-  command.args([
-    "build",
-    "-p",
-    "sousarc-installer",
-    "--bin",
-    "sousarc-installer",
-  ]);
-  native_options(
-    &mut command,
+  build_binary(
+    compile_cargo(),
     workspace,
     host_target(&rustc)?,
     true,
-  )?;
+    "sousarc-installer",
+    destination,
+  )
+}
+
+pub(super) fn build_binary(
+  mut command: Command,
+  workspace: &Path,
+  target: &str,
+  release: bool,
+  name: &str,
+  destination: &Path,
+) -> Result<()> {
+  command.args(["build", "-p", name, "--bin", name]);
+  native_options(&mut command, workspace, target, release)?;
   let artifacts = run_artifacts(command)?;
-  let mut binaries = artifacts.iter().filter(|message| {
-    message["target"]["kind"][0] == "bin"
-      && message["target"]["name"] == "sousarc-installer"
-  });
-  let source = binaries
-    .next()
-    .and_then(|message| message["executable"].as_str())
-    .context("Cargo did not report sousarc-installer")?;
+  let [binary] = artifacts.as_slice() else {
+    anyhow::bail!(
+      "Cargo の実行ファイル報告が1件ではありません。"
+    );
+  };
   ensure!(
-    binaries.next().is_none(),
-    "Multiple executables reported for sousarc-installer"
+    binary["target"]["kind"][0] == "bin"
+      && binary["target"]["name"] == name
+      && binary["profile"]["test"] != true,
+    "Cargo が異なる実行ファイルを報告しました。"
   );
+  let source = binary["executable"]
+    .as_str()
+    .context("実行ファイルがありません。")?;
   copy_executable(Path::new(source), destination)
 }
 

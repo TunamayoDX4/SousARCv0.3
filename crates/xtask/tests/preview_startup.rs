@@ -177,6 +177,8 @@ impl Fixture {
     serde_json::to_vec(&BuildInfo {
       schema_version: SCHEMA_VERSION,
       ssdf_schema_version: Some(sousarc_ssdf::SCHEMA_VERSION),
+      log_schema_version: (target != "web")
+        .then_some(sousarc_layout::LOG_SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: GitInfo {
@@ -591,6 +593,13 @@ while [ "$#" -gt 0 ]; do
 done
 for package in $roles; do
   case "$package" in
+    sousarc-logs)
+      [ "$profile" = release ]
+      exe="$dest/$target/$profile/$package"
+      /bin/mkdir -p "$dest/$target/$profile"
+      printf 'mock viewer' > "$exe"
+      printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"sousarc-logs"},"executable":"%s"}\n' "$exe"
+      continue ;;
     sousarc-authority) info="$SOUSARC_BUILD_INFO_AUTHORITY" ;;
     sousarc-content) info="$SOUSARC_BUILD_INFO_CONTENT" ;;
     *) exit 93 ;;

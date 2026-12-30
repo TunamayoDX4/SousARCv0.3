@@ -1,12 +1,15 @@
 use super::{
-  Component, Destination, Entry, Options, Pending, Scratch,
-  Target, bundle,
+  Component, Destination, Entry, Operation, Options, Pending,
+  Scratch, Target, bundle,
   inspect::{Installed, present},
   transaction,
 };
 use crate::{config, permissions::Policy, settings::Revision};
 use anyhow::{Context, Result, ensure};
-use sousarc_layout::{Layout, Mode, Role, signature};
+use sousarc_layout::{
+  BuildInfo, Layout, LogsBuildInfo, LogsPaths, Mode, Role,
+  signature,
+};
 use std::{
   fs,
   path::{Path, PathBuf},
@@ -21,6 +24,7 @@ pub struct Selection {
   pub web: Option<bool>,
   pub complete: bool,
   pub(super) tls: Vec<super::tls::Issuance>,
+  pub(super) logs: Option<LogsBuildInfo>,
 }
 
 impl Selection {
@@ -53,6 +57,7 @@ impl Selection {
       servers,
       web,
       tls: Vec::new(),
+      logs: None,
       complete: !matches!(
         component,
         Component::Web | Component::Servers
@@ -64,10 +69,11 @@ impl Selection {
   // subset is published without editing the original, embedded metadata.
   pub(super) fn deployment(
     options: &Options,
-    update: bool,
+    operation: Operation<'_>,
     existing: &Installed,
     supplied: &bundle::Contents,
   ) -> Result<Self> {
+    let update = matches!(operation, Operation::Update { .. });
     let available: Vec<_> =
       supplied.servers.iter().map(|(role, _)| *role).collect();
     ensure!(
@@ -137,6 +143,17 @@ impl Selection {
       );
       selection.web = supplied.web;
     }
+    if matches!(
+      operation,
+      Operation::Update { with_logs: true }
+    ) {
+      selection.logs =
+        Some(supplied.logs.clone().context(
+          crate::diagnostic::Cause::LogsUnavailable,
+        )?);
+    } else if !update && !existing.has_server() {
+      selection.logs = supplied.logs.clone();
+    }
     Ok(selection)
   }
 
@@ -179,6 +196,7 @@ impl Selection {
       roles,
       complete: true,
       tls: Vec::new(),
+      logs: None,
     }
   }
 }
@@ -191,6 +209,20 @@ pub(super) fn stage_installation(
   revisions: Option<Vec<Revision>>,
 ) -> Result<Pending> {
   let root = &dest.root;
+  let logs = selection.logs.as_ref().or(existing.logs.as_ref());
+  if let Some(viewer) = logs {
+    for role in Role::ALL {
+      if selection.servers.iter().any(|&(r, _)| r == role) {
+        let info = BuildInfo::read(
+          &Layout::new(stage.path(), role).build_info(),
+          role,
+        )?;
+        super::inspect::check_compatible(viewer, &info)?;
+      } else if let Some(info) = existing.roles.get(&role) {
+        super::inspect::check_compatible(viewer, info)?;
+      }
+    }
+  }
   let system = selection.mode == Mode::System;
   let dev = selection.mode == Mode::Development;
   if let Some(revisions) = &revisions {
@@ -318,6 +350,12 @@ pub(super) fn stage_installation(
       !fresh.contains(&role),
     );
   }
+  if selection.logs.is_some() {
+    signature::sign_logs(root, staged)?;
+    for relative in LogsPaths::managed(Path::new("")) {
+      add(&mut entries, relative, existing.logs.is_some());
+    }
+  }
   Ok(Pending {
     dest,
     stage,
@@ -327,6 +365,8 @@ pub(super) fn stage_installation(
     complete: selection.complete,
     revisions: revisions.unwrap_or_default(),
     tls: selection.tls,
+    logs_changed: selection.logs.is_some(),
+    logs: selection.logs.or(existing.logs),
   })
 }
 
@@ -475,6 +515,7 @@ mod tests {
       let layout = Layout::new(stage, role);
       let mut info = serde_json::json!({
         "schema_version": 2, "ssdf_schema_version": 9,
+        "log_schema_version": sousarc_layout::LOG_SCHEMA_VERSION,
         "component": role,
         "version": "0.3.0", "built_at": label,
         "git": {"commit": "0".repeat(40), "branch": "test", "dirty": false},
@@ -489,6 +530,10 @@ mod tests {
       fs::write(layout.build_info(), bytes)?;
       if role == Role::Content {
         info["build"]["target"] = "web".into();
+        info
+          .as_object_mut()
+          .unwrap()
+          .remove("log_schema_version");
         fs::write(
           layout.web_info(),
           serde_json::to_vec(&info)?,
@@ -508,9 +553,18 @@ mod tests {
     revisions: Vec<Revision>,
     label: &str,
   ) -> Result<Pending> {
+    candidate(root, revisions, label, false)
+  }
+
+  fn candidate(
+    root: &Path,
+    revisions: Vec<Revision>,
+    label: &str,
+    with_logs: bool,
+  ) -> Result<Pending> {
     let dest = Destination::open(root.to_owned(), true)?;
     let existing = installed(root, true)?;
-    let selection = Selection::full(
+    let mut selection = Selection::full(
       if existing.roles.is_empty() {
         "deploy"
       } else {
@@ -524,6 +578,19 @@ mod tests {
     let stage =
       Scratch(staging::stage_in(&std::env::temp_dir())?);
     artifacts(stage.path(), root, label)?;
+    if with_logs {
+      let [binary, info, _, _] =
+        LogsPaths::managed(stage.path());
+      fs::write(&binary, label)?;
+      fs::write(
+        info,
+        LogsBuildInfo::generate(
+          &binary,
+          BuildInfo::NATIVE_TARGET,
+        )?,
+      )?;
+      selection.logs = Some(LogsBuildInfo::read(stage.path())?);
+    }
     stage_installation(
       dest,
       existing,
@@ -531,6 +598,67 @@ mod tests {
       stage,
       Some(revisions),
     )
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn viewer_and_servers_roll_back_together_after_failed_verification()
+  -> Result<()> {
+    let root = Scratch(tempfile::tempdir()?);
+    let path = root.path();
+    let files = LogsPaths::managed(path);
+    let a = Layout::new(path, Role::Authority);
+    let revisions = || -> Result<Vec<Revision>> {
+      Ok(vec![
+        draft(path, Role::Authority, "# authority\n")?,
+        draft(path, Role::Content, "# content\n")?,
+      ])
+    };
+    let install =
+      |label| candidate(path, revisions()?, label, true);
+    assert!(
+      install("initial")?
+        .install(|| bail!("test failure"))
+        .is_err()
+    );
+    assert!(files.iter().all(|p| !p.exists()));
+    install("first")?.install(|| Ok(()))?;
+    let before = installed(path, true)?;
+    let original =
+      files.each_ref().map(|item| fs::read(item).unwrap());
+    let protected = [
+      a.db().join("pending"),
+      a.log().join("application.log"),
+      a.log().join("application.log.1"),
+      a.log_keys().unwrap().join("key"),
+      a.log_state().join("state"),
+    ];
+    for file in &protected {
+      fs::write(file, b"preserve")?;
+      use std::os::unix::fs::PermissionsExt;
+      fs::set_permissions(
+        file,
+        fs::Permissions::from_mode(0o600),
+      )?;
+    }
+    let pending = install("second")?;
+    assert!(
+      pending
+        .install(|| {
+          assert_eq!(fs::read(&files[0])?, b"second");
+          signature::verify_logs(path)?;
+          bail!("test failure")
+        })
+        .is_err()
+    );
+    assert!(installed(path, true)? == before);
+    for (file, bytes) in files.iter().zip(original) {
+      assert!(fs::read(file)? == bytes);
+    }
+    for file in protected {
+      assert!(fs::read(file)? == b"preserve");
+    }
+    Ok(())
   }
 
   #[test]

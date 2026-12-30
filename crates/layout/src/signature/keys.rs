@@ -149,6 +149,14 @@ pub(super) fn stage(
   // Inspect every existing role, including roles outside this update. A
   // missing common key must never be replaced if a product key survives.
   // Finish validation before generating any new key material.
+  if !has_common {
+    for path in crate::LogsPaths::managed(existing) {
+      ensure!(
+        !files::is_file(&path)?,
+        "既存の閲覧ツールの共通署名鍵がありません。"
+      );
+    }
+  }
   let mut missing = Vec::new();
   for role in Role::ALL {
     let existing_product = KeySet::product(existing, role);
@@ -229,10 +237,27 @@ pub(super) fn signing_key(
   product.read_pair(&public)
 }
 
+pub(super) fn common_signing_key(
+  existing: &Path,
+  stage: &Path,
+) -> Result<PrivateKey> {
+  let existing = KeySet::common(existing);
+  let staged = KeySet::common(stage);
+  let common = select(&existing, &staged)?
+    .context("共通署名鍵がありません。")?;
+  common.read_pair(&common.read_public()?)
+}
+
+pub(super) fn common_verifying_key(
+  root: &Path,
+) -> Result<PublicKey> {
+  KeySet::common(root).read_public()
+}
+
 pub(super) fn verifying_key(
   root: &Path,
   role: Role,
 ) -> Result<PublicKey> {
-  let common = KeySet::common(root).read_public()?;
+  let common = common_verifying_key(root)?;
   KeySet::product(root, role).read_certified(&common, role)
 }

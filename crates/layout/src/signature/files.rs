@@ -74,7 +74,7 @@ pub(super) fn require_file(path: &Path) -> Result<()> {
   Ok(())
 }
 
-pub(super) fn open(path: &Path) -> Result<File> {
+pub(crate) fn open(path: &Path) -> Result<File> {
   require_file(path)?;
   File::open(path).with_context(|| {
     format!("ファイルを読めません {}", path.display())

@@ -250,7 +250,13 @@ impl Choices {
       ),
       resources: Selection::new(
         Resource::Authority,
-        Resource::INDIVIDUAL.map(|r| (r, r.label())),
+        Resource::INDIVIDUAL
+          .into_iter()
+          .filter(|r| {
+            *r != Resource::Logs || cfg!(target_os = "linux")
+          })
+          .map(|r| (r, r.label()))
+          .collect::<Vec<_>>(),
       ),
       checked: Resource::INDIVIDUAL
         .into_iter()

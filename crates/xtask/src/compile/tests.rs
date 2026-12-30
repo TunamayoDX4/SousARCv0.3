@@ -12,7 +12,7 @@ fn git(root: &Path, args: &[&str]) -> String {
   run(Command::new("git").current_dir(root).args(args))
 }
 
-// Compile only two dependency-free binaries, each printing its compile-time
+// Compile dependency-free fixtures, with the servers printing their compile-time
 // JSON. This exercises Cargo's actual artifact and environment handling.
 pub(crate) fn fixture() -> TempDir {
   let workspace = tempfile::tempdir().unwrap();
@@ -41,6 +41,20 @@ pub(crate) fn fixture() -> TempDir {
       ),
     ).unwrap();
   }
+  let viewer = root.join("crates/logs");
+  fs::create_dir_all(viewer.join("src")).unwrap();
+  fs::write(
+    viewer.join("Cargo.toml"),
+    "[package]\nname = \"sousarc-logs\"\nversion = \"0.0.0\"\nedition = \"2024\"\n",
+  ).unwrap();
+  fs::write(
+    viewer.join("src/main.rs"),
+    r#"fn main() {
+      assert!(option_env!("SOUSARC_BUILD_INFO_AUTHORITY").is_none());
+      assert!(option_env!("SOUSARC_BUILD_INFO_CONTENT").is_none());
+      print!("{}", if cfg!(debug_assertions) { "debug" } else { "release" });
+    }"#,
+  ).unwrap();
   run(
     crate::cargo()
       .current_dir(root)
@@ -134,7 +148,10 @@ fn stage_grouped_and_mixed_profiles() {
   )
   .unwrap();
   // One version query and one build of both packages.
-  assert_eq!(cargo_calls.get(), 2);
+  assert_eq!(
+    cargo_calls.get(),
+    2 + usize::from(cfg!(target_os = "linux"))
+  );
   assert!(!workspace.path().join("wrong-target").exists());
   assert!(
     crate::build::target_dir(workspace.path())
@@ -201,7 +218,10 @@ fn stage_grouped_and_mixed_profiles() {
   )
   .unwrap();
   // A version query plus a build for each distinct profile.
-  assert_eq!(cargo_calls.get(), 3);
+  assert_eq!(
+    cargo_calls.get(),
+    3 + usize::from(cfg!(target_os = "linux"))
+  );
   let authority = staged_server(stage.path(), Role::Authority);
   let content = staged_server(stage.path(), Role::Content);
   assert!(authority.git.dirty);
@@ -214,6 +234,11 @@ fn stage_grouped_and_mixed_profiles() {
   let layout = Layout::new(stage.path(), Role::Content);
   assert!(!layout.frontend().exists());
   assert!(!layout.web_info().exists());
+  if cfg!(target_os = "linux") {
+    let binary = stage.path().join(LogsPaths::EXECUTABLE);
+    assert_eq!(run(&mut Command::new(binary)), "release");
+    sousarc_layout::LogsBuildInfo::read(stage.path()).unwrap();
+  }
 }
 
 #[test]
@@ -273,6 +298,8 @@ fn stage_authority_only_and_web_only() {
   )
   .unwrap();
   assert_eq!(cargo_calls.get(), 1);
+  assert!(!stage.path().join(LogsPaths::EXECUTABLE).exists());
+  assert!(!stage.path().join(LogsPaths::BUILD_INFO).exists());
   for role in Role::ALL {
     let layout = Layout::new(stage.path(), role);
     assert!(!layout.executable().exists());
@@ -390,6 +417,46 @@ fn standalone_native_and_tests_never_execute_harnesses() {
   )
   .unwrap();
   assert!(!tests.join("stale").exists());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn standalone_logs_uses_only_the_requested_profile_and_output()
+{
+  let workspace = fixture();
+  let root = workspace.path();
+  let out = root.join("compiled");
+  let server =
+    out.join("bin").join(Role::Authority.executable());
+  standalone(
+    root,
+    &BuildArgs {
+      resources: vec![Resource::Authority],
+      out: Some(out.clone()),
+      ..Default::default()
+    },
+  )
+  .unwrap();
+  let old = fs::read(&server).unwrap();
+  let viewer = out.join("bin/sousarc-logs");
+  assert!(!viewer.exists());
+  for (debug, profile) in [(true, "debug"), (false, "release")]
+  {
+    standalone(
+      root,
+      &BuildArgs {
+        resources: vec![Resource::Logs],
+        out: Some(out.clone()),
+        debug,
+        ..Default::default()
+      },
+    )
+    .unwrap();
+    assert_eq!(run(&mut Command::new(&viewer)), profile);
+    assert!(fs::read(&server).unwrap() == old);
+    assert!(!out.join("usr").exists());
+    assert!(!out.join("wasm").exists());
+  }
 }
 
 #[test]

@@ -9,11 +9,12 @@ mod verify_external_api;
 
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand};
+#[cfg(target_os = "linux")]
+use sousarc_installer::display;
 use sousarc_installer::{
   FileLock, RollbackFailed, Submission, Task as Shared,
   check_absent,
   diagnostic::{self, Diagnostic, Stage},
-  display,
   distribution::{self, Component, Target},
   lock, menu, parent, sensitive_path, tui,
 };
@@ -260,7 +261,7 @@ fn execute_shared(
       archive::create(root, args)?;
     }
     Shared::Deploy { options, .. }
-    | Shared::Update(options) => {
+    | Shared::Update { options, .. } => {
       ensure!(
         !options.interactive || tui::available(),
         "設定の編集には対話端末が必要です。"
@@ -465,16 +466,16 @@ mod tests {
     for command in ["deploy", "update"] {
       let task = common(&[command, "--dest", "production"]);
       assert_eq!(
-        matches!(task, Shared::Update(_)),
+        matches!(task, Shared::Update { .. }),
         command == "update"
       );
       assert!(task.requires_source());
       assert!(
-        matches!(task, Shared::Deploy { options, .. } | Shared::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
+        matches!(task, Shared::Deploy { options, .. } | Shared::Update { options, .. } if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
       );
       for &target in Target::value_variants() {
         assert!(
-          matches!(common(&[command, target.label(), "--dest", "production", "--release"]), Shared::Deploy { options, .. } | Shared::Update(options) if options.target == Some(target) && options.release)
+          matches!(common(&[command, target.label(), "--dest", "production", "--release"]), Shared::Deploy { options, .. } | Shared::Update { options, .. } if options.target == Some(target) && options.release)
         );
       }
     }
@@ -528,11 +529,14 @@ mod tests {
     ));
     assert!(matches!(
       common(&["update", "--dest", "dir", "--interactive"]),
-      Shared::Update(Options {
-        interactive: true,
-        target: None,
-        ..
-      })
+      Shared::Update {
+        with_logs: false,
+        options: Options {
+          interactive: true,
+          target: None,
+          ..
+        }
+      }
     ));
   }
 
@@ -565,6 +569,7 @@ mod tests {
       &["deploy", "--debug", "--dest", "/", "--from", "dir"],
       &["update", "--debug", "--dest", "dir"],
       &["update", "servers", "--dest", "dir"],
+      &["deploy", "--with-logs", "--dest", "dir"],
       &["prepare", "servers", "--out", "dir"],
       &["deploy", "--dest", "dir", "--sha256", "hex"],
       &[
@@ -601,7 +606,7 @@ mod tests {
       assert!(task.without_workspace());
       assert!(workspace(Some(&task))?.as_os_str().is_empty());
       assert!(
-        matches!(task, Task::Common(Shared::Deploy { options, .. } | Shared::Update(options)) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
+        matches!(task, Task::Common(Shared::Deploy { options, .. } | Shared::Update { options, .. }) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
       );
       #[cfg(unix)]
       assert!(

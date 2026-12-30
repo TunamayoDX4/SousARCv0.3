@@ -5,7 +5,8 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sousarc_layout::{
-  BuildInfo, Layout, Mode, Role, absolute_root, check_path,
+  BuildInfo, Layout, LogsBuildInfo, LogsPaths, Mode, Role,
+  absolute_root, check_path,
 };
 use std::{
   collections::BTreeMap,
@@ -22,6 +23,7 @@ pub(super) struct Contents {
   pub version: u32,
   pub servers: Vec<(Role, bool)>,
   pub web: Option<bool>,
+  pub logs: Option<LogsBuildInfo>,
   pub mode: Mode,
   pub digest: String,
 }
@@ -42,6 +44,16 @@ enum Index {
     servers: Vec<(Role, bool)>,
     #[serde(deserialize_with = "Deserialize::deserialize")]
     web: Option<bool>,
+    mode: Mode,
+    #[serde(deserialize_with = "read_files")]
+    files: Files,
+  },
+  V3 {
+    version: u32,
+    servers: Vec<(Role, bool)>,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    web: Option<bool>,
+    logs: bool,
     mode: Mode,
     #[serde(deserialize_with = "read_files")]
     files: Files,
@@ -85,17 +97,19 @@ fn read_files<'de, D: serde::Deserializer<'de>>(
 struct Selection {
   roles: Vec<Role>,
   web: bool,
+  logs: bool,
   mode: Mode,
 }
 
 impl Index {
   fn selection(&self) -> Result<Selection> {
-    let (roles, web, mode) = match self {
+    let (roles, web, logs, mode) = match self {
       Self::V1 { version, roles, .. } => {
         ensure!(*version == 1, "invalid bundle version");
         (
           roles.clone(),
           roles.contains(&Role::Content),
+          false,
           Mode::System,
         )
       }
@@ -110,6 +124,29 @@ impl Index {
         (
           servers.iter().map(|&(role, _)| role).collect(),
           web.is_some(),
+          false,
+          *mode,
+        )
+      }
+      Self::V3 {
+        version,
+        servers,
+        web,
+        logs,
+        mode,
+        ..
+      } => {
+        ensure!(
+          *version == 3
+            && *logs
+            && !servers.is_empty()
+            && cfg!(target_os = "linux"),
+          "閲覧ツール付きの配布物は Linux のサーバーと Release 版が必要です。"
+        );
+        (
+          servers.iter().map(|&(role, _)| role).collect(),
+          web.is_some(),
+          true,
           *mode,
         )
       }
@@ -128,12 +165,19 @@ impl Index {
       },
       "invalid bundle targets"
     );
-    Ok(Selection { roles, web, mode })
+    Ok(Selection {
+      roles,
+      web,
+      logs,
+      mode,
+    })
   }
 
   fn files(&self) -> &Files {
     match self {
-      Self::V1 { files, .. } | Self::V2 { files, .. } => files,
+      Self::V1 { files, .. }
+      | Self::V2 { files, .. }
+      | Self::V3 { files, .. } => files,
     }
   }
 }
@@ -209,6 +253,25 @@ pub fn write_v2(
   )
 }
 
+pub fn write_v3(
+  root: &Path,
+  servers: &[(Role, bool)],
+  web: Option<bool>,
+  mode: Mode,
+) -> Result<String> {
+  write_index(
+    root,
+    Index::V3 {
+      version: 3,
+      servers: servers.to_vec(),
+      web,
+      logs: true,
+      mode,
+      files: Files::new(),
+    },
+  )
+}
+
 fn write_index(
   root: &Path,
   mut index: Index,
@@ -216,7 +279,9 @@ fn write_index(
   let root = absolute_root(root)?;
   let selection = index.selection()?;
   let files = match &mut index {
-    Index::V1 { files, .. } | Index::V2 { files, .. } => files,
+    Index::V1 { files, .. }
+    | Index::V2 { files, .. }
+    | Index::V3 { files, .. } => files,
   };
   visit_files(&root, &selection, |name| {
     ensure!(name != INDEX, "bundle index already exists");
@@ -244,7 +309,12 @@ fn check_metadata(
   index: &Index,
   digest: String,
 ) -> Result<Contents> {
-  let Selection { roles, web, mode } = selection;
+  let Selection {
+    roles,
+    web,
+    logs,
+    mode,
+  } = selection;
   let mut servers = Vec::new();
   let mut web_release = None;
   let mut first: Option<BuildInfo> = None;
@@ -268,7 +338,11 @@ fn check_metadata(
     } else {
       layout.build_info()
     };
-    let info = BuildInfo::read(&path, role)?;
+    let bytes = BuildInfo::read_bytes(&path)?;
+    if *logs {
+      BuildInfo::check_public(&bytes, role)?;
+    }
+    let info = BuildInfo::decode(&bytes, role)?;
     let build = &info.build;
     ensure!(
       build.mode == *mode
@@ -330,18 +404,35 @@ fn check_metadata(
       servers: expected,
       web,
       ..
+    }
+    | Index::V3 {
+      servers: expected,
+      web,
+      ..
     } => {
       ensure!(
         servers == *expected && web_release == *web,
         "invalid bundle profiles"
       );
-      2
+      if *logs { 3 } else { 2 }
     }
+  };
+  let logs = if *logs {
+    let info = LogsBuildInfo::read(root)?;
+    ensure!(
+      first
+        .is_some_and(|server| server.version == info.version),
+      "サーバーと閲覧ツールの配布版が一致しません。"
+    );
+    Some(info)
+  } else {
+    None
   };
   Ok(Contents {
     version,
     servers,
     web: web_release,
+    logs,
     mode: *mode,
     digest,
   })
@@ -413,6 +504,14 @@ fn allowed(name: &str, selection: &Selection) -> bool {
     return false;
   }
   let path = Path::new(name);
+  if selection.logs
+    && matches!(
+      name,
+      LogsPaths::EXECUTABLE | LogsPaths::BUILD_INFO
+    )
+  {
+    return true;
+  }
   selection.roles.iter().any(|&role| {
     let layout = Layout::new("", role);
     path == layout.executable() || path == layout.build_info()
@@ -626,6 +725,8 @@ mod tests {
     let info = |role, target: &str, release| BuildInfo {
       schema_version: SCHEMA_VERSION,
       ssdf_schema_version: Some(1),
+      log_schema_version: (target != "web")
+        .then_some(sousarc_layout::LOG_SCHEMA_VERSION),
       component: role,
       version: "0.3.0".into(),
       git: GitInfo {
@@ -636,9 +737,9 @@ mod tests {
       environment: Environment {
         os: std::env::consts::OS.into(),
         arch: std::env::consts::ARCH.into(),
-        rustc: "test".into(),
-        cargo: "test".into(),
-        target: "host".into(),
+        rustc: "rustc 1.90.0".into(),
+        cargo: "cargo 1.90.0".into(),
+        target: BuildInfo::NATIVE_TARGET.into(),
       },
       built_at: "2026-01-01T00:00:00Z".into(),
       build: Build {
@@ -692,6 +793,96 @@ mod tests {
   fn reject(root: &Path) -> Result<()> {
     let stage = tempfile::tempdir()?;
     assert!(import(root, stage.path(), None).is_err());
+    Ok(())
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn v3_checks_viewer_pair_and_metadata_even_after_rehashing()
+  -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let path = root.path();
+    let roles = &BOTH[..1];
+    artifacts(path, roles, None, Mode::Development, "prepare")?;
+    let [binary, info, manifest, _] = LogsPaths::managed(path);
+    fs::write(&binary, b"viewer")?;
+    let metadata = LogsBuildInfo::generate(
+      &binary,
+      BuildInfo::NATIVE_TARGET,
+    )?;
+    fs::write(&info, &metadata)?;
+    assert!(
+      write_v2(path, roles, None, Mode::Development).is_err()
+    );
+    let digest =
+      write_v3(path, roles, None, Mode::Development)?;
+    let stage = tempfile::tempdir()?;
+    let contents = import(path, stage.path(), Some(&digest))?;
+    assert_eq!(contents.version, 3);
+    assert_eq!(contents.logs, Some(LogsBuildInfo::read(path)?));
+    let index = path.join(INDEX);
+    let bytes = fs::read(&index)?;
+    let original: serde_json::Value =
+      serde_json::from_slice(&bytes)?;
+    assert_eq!(original["logs"], true);
+    assert_eq!(original["files"].as_object().unwrap().len(), 4);
+    for (field, value) in [
+      ("version", serde_json::json!(2)),
+      ("logs", serde_json::json!(false)),
+      ("logs", serde_json::json!(null)),
+      ("web", serde_json::json!(false)),
+    ] {
+      let mut changed = original.clone();
+      changed[field] = value;
+      fs::write(&index, serde_json::to_vec(&changed)?)?;
+      reject(path)?;
+    }
+    let mut changed = original.clone();
+    changed.as_object_mut().unwrap().remove("logs");
+    fs::write(&index, serde_json::to_vec(&changed)?)?;
+    reject(path)?;
+    for name in [LogsPaths::EXECUTABLE, LogsPaths::BUILD_INFO] {
+      let mut changed = original.clone();
+      changed["files"].as_object_mut().unwrap().remove(name);
+      fs::write(&index, serde_json::to_vec(&changed)?)?;
+      reject(path)?;
+      fs::remove_file(path.join(name))?;
+      reject(path)?;
+      fs::copy(stage.path().join(name), path.join(name))?;
+    }
+    fs::write(&index, &bytes)?;
+    fs::write(&manifest, b"unlisted")?;
+    reject(path)?;
+    fs::remove_file(manifest)?;
+    for (field, value) in [
+      ("schema_version", serde_json::json!(2)),
+      ("component", serde_json::json!("authority")),
+      ("version", serde_json::json!("0.3.1")),
+      ("target", serde_json::json!("other-platform")),
+      ("log_schema_version", serde_json::json!(2)),
+      ("release", serde_json::json!(false)),
+      ("sha256", serde_json::json!("0".repeat(64))),
+      ("unknown", serde_json::json!("private")),
+    ] {
+      let mut viewer: serde_json::Value =
+        serde_json::from_slice(&metadata)?;
+      viewer[field] = value;
+      let bytes = serde_json::to_vec(&viewer)?;
+      fs::write(&info, &bytes)?;
+      let mut changed = original.clone();
+      changed["files"][LogsPaths::BUILD_INFO] =
+        format!("{:x}", Sha256::digest(&bytes)).into();
+      fs::write(&index, serde_json::to_vec(&changed)?)?;
+      reject(path)?;
+    }
+    fs::write(&info, &metadata)?;
+    fs::write(&index, &bytes)?;
+    fs::write(&binary, b"changed")?;
+    let mut changed = original;
+    changed["files"][LogsPaths::EXECUTABLE] =
+      format!("{:x}", Sha256::digest(b"changed")).into();
+    fs::write(&index, serde_json::to_vec(&changed)?)?;
+    reject(path)?;
     Ok(())
   }
 
@@ -998,6 +1189,7 @@ mod tests {
     let all = Selection {
       roles: Role::ALL.to_vec(),
       web: true,
+      logs: false,
       mode: Mode::System,
     };
     for name in [
@@ -1024,6 +1216,7 @@ mod tests {
       &Selection {
         roles: vec![Role::Authority],
         web: false,
+        logs: false,
         mode: Mode::Deployment
       }
     ));

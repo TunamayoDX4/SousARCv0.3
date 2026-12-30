@@ -38,6 +38,70 @@ fn remove_manifest(layout: &Layout) -> Result<()> {
   Ok(())
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn viewer_signature_binds_only_its_pair_and_requires_its_own_domain()
+-> Result<()> {
+  use crate::{BuildInfo, LogsBuildInfo, LogsPaths};
+  let parent = tempfile::tempdir()?;
+  let existing = parent.path().join("missing");
+  let stage = new_stage(&existing, &Role::ALL)?;
+  let root = stage.path();
+  let layout = Layout::new(root, Role::Authority);
+  server(&layout)?;
+  sign(&existing, root, Role::Authority)?;
+  let [binary, info, manifest, sig] = LogsPaths::managed(root);
+  write(&binary, b"viewer")?;
+  write(
+    &info,
+    &LogsBuildInfo::generate(
+      &binary,
+      BuildInfo::NATIVE_TARGET,
+    )?,
+  )?;
+  sign_logs(&existing, root)?;
+  assert!(sign_logs(&existing, root).is_err());
+  let verified = verify_logs(root)?;
+  assert_eq!(
+    verified.log_schema_version,
+    crate::LOG_SCHEMA_VERSION
+  );
+  let signed: serde_json::Value =
+    serde_json::from_slice(&fs::read(&manifest)?)?;
+  let files = signed["files"].as_array().unwrap();
+  assert_eq!(files.len(), 2);
+  assert_eq!(
+    files[0]["path"],
+    format!("/{}", LogsPaths::EXECUTABLE)
+  );
+  assert_eq!(
+    files[1]["path"],
+    format!("/{}", LogsPaths::BUILD_INFO)
+  );
+  let previous = fs::read(&sig)?;
+  let common = keys::common_signing_key(&existing, root)?;
+  write(&sig, &common.sign(&fs::read(&manifest)?)?)?;
+  assert!(verify_logs(root).is_err());
+  write(&sig, &previous)?;
+  fs::remove_file(
+    layout.keys().join("private/signature-priv.pem"),
+  )?;
+  for item in [binary, info, manifest, sig] {
+    let bytes = fs::read(&item)?;
+    fs::remove_file(&item)?;
+    assert!(verify_logs(root).is_err());
+    write(&item, b"modified")?;
+    assert!(verify_logs(root).is_err());
+    verify(root, Role::Authority, true)?;
+    write(&item, &bytes)?;
+    verify_logs(root)?;
+  }
+  write(&layout.executable(), b"modified server")?;
+  assert!(verify(root, Role::Authority, true).is_err());
+  assert_eq!(verify_logs(root)?, verified);
+  Ok(())
+}
+
 #[test]
 fn reuse_keys_and_add_another_role() -> Result<()> {
   let parent = tempfile::tempdir()?;

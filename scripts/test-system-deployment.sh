@@ -40,7 +40,16 @@ check_denied() {
   fi
 }
 apply() {
-  "$xtask" "$1" --dest / --from "/opt/$2" --sha256 "$(sha256sum "/opt/$2/sousarc-bundle.json" | cut -d ' ' -f 1)"
+  local action=$1 bundle=$2
+  shift 2
+  "$xtask" "$action" --dest / --from "/opt/$bundle" --sha256 "$(sha256sum "/opt/$bundle/sousarc-bundle.json" | cut -d ' ' -f 1)" "$@"
+}
+viewer=/usr/bin/sousarc-logs
+viewer_files=("$viewer" /usr/share/sousarc/info/{build-info-logs.json,manifest-logs.json,manifest-logs.json.sig})
+viewer_inodes() {
+  if [[ -e $viewer ]]; then
+    stat -c '%d:%i %n' "${viewer_files[@]}"
+  fi
 }
 # The index is pinned locally for the test only. Production takes the digest
 # from the builder over a trusted channel independent of the supplied files.
@@ -53,6 +62,21 @@ useradd -U -r sousarc-authority
 check_denied runuser -u sousarc-authority -- "$xtask" deploy --dest / --from /opt/all
 apply deploy authority
 "$xtask" verify --dest /
+if [[ -e /opt/authority/usr/bin/sousarc-logs ]]; then
+  test "$(stat -c '%a %U:%G' "$viewer")" = '755 root:root'
+  for file in "${viewer_files[@]:1}"; do
+    test "$(stat -c '%a %U:%G' "$file")" = '644 root:root'
+  done
+  cmp -s "$viewer" /opt/authority/usr/bin/sousarc-logs
+  runuser -u sousarc-authority -- "$viewer" --version | grep -q '^sousarc-logs '
+  check_denied runuser -u sousarc-authority -- test -w "$viewer"
+  chown sousarc-authority "$viewer"
+  check_denied "$xtask" verify --dest /
+  chown root "$viewer"
+else
+  test ! -e "$viewer"
+fi
+viewer_inodes >viewer.before
 test ! -e /etc/sousarc/content
 test ! -e /usr/bin/sousarc-content-server
 runuser -u sousarc-authority -- touch /var/lib/sousarc/authority/images/marker
@@ -60,6 +84,8 @@ key=/usr/share/sousarc/keys/private/signature-priv.pem
 sha256sum "$key" >original
 useradd -U -r sousarc-content
 apply deploy content
+viewer_inodes >viewer.after
+cmp -s viewer.before viewer.after
 "$xtask" verify --dest /
 "$xtask" check config /
 "$xtask" check ssdf --dest /
@@ -105,6 +131,19 @@ printf 'invalid' >> /tmp/changed/usr/share/sousarc/info/build-info-authority.jso
 check_denied "$xtask" update --dest / --from /tmp/changed
 "$xtask" verify --dest /
 apply update all
+viewer_inodes >viewer.after
+cmp -s viewer.before viewer.after
+if [[ -e /opt/all/usr/bin/sousarc-logs ]]; then
+  stat -c '%d:%i %n' /usr/bin/sousarc-content-server /usr/share/sousarc/info/manifest-content.json >content.before
+  apply update all authority --with-logs
+  stat -c '%d:%i %n' /usr/bin/sousarc-content-server /usr/share/sousarc/info/manifest-content.json >content.after
+  cmp -s content.before content.after
+  viewer_inodes >viewer.after
+  if grep -Fqxf viewer.before viewer.after; then exit 1; fi
+  cmp -s "$viewer" /opt/all/usr/bin/sousarc-logs
+else
+  check_denied "$xtask" update --dest / --from /opt/all --with-logs
+fi
 sha256sum --check --quiet original
 test -f /var/lib/sousarc/authority/images/marker
 "$xtask" verify --dest /

@@ -3,6 +3,7 @@
 
 mod fs;
 mod info;
+mod logs;
 mod paths;
 mod runtime;
 pub mod signature;
@@ -11,6 +12,7 @@ pub use fs::{absolute_root, check_path};
 pub use info::{
   Build, BuildInfo, Environment, GitInfo, Mode, SCHEMA_VERSION,
 };
+pub use logs::{LOG_SCHEMA_VERSION, LogsBuildInfo, LogsPaths};
 pub use paths::{Layout, Paths};
 use serde::{Deserialize, Serialize};
 

@@ -4,7 +4,6 @@ use crate::{
 };
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::check_path;
-#[cfg(any(unix, test))]
 use sousarc_layout::{Layout, Role};
 use std::{
   collections::BTreeSet,
@@ -96,6 +95,7 @@ struct Change {
   new: PathBuf,
   temp: Scratch,
   replace: bool,
+  runtime: bool,
   saved: bool,
   installed: bool,
 }
@@ -113,11 +113,17 @@ impl Change {
     staging::recovery_record(temp.path(), &dest)?;
     copy(&stage.join(&entry.relative), &new)?;
     walk(&new, &|path| policy.apply(temp.path(), path))?;
+    let runtime = Role::ALL.iter().any(|&role| {
+      let layout = Layout::new("", role);
+      entry.relative == layout.data()
+        || entry.relative == layout.log()
+    });
     Ok(Self {
       dest,
       new,
       temp,
       replace: entry.replace,
+      runtime,
       saved: false,
       installed: false,
     })
@@ -160,6 +166,18 @@ impl Change {
 
   fn restore(&self) -> io::Result<()> {
     if self.installed {
+      // Newly published runtime directories start empty. Preserve a
+      // writer's files in place even if post-publication checks fail.
+      if self.runtime {
+        walk(&self.dest, &|path| {
+          ensure!(
+            path.symlink_metadata()?.is_dir(),
+            "実行時データを保護しました。"
+          );
+          Ok(())
+        })
+        .map_err(io::Error::other)?;
+      }
       if self.new.try_exists()? {
         // The original link in the private staging area could not be removed.
         fs::remove_file(&self.dest)?;
@@ -406,6 +424,66 @@ mod tests {
         == destination.to_string_lossy().as_ref()
     );
     assert!(fs::read(saved.join("previous"))? == b"old");
+    Ok(())
+  }
+
+  #[test]
+  fn rollback_preserves_new_runtime_files_and_restores_the_viewer()
+  -> Result<()> {
+    use sousarc_layout::LogsPaths;
+    let root = tempfile::tempdir()?;
+    let stage = tempfile::tempdir()?;
+    let policy = Policy::new(false, &Role::ALL)?;
+    let layout = Layout::new("", Role::Authority);
+    let runtime =
+      [layout.db(), layout.log(), layout.log_keys().unwrap()];
+    for dir in &runtime {
+      fs::create_dir_all(stage.path().join(dir))?;
+    }
+    let mut entries = vec![
+      Entry {
+        relative: layout.data(),
+        replace: false,
+      },
+      Entry {
+        relative: layout.log(),
+        replace: false,
+      },
+    ];
+    let viewer = LogsPaths::managed(Path::new(""));
+    for path in &viewer {
+      fs::create_dir_all(stage.path().join(parent(path)))?;
+      fs::File::create(stage.path().join(path))?;
+      entries.push(Entry {
+        relative: path.clone(),
+        replace: false,
+      });
+    }
+    let error = publish(
+      root.path(),
+      stage.path(),
+      &entries,
+      &policy,
+      &[],
+      || {
+        for dir in &runtime {
+          fs::File::create(
+            root.path().join(dir).join("existing"),
+          )?;
+        }
+        bail!("verification failure")
+      },
+    )
+    .unwrap_err();
+    assert!(error.is::<RollbackFailed>());
+    for dir in runtime {
+      assert!(root.path().join(dir).join("existing").is_file());
+    }
+    assert!(
+      viewer
+        .iter()
+        .all(|item| !root.path().join(item).exists())
+    );
     Ok(())
   }
 }

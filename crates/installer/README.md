@@ -39,9 +39,38 @@ sousarc-installer check startup --dest DIR
 
 復元失敗時は管理者が配備先の親に残った所有者専用の `.deploy.*` 内の `recovery.json` と `previous` を確認する。記録は退避元と退避先の対応を示す。コンパイルの復元失敗では出力のステージに同じ記録が残る。プレビューの退避はワークスペース内の `target/xtask/preview-backups` にある。秘密のある記録を通常の診断に転記しない。
 
-## K14 の接続と出力検査
+## Linux のログ閲覧ツール
 
-- 署名配布では既存の `distribution::bundle`、`SourcePlan`、`Pending::install` を通す。新しい成果物の種類と署名対象は K14 で追加する。既存配備のログ領域を一括入替する操作は避ける。
+```sh
+cargo xtask build logs --out OUT
+cargo xtask installer all --out sousarc.tar.gz
+tar -xzf sousarc.tar.gz
+cd sousarc-installer
+./sousarc-installer deploy authority --dest DIR --sha256 HEX
+./sousarc-installer update authority --dest DIR --sha256 HEX --with-logs
+./sousarc-installer verify --dest DIR
+DIR/usr/bin/sousarc-logs --version
+DIR/usr/bin/sousarc-logs --root /absolute/view
+```
+
+`build logs` は `OUT/bin/sousarc-logs` を作る。既定は Release で、単体ビルドでは `--debug` も選べる。`build all` と対話メニューからも選べる。引数なしの `build` は両サーバーと WASM を作る。Linux 以外では明示した `logs` を拒否し、従来のビルド対象と配布形式を使う。
+
+専用ルートには通常の `installer` アーカイブを検証して展開し、同梱の `payload` を使う。アーカイブと索引の SHA-256 は信頼できる別経路で受け取る。旧インストーラで索引 v3 を開けないときは作業を停止し、同じ配布版のインストーラを検証してから初めに戻る。索引の書き換えや実行ファイルの手動コピーは避ける。
+
+`cargo xtask prepare all --release --out PAYLOAD` はシステム用で、配備先は `/` に限る。管理者は信頼できる `xtask` で `deploy --dest / --from PAYLOAD --sha256 HEX` を実行する。更新時は `update` に切り替え、閲覧ツールも更新する場合は `--with-logs` を付ける。
+
+Linux のサーバー同梱物は索引 v3 を使う。役割数とサーバーのプロファイルにかかわらず `logs: true` は Release の閲覧ツール1本を表す。Web 単独の開発ビルドは v2。索引 v1・v2 の読取は継続する。準備物には `usr/bin/sousarc-logs` と `usr/share/sousarc/info/build-info-logs.json` の組を含める。管理者は準備物を実行せず、索引のパスと SHA-256、実行ファイルのハッシュ、ビルド情報の形式・版・対象・対応 JSONL 版・プロファイルを照合する。
+
+初めてサーバーを配備する際に v3 の閲覧ツールを配置する。役割の追加、通常の更新、開発ビルドとプレビューでは既設ツールを保持する。既設への追加や置換は `update --with-logs` で明示する。対象のサーバーと閲覧ツールを同じ取引で更新し、閲覧ツールは次回の起動から新しい版を使う。旧索引への指定は拒否する。サーバーのビルド情報 v2 の `log_schema_version` は現行の JSONL v1 を表す。旧版の未宣言値は読取可能だが、閲覧ツールを置く場合は更新後に残る全サーバーが対応版を宣言している必要がある。片側が未宣言なら両側を更新するか、先に片側ずつ通常更新してから `--with-logs` を指定する。
+
+配備時に共通署名鍵で `manifest-logs.json` と `manifest-logs.json.sig` を同じ info ディレクトリに作る。署名入力は `sousarc-logs-manifest-v1`、NUL、一覧の原文の順。対象は閲覧ツールと専用ビルド情報の2件。実行ファイルは 0755、情報・一覧・署名は 0644。システム用は root 所有。検証は4ファイルの部分欠損・改変・権限違反を拒否する。全4ファイルがない場合は閲覧ツール未導入として扱う。配備記録と照らし、導入済みの場合は `verify` に `sousarc-logs` の確認行があることも確認する。
+
+閲覧者は管理者が用意した許可付きの受渡先だけを開く。失効時は管理者が閲覧者のアクセス権を取り消し、受渡しプロセスを停止して専用の受渡先を回収する。異常終了後は残留ファイルを確認し、次の許可には新しい受渡先を作る。
+
+## 配布 API と出力検査
+
+`sousarc_layout::LogsPaths::managed(root)` は配置する4ファイルを返す。生成側は `LogsBuildInfo::generate(binary, BuildInfo::NATIVE_TARGET)` の結果を `LogsPaths::BUILD_INFO` に保存し、`distribution::bundle::write_v3(root, servers, web, mode)` で索引を作る。インストーラは `signature::stage_keys` の後で `signature::sign_logs(existing, stage)` を呼ぶ。`signature::verify_logs(root)` は公開鍵で署名と内容を照合し、検証済みの `LogsBuildInfo` を返す。権限とサーバーの対応版は配備処理で合わせて検査する。
+
 - `diagnostic::parse` は定義済みヘルプ、`Diagnostic::report` は固定の失敗診断、`Progress::send` は固定進捗と検証済みの SHA-256 を担当する。`distribution::report` は検証後の役割・版・コミット・プロファイル・対象を照合用に出力する。
 - `checks::Report::finish` と `write_warnings` は検査結果とプレビューの警告、`tui::run`・`bracketed_paste`・`RestoreTerminal::restore` は端末操作、`Failure::show_logs` は同じ固定診断の再表示を担当する。`interactive::configure` と `config::generate` は行入力の質問と選択肢を表示する。
 - `xtask::main` は `check_log_output::Report` の相対ソース位置と固定原因を表示する。既存の `layout::runtime` の `--build-info` は署名照合用のバイト列。試験のファイル書込と子出力の捕捉は一時ルート内の合成入力用。

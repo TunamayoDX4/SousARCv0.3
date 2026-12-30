@@ -131,7 +131,7 @@ impl Menu {
       Task::Verify { .. } => Job::Signatures,
       Task::Build(_) => Job::Compile,
       Task::Deploy { .. } => Job::Deploy,
-      Task::Update(_) => Job::Update,
+      Task::Update { .. } => Job::Update,
       Task::Keys(KeyAction::Ed25519 { .. }) => Job::Ed25519,
       Task::Keys(KeyAction::Mtls { .. }) => Job::Mtls,
       Task::DevCerts { .. } => Job::DevCerts,
@@ -258,7 +258,10 @@ impl Menu {
       },
     };
     if update {
-      Task::Update(options)
+      Task::Update {
+        options,
+        with_logs: false,
+      }
     } else {
       Task::Deploy {
         options,

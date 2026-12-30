@@ -49,6 +49,16 @@ if [ "$MODE" = edit-config ]; then
   echo '# concurrent edit' >> "$PWD/app/etc/sousarc/authority/authority-server.toml"
 fi
 case " $* " in
+ *" -p sousarc-logs "*)
+   case " $* " in *" --bin sousarc-logs --locked "*) ;; *) exit 11 ;; esac
+   case " $* " in *" --release "*) ;; *) exit 12 ;; esac
+   [ -z "${SOUSARC_BUILD_INFO_AUTHORITY-}${SOUSARC_BUILD_INFO_CONTENT-}" ]
+   printf 'logs:%s' "$MODE" > sousarc-logs
+   artifact=$(printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"sousarc-logs"},"executable":"%s/sousarc-logs"}' "$PWD")
+   if [ "$MODE" = missing-logs ]; then exit 0; fi
+   printf '%s\n' "$artifact"
+   if [ "$MODE" = duplicate-logs ]; then printf '%s\n' "$artifact"; fi
+   exit 0 ;;
  *" -p sousarc-installer "*)
    printf 'installer' > sousarc-installer
    printf '{"reason":"compiler-artifact","target":{"kind":["bin"],"name":"sousarc-installer"},"executable":"%s/sousarc-installer"}\n' "$PWD"

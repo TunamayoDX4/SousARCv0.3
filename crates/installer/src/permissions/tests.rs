@@ -41,6 +41,10 @@ fn applies_and_checks_every_permission_class() {
     ("var/cache/sousarc", true, 0o755),
     ("usr/bin/sousarc-authority-server", false, 0o755),
     ("usr/bin/sousarc-content-server", false, 0o755),
+    (LogsPaths::EXECUTABLE, false, 0o755),
+    (LogsPaths::BUILD_INFO, false, 0o644),
+    (LogsPaths::MANIFEST, false, 0o644),
+    (LogsPaths::SIGNATURE, false, 0o644),
     (
       "usr/share/sousarc/info/build-info-authority.json",
       false,

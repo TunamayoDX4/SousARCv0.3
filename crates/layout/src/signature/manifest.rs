@@ -3,13 +3,13 @@ use crate::{Layout, Role};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::{fs, io::Read, path::Path};
+use std::{fs, io, path::Path};
 
 const VERSION: u32 = 1;
 
 #[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
-struct Artifact {
+pub(super) struct Artifact {
   path: String,
   sha256: String,
 }
@@ -108,7 +108,17 @@ impl Manifest {
     layout: &Layout,
     path: &Path,
   ) -> Result<()> {
-    let relative = path.strip_prefix(layout.root())?;
+    self.files.push(Artifact::collect(layout.root(), path)?);
+    Ok(())
+  }
+}
+
+impl Artifact {
+  pub(super) fn collect(
+    root: &Path,
+    path: &Path,
+  ) -> Result<Self> {
+    let relative = path.strip_prefix(root)?;
     let mut logical = String::new();
     for component in relative.components() {
       let part = component.as_os_str().to_str().context(
@@ -124,19 +134,11 @@ impl Manifest {
 
     let mut file = files::open(path)?;
     let mut hasher = Sha256::new();
-    let mut buffer = [0; 64 * 1024];
-    loop {
-      let size = file.read(&mut buffer)?;
-      if size == 0 {
-        break;
-      }
-      hasher.update(&buffer[..size]);
-    }
-    self.files.push(Artifact {
+    io::copy(&mut file, &mut hasher)?;
+    Ok(Self {
       path: logical,
       sha256: format!("{:x}", hasher.finalize()),
-    });
-    Ok(())
+    })
   }
 }
 

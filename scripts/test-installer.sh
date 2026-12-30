@@ -93,6 +93,8 @@ payload=/tmp/unpack/sousarc-installer/payload
 share=$base/usr/share/sousarc
 etc=$base/etc/sousarc
 data=$base/var/lib/sousarc
+viewer=$base/usr/bin/sousarc-logs
+viewer_files=("$viewer" "$share/info/build-info-logs.json" "$share/info/manifest-logs.json" "$share/info/manifest-logs.json.sig")
 test -x "$installer"
 "$installer" --help
 
@@ -112,8 +114,33 @@ verify() {
   "$installer" check startup --dest "$dest"
 }
 
+check_viewer() {
+  test -x "$viewer"
+  cmp -s "$payload/usr/bin/sousarc-logs" "$viewer"
+  cmp -s "$payload/usr/share/sousarc/info/build-info-logs.json" "${viewer_files[1]}"
+  test "$(stat -c %a "$viewer")" = 755
+  for file in "${viewer_files[@]:1}"; do
+    test "$(stat -c %a "$file")" = 644
+  done
+  "$viewer" --version | grep -Eq '^sousarc-logs [0-9]+\.[0-9]+\.[0-9]+$'
+  "$viewer" --help | grep -q 'JSONL v1'
+  refuse "$viewer" --root /tmp
+}
+
+viewer_inodes() {
+  if [[ -e $viewer ]]; then
+    stat -c '%d:%i %n' "${viewer_files[@]}"
+  fi
+}
+
 "$installer" deploy --dest "$dest" --internal-tls generate --public-https generate
 verify
+if [[ -e $payload/usr/bin/sousarc-logs ]]; then
+  check_viewer
+else
+  test ! -e "$viewer"
+fi
+viewer_inodes >viewer.before
 for role in authority content; do
   exe=$base/usr/bin/sousarc-$role-server
   cmp -s "$payload/usr/bin/sousarc-$role-server" "$exe"
@@ -179,7 +206,16 @@ for role in authority content; do
   db=$data/$role/db
   test -n "$(find "$db" -type f -print -quit)"
   find "$db" -type f -exec sha256sum {} + >>preserved
+  if [[ -e $viewer ]]; then
+    logs=$base/var/log/sousarc/$role
+    test -d "$logs"
+    test -d "$data/$role/log-state"
+    find "$logs" "$data/$role/log-state" -type f -exec sha256sum {} + >>preserved
+  fi
 done
+if [[ -e $viewer ]]; then
+  find "$data/authority/log-keys" -type f -exec sha256sum {} + >>preserved
+fi
 
 check_preserved() {
   verify
@@ -204,6 +240,11 @@ cp "$file" original
 printf 'tampered' >>"$file"
 refuse "$installer" update content --dest "$dest"
 cp original "$file"
+if [[ -e $payload/usr/bin/sousarc-logs ]]; then
+  mv "$payload/usr/bin/sousarc-logs" saved-viewer
+  refuse "$installer" update authority --dest "$dest"
+  mv saved-viewer "$payload/usr/bin/sousarc-logs"
+fi
 check_preserved
 
 # A signed installation must also be verifiable without its payload.
@@ -213,6 +254,17 @@ cp "$file" installed-original
 printf 'tampered' >>"$file"
 refuse "$installer" verify --dest "$dest"
 cp installed-original "$file"
+if [[ -e $viewer ]]; then
+  for file in "${viewer_files[@]}"; do
+    cp "$file" installed-original
+    printf 'tampered' >>"$file"
+    refuse "$installer" verify --dest "$dest"
+    cp installed-original "$file"
+  done
+  chmod 0777 "$viewer"
+  refuse "$installer" verify --dest "$dest"
+  chmod 0755 "$viewer"
+fi
 check_preserved
 mv saved-payload "$payload"
 
@@ -235,6 +287,8 @@ for target in authority content all; do
     "$installer" update "$target" --dest "$dest" --from "$payload" --sha256 "$digest"
   fi
   check_preserved
+  viewer_inodes >viewer.after
+  cmp -s viewer.before viewer.after
   for role in authority content; do
     artifacts "$role" >"$role.after"
     if [[ $target == all || $target == "$role" ]]; then
@@ -249,6 +303,17 @@ for target in authority content all; do
     fi
   done
 done
+if [[ -e $payload/usr/bin/sousarc-logs ]]; then
+  artifacts content >content.before
+  "$installer" update authority --with-logs --dest "$dest" --from "$payload" --sha256 "$digest"
+  check_preserved
+  check_viewer
+  artifacts content >content.after
+  cmp -s content.before content.after
+  viewer_inodes >viewer.after
+  if grep -Fqxf viewer.before viewer.after; then exit 1; fi
+  mv viewer.after viewer.before
+fi
 start_and_probe
 
 # Switch the upgraded deployment to a mount. A partial change must fail
@@ -265,6 +330,8 @@ sed -i "/^\[auth\]/a public_path = \"$mount\"" "$etc/authority/authority-server.
 sha256sum "$etc"/*/*-server.toml >mounted
 verify
 "$installer" update all --dest "$dest"
+viewer_inodes >viewer.after
+cmp -s viewer.before viewer.after
 sha256sum --check --quiet mounted
 verify
 start_and_probe "$mount"

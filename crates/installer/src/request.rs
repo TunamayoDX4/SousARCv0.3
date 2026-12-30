@@ -7,12 +7,18 @@ pub enum Resource {
   Content,
   Wasm,
   Tests,
+  Logs,
   All,
 }
 
 impl Resource {
-  pub(crate) const INDIVIDUAL: [Self; 4] =
-    [Self::Authority, Self::Content, Self::Wasm, Self::Tests];
+  pub(crate) const INDIVIDUAL: [Self; 5] = [
+    Self::Authority,
+    Self::Content,
+    Self::Wasm,
+    Self::Tests,
+    Self::Logs,
+  ];
 
   pub fn label(self) -> &'static str {
     match self {
@@ -20,6 +26,7 @@ impl Resource {
       Self::Content => "Content",
       Self::Wasm => "WebUI WASM",
       Self::Tests => "Rust テスト・補助プログラム",
+      Self::Logs => "ログ閲覧ツール（Linux）",
       Self::All => "すべて",
     }
   }
@@ -28,7 +35,7 @@ impl Resource {
 #[derive(Args, Clone, Debug, Default)]
 pub struct BuildArgs {
   /// Resources to compile. By default builds both servers and WASM.
-  /// Use all to include Rust tests and test helpers as well.
+  /// Use logs for the Linux viewer, or all to include it and the Rust tests and helpers.
   #[arg(value_enum)]
   pub resources: Vec<Resource>,
   /// Directory for binaries and WASM packages.
@@ -52,7 +59,9 @@ impl BuildArgs {
           | Resource::Wasm
       )
     } else {
-      self.resources.contains(&Resource::All)
+      (self.resources.contains(&Resource::All)
+        && (resource != Resource::Logs
+          || cfg!(target_os = "linux")))
         || self.resources.contains(&resource)
     }
   }
@@ -77,6 +86,7 @@ mod tests {
     assert!(default.selected(Resource::Content));
     assert!(default.selected(Resource::Wasm));
     assert!(!default.selected(Resource::Tests));
+    assert!(!default.selected(Resource::Logs));
     assert!(
       default.output(Path::new("workspace"))
         == Path::new(
@@ -105,7 +115,14 @@ mod tests {
     assert!(
       Resource::INDIVIDUAL
         .into_iter()
+        .filter(
+          |r| *r != Resource::Logs || cfg!(target_os = "linux")
+        )
         .all(|resource| all.selected(resource))
+    );
+    assert_eq!(
+      all.selected(Resource::Logs),
+      cfg!(target_os = "linux")
     );
   }
 }

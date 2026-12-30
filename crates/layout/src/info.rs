@@ -63,6 +63,9 @@ pub struct BuildInfo {
   /// remain valid when inspected or upgraded by a newer installer.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub ssdf_schema_version: Option<u8>,
+  /// Absent in legacy v1/v2 records and in Web-only metadata.
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub log_schema_version: Option<u8>,
   pub component: Role,
   pub version: String,
   pub git: GitInfo,
@@ -104,6 +107,9 @@ impl BuildInfo {
     let system = info.build.mode == Mode::System;
     ensure!(
       info.schema_version == SCHEMA_VERSION
+        && info.log_schema_version
+          == (info.build.target != "web")
+            .then_some(crate::LOG_SCHEMA_VERSION)
         && info.version == env!("CARGO_PKG_VERSION")
         && info.git.branch.is_none()
         && env.os == std::env::consts::OS
@@ -130,7 +136,11 @@ impl BuildInfo {
       matches!(
         (self.schema_version, self.ssdf_schema_version),
         (1, None) | (SCHEMA_VERSION, Some(1..))
-      ),
+      ) && self.log_schema_version.is_none_or(|version| {
+        self.schema_version == SCHEMA_VERSION
+          && self.build.target != "web"
+          && version != 0
+      }),
       "未対応のビルド情報の形式です。"
     );
     ensure!(
@@ -257,6 +267,7 @@ mod tests {
     let mut info = BuildInfo {
       schema_version: SCHEMA_VERSION,
       ssdf_schema_version: Some(15),
+      log_schema_version: Some(crate::LOG_SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: GitInfo {
@@ -332,6 +343,12 @@ mod tests {
       )
     };
     assert_eq!(read(&json).unwrap().ssdf_schema_version, None);
+    json["log_schema_version"] = 1.into();
+    assert!(read(&json).is_err());
+    json
+      .as_object_mut()
+      .unwrap()
+      .remove("log_schema_version");
     json["schema_version"] = SCHEMA_VERSION.into();
     assert!(read(&json).is_err());
     json["ssdf_schema_version"] = 0.into();
@@ -340,6 +357,14 @@ mod tests {
     assert_eq!(
       read(&json).unwrap().ssdf_schema_version,
       Some(9)
+    );
+    assert_eq!(read(&json).unwrap().log_schema_version, None);
+    json["log_schema_version"] = 0.into();
+    assert!(read(&json).is_err());
+    json["log_schema_version"] = 1.into();
+    assert_eq!(
+      read(&json).unwrap().log_schema_version,
+      Some(1)
     );
     for version in [1, SCHEMA_VERSION + 1] {
       json["schema_version"] = version.into();

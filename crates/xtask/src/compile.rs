@@ -13,7 +13,7 @@ pub(crate) use standalone::{build_installer, standalone};
 use crate::build::{check_dist, copy_tree};
 use anyhow::{Context, Result, ensure};
 use provenance::Provenance;
-use sousarc_layout::{Layout, Mode, Role};
+use sousarc_layout::{Layout, LogsPaths, Mode, Role};
 use std::{fs, path::Path, process::Command};
 use tempfile::TempDir;
 
@@ -23,6 +23,12 @@ pub(crate) struct Plan<'a> {
   pub mode: Mode,
   pub roles: &'a [(Role, bool)],
   pub web: Option<bool>,
+}
+
+impl Plan<'_> {
+  pub fn includes_logs(&self) -> bool {
+    cfg!(target_os = "linux") && !self.roles.is_empty()
+  }
 }
 
 pub(crate) fn stage(
@@ -99,6 +105,19 @@ fn stage_with(
       // The exact same UTF-8 bytes were passed to Cargo.
       fs::write(layout.build_info(), json)?;
     }
+  }
+  if plan.includes_logs() {
+    let binary = stage.join(LogsPaths::EXECUTABLE);
+    standalone::build_binary(
+      cargo(),
+      &workspace,
+      &provenance.environment.target,
+      true,
+      LogsPaths::BINARY,
+      &binary,
+    )?;
+    let info = provenance.logs_json(&binary)?;
+    fs::write(stage.join(LogsPaths::BUILD_INFO), info)?;
   }
   if let Some(release) = plan.web {
     let layout = Layout::new(stage, Role::Content);

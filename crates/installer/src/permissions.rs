@@ -6,7 +6,7 @@ mod tests;
 mod unix;
 
 use anyhow::{Context, Result, ensure};
-use sousarc_layout::{Layout, Role};
+use sousarc_layout::{Layout, LogsPaths, Role};
 use std::path::{Component, Path};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -284,6 +284,19 @@ impl Policy {
 }
 
 fn shared_rule(path: &Path) -> Option<Rule> {
+  if path == Path::new(LogsPaths::EXECUTABLE) {
+    return Some(Rule::file(Owner::Distribution, 0o755));
+  }
+  if [
+    LogsPaths::BUILD_INFO,
+    LogsPaths::MANIFEST,
+    LogsPaths::SIGNATURE,
+  ]
+  .iter()
+  .any(|name| path == Path::new(name))
+  {
+    return Some(FILE);
+  }
   let layout = Layout::new("", Role::Authority);
   if [
     "usr",

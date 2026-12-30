@@ -13,6 +13,9 @@ use std::{
 };
 use support::Project;
 
+#[cfg(target_os = "linux")]
+use sousarc_layout::{LogsPaths, signature};
+
 fn mode(path: impl AsRef<Path>) -> u32 {
   path.as_ref().metadata().unwrap().permissions().mode()
     & 0o7777
@@ -789,4 +792,178 @@ fn failed_compiler_cannot_replay_cargo_or_environment_values() {
       !String::from_utf8_lossy(stream).contains("PrivatePath")
     );
   }
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn viewer_selection_is_explicit_and_all_four_files_are_checked()
+{
+  let p = Project::new();
+  let root = p.root().join("app");
+  let files = LogsPaths::managed(&root);
+  let [binary, info, manifest, sig] = &files;
+  p.ok(&["deploy", "authority", "--dest", "app", "--debug"]);
+  assert_eq!(mode(binary), 0o755);
+  for path in [info, manifest, sig] {
+    assert_eq!(mode(path), 0o644);
+  }
+  assert_eq!(fs::read(binary).unwrap(), b"logs:first");
+  let before = files
+    .each_ref()
+    .map(|file| file.metadata().unwrap().ino());
+  p.run(
+    &["deploy", "content", "--debug", "--dest", "app"],
+    "new",
+    true,
+  );
+  let c = Layout::new(&root, Role::Content);
+  let content = fs::read(c.executable()).unwrap();
+  let update = ["update", "authority", "--dest", "app"];
+  p.run(&update, "new", true);
+  assert_eq!(
+    before,
+    files
+      .each_ref()
+      .map(|file| file.metadata().unwrap().ino())
+  );
+  for failure in ["missing-logs", "duplicate-logs"] {
+    p.run(&update, failure, false);
+    assert_eq!(
+      before,
+      files
+        .each_ref()
+        .map(|file| file.metadata().unwrap().ino())
+    );
+  }
+  p.run(
+    &["update", "authority", "--dest", "app", "--with-logs"],
+    "changed",
+    true,
+  );
+  for (file, old) in files.iter().zip(before) {
+    assert_ne!(old, file.metadata().unwrap().ino());
+  }
+  assert_eq!(fs::read(binary).unwrap(), b"logs:changed");
+  assert_eq!(fs::read(c.executable()).unwrap(), content);
+  signature::verify_logs(&root).unwrap();
+  let verify = ["verify", "--dest", "app"];
+  let output = p.run(&verify, "verify", true);
+  assert!(
+    String::from_utf8(output.stdout)
+      .unwrap()
+      .contains("sousarc-logs")
+  );
+  for path in &files {
+    let old = mode(path);
+    fs::set_permissions(
+      path,
+      fs::Permissions::from_mode(0o666),
+    )
+    .unwrap();
+    p.fail(&verify);
+    p.fail(&update);
+    assert_eq!(mode(path), 0o666);
+    fs::set_permissions(path, fs::Permissions::from_mode(old))
+      .unwrap();
+    let backup = p.root().join("backup");
+    fs::rename(path, &backup).unwrap();
+    p.fail(&verify);
+    p.fail(&update);
+    symlink(&backup, path).unwrap();
+    p.fail(&verify);
+    fs::remove_file(path).unwrap();
+    fs::rename(&backup, path).unwrap();
+  }
+  p.ok(&verify);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn legacy_signed_servers_need_a_compatible_upgrade_before_adding_the_viewer()
+ {
+  use flate2::read::GzDecoder;
+  let p = Project::new();
+  let root = p.root().join("app");
+  p.ok(&["installer", "all", "--out", "legacy.tar.gz"]);
+  let archive =
+    fs::File::open(p.root().join("legacy.tar.gz")).unwrap();
+  tar::Archive::new(GzDecoder::new(archive))
+    .unpack(p.root().join("legacy"))
+    .unwrap();
+  let old = "legacy/sousarc-installer/payload";
+  let payload = p.root().join(old);
+  let index_path = payload.join("sousarc-bundle.json");
+  let mut index: serde_json::Value =
+    serde_json::from_slice(&fs::read(&index_path).unwrap())
+      .unwrap();
+  index["version"] = 2.into();
+  index.as_object_mut().unwrap().remove("logs");
+  for name in [LogsPaths::EXECUTABLE, LogsPaths::BUILD_INFO] {
+    fs::remove_file(payload.join(name)).unwrap();
+    index["files"].as_object_mut().unwrap().remove(name);
+  }
+  for role in Role::ALL {
+    let layout = Layout::new(&payload, role);
+    let mut info =
+      BuildInfo::read(&layout.build_info(), role).unwrap();
+    info.log_schema_version = None;
+    let bytes = serde_json::to_vec(&info).unwrap();
+    let mut binary = b"legacy:".to_vec();
+    binary.extend(&bytes);
+    for (path, data) in [
+      (layout.build_info(), bytes),
+      (layout.executable(), binary),
+    ] {
+      fs::write(&path, &data).unwrap();
+      let name =
+        path.strip_prefix(&payload).unwrap().to_str().unwrap();
+      index["files"][name] =
+        format!("{:x}", Sha256::digest(&data)).into();
+    }
+  }
+  fs::write(&index_path, serde_json::to_vec(&index).unwrap())
+    .unwrap();
+  p.ok(&["deploy", "--dest", "app", "--from", old]);
+  p.ok(&["verify", "--dest", "app"]);
+  let viewer = root.join(LogsPaths::EXECUTABLE);
+  assert!(!viewer.exists());
+  p.fail(&[
+    "update",
+    "--dest",
+    "app",
+    "--from",
+    old,
+    "--with-logs",
+  ]);
+  let a = Layout::new(&root, Role::Authority);
+  let old_exe = fs::read(a.executable()).unwrap();
+  let failed = p.run(
+    &["update", "authority", "--dest", "app", "--with-logs"],
+    "new",
+    false,
+  );
+  assert_eq!(failed.status.code(), Some(1));
+  assert!(
+    String::from_utf8(failed.stderr)
+      .unwrap()
+      .contains("ログ形式")
+  );
+  assert_eq!(old_exe, fs::read(a.executable()).unwrap());
+  assert!(!viewer.exists());
+  p.ok(&["update", "authority", "--dest", "app"]);
+  assert!(!viewer.exists());
+  let current = fs::read(a.executable()).unwrap();
+  p.ok(&["update", "content", "--dest", "app", "--with-logs"]);
+  assert_eq!(fs::read(a.executable()).unwrap(), current);
+  signature::verify_logs(&root).unwrap();
+  p.fail(&[
+    "update",
+    "authority",
+    "--dest",
+    "app",
+    "--from",
+    old,
+  ]);
+  assert_eq!(fs::read(a.executable()).unwrap(), current);
+  p.ok(&["verify", "--dest", "app"]);
 }

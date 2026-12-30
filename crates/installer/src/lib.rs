@@ -66,7 +66,13 @@ pub enum Task {
   /// Update installed services without restarting them.
   ///
   /// Only a trusted system payload can be applied to / as root.
-  Update(Options),
+  Update {
+    #[command(flatten)]
+    options: Options,
+    /// Also install or replace the Linux log viewer from the v3 payload.
+    #[arg(long)]
+    with_logs: bool,
+  },
   /// Create or edit service settings.
   #[command(subcommand)]
   Config(commands::ConfigAction),
@@ -176,7 +182,8 @@ pub fn check_absent(path: &Path) -> Result<()> {
 impl Task {
   pub fn requires_source(&self) -> bool {
     match self {
-      Self::Deploy { options, .. } | Self::Update(options) => {
+      Self::Deploy { options, .. }
+      | Self::Update { options, .. } => {
         options.from.is_none()
           && !system_destination(&options.dest)
       }
@@ -202,7 +209,8 @@ pub fn execute(
   adjacent: Option<&Path>,
 ) -> Result<tui::Flow> {
   let path = match task {
-    Task::Deploy { options, .. } | Task::Update(options) => {
+    Task::Deploy { options, .. }
+    | Task::Update { options, .. } => {
       let source = options
         .from
         .clone()
@@ -221,7 +229,10 @@ pub fn execute(
       );
       let operation = match task {
         Task::Deploy { tls, .. } => Operation::Install { tls },
-        _ => Operation::Update,
+        Task::Update { with_logs, .. } => Operation::Update {
+          with_logs: *with_logs,
+        },
+        _ => unreachable!(),
       };
       return distribution::deploy(
         &source, options, operation, submission,
