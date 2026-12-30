@@ -1,0 +1,857 @@
+use super::{
+  Destination, Failure, Result, SegmentReader, Snapshot,
+  fs::{Directory, Identity},
+  health::Health,
+  maintenance::{self, Spool},
+  queue::{Queue, Work},
+};
+use crate::{
+  Code, EmitFailure, Level, LoggingSettings, MAX_LINE,
+  Prepared, Record, Service, Timestamp,
+};
+use std::{
+  collections::BTreeMap,
+  fs::File,
+  io::{BufRead, BufReader, Read, Write},
+  path::Path,
+  sync::{Arc, Weak},
+  time::{Duration, Instant},
+};
+use time::{Date, macros::format_description};
+
+mod catalog;
+use catalog::{State, day, days};
+
+const MIB: u64 = 1024 * 1024;
+const TICK: Duration = Duration::from_secs(1);
+const LEASE: Duration = Duration::from_secs(30);
+
+trait Output: Write {
+  fn sync(&self) -> std::io::Result<()>;
+}
+
+impl Output for File {
+  fn sync(&self) -> std::io::Result<()> {
+    self.sync_all()
+  }
+}
+
+fn write_line(
+  file: &mut impl Output,
+  segment: &mut catalog::Segment,
+  bytes: &[u8],
+  durable: bool,
+) -> Result<()> {
+  if file.write_all(bytes).is_err() {
+    // A prefix may already be on disk. Only a new
+    // segment can receive a retry of this event.
+    segment.damaged = true;
+    return Err(Failure::Fragment);
+  }
+  segment.length += bytes.len() as u64;
+  if durable {
+    file
+      .flush()
+      .and_then(|_| file.sync())
+      .map_err(|_| Failure::Sync)?;
+  }
+  Ok(())
+}
+
+fn destinations(
+  service: Service,
+) -> impl Iterator<Item = Destination> {
+  service
+    .categories()
+    .into_iter()
+    .map(Destination::Full)
+    .chain([Destination::Error])
+}
+
+pub(super) fn recognize(
+  service: Service,
+  name: &str,
+) -> Option<Destination> {
+  destinations(service).find(|dest| {
+    let fixed = dest.file_name();
+    if name == fixed {
+      return true;
+    }
+    let Some(stem) = name
+      .strip_prefix(fixed.trim_end_matches(".log"))
+      .and_then(|s| s.strip_prefix('.'))
+      .and_then(|s| s.strip_suffix(".log"))
+    else {
+      return false;
+    };
+    let Some((date, serial)) = stem.split_once('.') else {
+      return false;
+    };
+    date.len() == 8
+      && date.bytes().all(|b| b.is_ascii_digit())
+      && Date::parse(
+        date,
+        format_description!("[year][month][day]"),
+      )
+      .is_ok()
+      && serial.len() == 6
+      && serial.bytes().all(|b| b.is_ascii_digit())
+      && serial != "000000"
+  })
+}
+
+fn now() -> Result<Timestamp> {
+  Timestamp::now().map_err(|_| Failure::Invalid)
+}
+
+// Bound the read even if a damaged file contains no LF.
+// A broken suffix must never be joined to the next row.
+fn inspect(
+  log: &Directory,
+  service: Service,
+  dest: Destination,
+  name: &str,
+) -> Result<(bool, Option<Timestamp>)> {
+  let mut file = BufReader::new(log.read(name)?);
+  let mut line = Vec::new();
+  let mut latest = None;
+  loop {
+    line.clear();
+    if file
+      .by_ref()
+      .take(MAX_LINE as u64 + 1)
+      .read_until(b'\n', &mut line)?
+      == 0
+    {
+      return Ok((false, latest));
+    }
+    let Ok(row) = Record::from_line(&line) else {
+      return Ok((true, latest));
+    };
+    row
+      .check_source(service, dest.file_name())
+      .map_err(|_| Failure::Invalid)?;
+    latest = latest.max(Some(row.timestamp));
+  }
+}
+
+pub(super) struct Backend {
+  health: Health,
+  disk: Option<Disk>,
+  spool: Option<Spool>,
+  failed: bool,
+}
+
+impl Backend {
+  pub fn open(
+    service: Service,
+    settings: LoggingSettings,
+    log: &Path,
+    data: &Path,
+    maintenance: bool,
+    mut health: Health,
+  ) -> Result<Self> {
+    let log = Directory::open(log)?;
+    let data = Directory::open(data)?;
+    if log.id()? == data.id()? {
+      return Err(Failure::Invalid);
+    }
+    let exclusive = log.try_lock()?;
+    if !exclusive && !maintenance {
+      return Err(Failure::Io);
+    }
+    let state_dir = data.child("log-state")?;
+    let spool_dir = state_dir.child("maintenance")?;
+    let at = now()?;
+    if !exclusive {
+      let state =
+        State::load(&state_dir, log.id()?, service, at)?;
+      if state.entries.is_empty() {
+        return Err(Failure::Io);
+      }
+      let spool = Spool {
+        log,
+        dir: spool_dir,
+        capacity: u64::from(
+          settings
+            .operational_cap_mib
+            .min(state.operational_cap_mib),
+        ) * MIB,
+      };
+      return Ok(Self {
+        health,
+        disk: None,
+        spool: Some(spool),
+        failed: false,
+      });
+    }
+    if !state_dir.try_lock()? {
+      return Err(Failure::Io);
+    }
+    let mut state =
+      State::load(&state_dir, log.id()?, service, at)?;
+    state.operational_cap_mib = settings.operational_cap_mib;
+    let mut disk = Disk {
+      service,
+      settings,
+      log,
+      state_dir,
+      spool_dir,
+      state,
+      files: BTreeMap::new(),
+      leases: Vec::new(),
+      untracked: [0; 2],
+      spool_bytes: 0,
+      dirty: false,
+      prune_due: false,
+    };
+    disk.recover(at, &mut health)?;
+    if let Err(e) = disk.collect(&mut health) {
+      health.report(None, e.code(), 1);
+    }
+    Ok(Self {
+      health,
+      disk: Some(disk),
+      spool: None,
+      failed: false,
+    })
+  }
+
+  fn tick(&mut self, stopping: bool) {
+    if let Some(disk) = &mut self.disk {
+      let result = disk.maintain(stopping, &mut self.health);
+      if let Err(e) = result {
+        self.failed = true;
+        self.health.report(None, e.code(), 1);
+      }
+    }
+  }
+
+  pub fn run(
+    mut self,
+    queue: &Queue,
+  ) -> Result<(), EmitFailure> {
+    let mut deadline = Instant::now() + TICK;
+    let mut rejected = 0;
+    loop {
+      match queue.next(deadline) {
+        Work::Stop => {
+          self.tick(true);
+          queue
+            .notify_rejections(&mut self.health, &mut rejected);
+          return if self.failed {
+            Err(EmitFailure::Io)
+          } else {
+            Ok(())
+          };
+        }
+        Work::Tick => {
+          self.tick(false);
+          queue
+            .notify_rejections(&mut self.health, &mut rejected);
+          deadline = Instant::now() + TICK;
+        }
+        Work::Snapshot(request) => {
+          if !request.reply.is_closed() {
+            let result = self
+              .disk
+              .as_mut()
+              .ok_or(Failure::Io)
+              .and_then(|disk| disk.snapshot(request.audit))
+              .map_err(EmitFailure::from);
+            let _ = request.reply.send(result);
+          }
+        }
+        Work::Item(item) => {
+          let reserved = item.receipt.is_some();
+          let result = if let Some(disk) = &mut self.disk {
+            disk.write(&item.data, reserved, &mut self.health)
+          } else if let Some(spool) = &self.spool {
+            let result = spool.stage(&item.data);
+            if let Err(e) = result {
+              self.health.failed(
+                Destination::Full(item.data.record().category),
+                e,
+                true,
+              );
+            }
+            result
+          } else {
+            Err(Failure::Io)
+          };
+          if let Some(tx) = item.receipt {
+            let _ = tx.send(result.map_err(EmitFailure::from));
+          } else if result.is_err() {
+            self.failed = true;
+          }
+        }
+      }
+    }
+  }
+}
+
+struct Disk {
+  service: Service,
+  settings: LoggingSettings,
+  log: Directory,
+  state_dir: Directory,
+  spool_dir: Directory,
+  state: State,
+  files: BTreeMap<Destination, File>,
+  leases: Vec<Weak<Instant>>,
+  untracked: [u64; 2],
+  spool_bytes: u64,
+  dirty: bool,
+  prune_due: bool,
+}
+
+impl Disk {
+  fn save(&mut self) -> Result<()> {
+    self.dirty = true;
+    self.state.save(&self.state_dir)?;
+    self.dirty = false;
+    Ok(())
+  }
+
+  fn clock(&mut self, at: Timestamp, health: &mut Health) {
+    if at < self.state.high {
+      self.state.incomplete = true;
+      health.report(None, Code::LogRotation, 1);
+    }
+    self.prune_due |= day(self.state.high) != day(at);
+    self.state.high = self.state.high.max(at);
+  }
+
+  fn recover(
+    &mut self,
+    at: Timestamp,
+    health: &mut Health,
+  ) -> Result<()> {
+    let mut existing = BTreeMap::new();
+    for name in self.log.names()? {
+      if recognize(self.service, &name).is_some() {
+        existing.insert(
+          name.clone(),
+          self.log.entry(&name)?.ok_or(Failure::Io)?,
+        );
+      }
+    }
+    self.clock(at, health);
+    // Resolve interrupted deletion or closure with exact
+    // identity checks. A missing generation blocks pruning.
+    let mut index = 0;
+    while index < self.state.entries.len() {
+      let s = &self.state.entries[index];
+      let name = s.name();
+      let mut entry = existing.remove(&name);
+      if entry.is_none() && s.removing {
+        self.state.entries.remove(index);
+        continue;
+      }
+      if entry.is_none() && s.closed.is_some() {
+        let fixed = s.dest.file_name();
+        if existing
+          .get(fixed)
+          .is_some_and(|e| e.id == s.id && e.len == s.length)
+        {
+          self.log.rename(fixed, &name)?;
+          entry = existing.remove(fixed);
+        }
+      }
+      let Some(entry) = entry else {
+        self.state.incomplete = true;
+        self.state.entries.remove(index);
+        continue;
+      };
+      if entry.id != s.id
+        || entry.len < s.length
+        || (s.closed.is_some() && entry.len != s.length)
+      {
+        return Err(Failure::Io);
+      }
+      let dest = s.dest;
+      let (damaged, latest) =
+        inspect(&self.log, self.service, dest, &name)?;
+      let s = &mut self.state.entries[index];
+      s.length = entry.len;
+      s.removing = false;
+      s.damaged |= damaged;
+      s.retain(
+        s.closed
+          .unwrap_or(s.opened)
+          .max(latest.unwrap_or(s.opened)),
+        days(self.settings, dest),
+      )?;
+      if damaged {
+        health.report(Some(dest), Code::LogInvalid, 1);
+      }
+      if s.closed.is_none() {
+        self.files.insert(dest, self.log.append(&name)?);
+      }
+      index += 1;
+    }
+    for name in existing.keys() {
+      let dest = recognize(self.service, name)
+        .ok_or(Failure::Invalid)?;
+      if name != dest.file_name() {
+        self.state.observe_archive(dest, name)?;
+      }
+    }
+    for (name, entry) in existing {
+      let dest = recognize(self.service, &name)
+        .ok_or(Failure::Invalid)?;
+      let (damaged, latest) =
+        inspect(&self.log, self.service, dest, &name)?;
+      if name == dest.file_name() {
+        if entry.len > 0 {
+          self.state.incomplete = true;
+        }
+        let index = self.state.add(
+          dest,
+          entry.id,
+          at,
+          days(self.settings, dest),
+          entry.len,
+        )?;
+        let s = &mut self.state.entries[index];
+        s.damaged = damaged;
+        s.retain(
+          latest.unwrap_or(at),
+          days(self.settings, dest),
+        )?;
+        self.files.insert(dest, self.log.append(&name)?);
+      } else {
+        self.state.incomplete = true;
+        self.untracked[dest.audit() as usize] = self.untracked
+          [dest.audit() as usize]
+          .checked_add(entry.len)
+          .ok_or(Failure::Capacity)?;
+      }
+      if damaged {
+        health.report(Some(dest), Code::LogInvalid, 1);
+      }
+    }
+    self.save()?;
+    for dest in destinations(self.service) {
+      self.prepare(dest, at, 0)?;
+    }
+    self.log.sync()?;
+    self.save()?;
+    self.spool_bytes =
+      maintenance::usage(&self.spool_dir.locked()?, false)?
+        .bytes;
+    if let Err(e) = self.prune(at, health) {
+      health.report(None, e.code(), 1);
+    }
+    self.publish(health);
+    Ok(())
+  }
+
+  fn open_new(
+    &mut self,
+    dest: Destination,
+    at: Timestamp,
+  ) -> Result<usize> {
+    let name = dest.file_name();
+    self.log.check_space()?;
+    let file = self.log.create(name)?;
+    file.sync_all()?;
+    self.log.sync()?;
+    let id = self.log.entry(name)?.ok_or(Failure::Io)?.id;
+    let index = self.state.add(
+      dest,
+      id,
+      at,
+      days(self.settings, dest),
+      0,
+    )?;
+    self.files.insert(dest, file);
+    self.save()?;
+    Ok(index)
+  }
+
+  fn sync(&mut self, dest: Destination) -> Result<()> {
+    let index = self.state.active(dest).ok_or(Failure::Io)?;
+    let s = &self.state.entries[index];
+    self.log.verify(dest.file_name(), s.id, s.length)?;
+    let file = self.files.get_mut(&dest).ok_or(Failure::Io)?;
+    file
+      .flush()
+      .and_then(|_| file.sync_all())
+      .map_err(|_| Failure::Sync)?;
+    self.log.verify(dest.file_name(), s.id, s.length)
+  }
+
+  fn finish_rotation(
+    &mut self,
+    dest: Destination,
+  ) -> Result<()> {
+    if let Some(s) = self
+      .state
+      .entries
+      .iter()
+      .rev()
+      .find(|s| s.dest == dest && s.closed.is_some())
+    {
+      let name = s.name();
+      let fixed = dest.file_name();
+      if self.log.entry(&name)?.is_none() {
+        self.log.verify(fixed, s.id, s.length)?;
+        self.log.rename(fixed, &name)?;
+      }
+      self.log.verify(&name, s.id, s.length)?;
+    }
+    Ok(())
+  }
+
+  fn prepare(
+    &mut self,
+    dest: Destination,
+    at: Timestamp,
+    bytes: u64,
+  ) -> Result<usize> {
+    if day(at) < day(self.state.high) {
+      return Err(Failure::Rotation);
+    }
+    if self.dirty {
+      self.save()?;
+    }
+    if let Some(index) = self.state.active(dest) {
+      let s = &self.state.entries[index];
+      if !s.damaged
+        && day(s.opened) == day(at)
+        && s.length.saturating_add(bytes)
+          <= u64::from(self.settings.segment_mib) * MIB
+      {
+        return Ok(index);
+      }
+      self.sync(dest)?;
+      let s = &mut self.state.entries[index];
+      let end = at.max(s.opened);
+      s.retain(end, days(self.settings, dest))?;
+      s.closed = Some(end);
+      self.prune_due = true;
+      self.files.remove(&dest);
+      self.save()?;
+    }
+    self
+      .finish_rotation(dest)
+      .map_err(|_| Failure::Rotation)?;
+    self.open_new(dest, at).map_err(|_| Failure::Rotation)
+  }
+
+  fn used(&self, audit: bool) -> u64 {
+    let base = self.untracked[audit as usize]
+      .saturating_add(if audit { 0 } else { self.spool_bytes });
+    self
+      .state
+      .entries
+      .iter()
+      .filter(|s| s.dest.audit() == audit)
+      .fold(base, |bytes, s| bytes.saturating_add(s.length))
+  }
+
+  fn cap(&self, audit: bool) -> u64 {
+    u64::from(if audit {
+      self.settings.audit_cap_mib
+    } else {
+      self.settings.operational_cap_mib
+    }) * MIB
+  }
+
+  fn publish(&self, health: &mut Health) {
+    let audit = self.used(true);
+    let warning = audit >= self.cap(true) * 4 / 5;
+    let mut status =
+      health.status.lock().unwrap_or_else(|e| e.into_inner());
+    status.operational_bytes = self.used(false);
+    status.audit_bytes = audit;
+    status.maintenance_bytes = self.spool_bytes;
+    status.audit_warning = warning;
+    status.retention_blocked = self.state.incomplete;
+    drop(status);
+    if warning {
+      health.report(None, Code::LogCapacity, 1);
+    } else {
+      health.recovered(None, Code::LogCapacity);
+    }
+    if self.state.incomplete {
+      health.report(None, Code::AuditIntegrity, 1);
+    }
+  }
+
+  fn can_prune(&mut self) -> bool {
+    self.leases.retain(|lease| {
+      lease
+        .upgrade()
+        .is_some_and(|until| Instant::now() < *until)
+    });
+    !self.state.incomplete
+      && !self.dirty
+      && self.leases.is_empty()
+  }
+
+  fn remove(&mut self, index: usize) -> Result<()> {
+    let s = &mut self.state.entries[index];
+    let name = s.name();
+    self.log.verify(&name, s.id, s.length)?;
+    s.removing = true;
+    self.save()?;
+    self.log.verify(
+      &name,
+      self.state.entries[index].id,
+      self.state.entries[index].length,
+    )?;
+    self.log.remove(&name)?;
+    self.state.entries.remove(index);
+    self.save()
+  }
+
+  fn prune(
+    &mut self,
+    at: Timestamp,
+    health: &mut Health,
+  ) -> Result<()> {
+    if !self.can_prune() {
+      return Ok(());
+    }
+    let mut index = 0;
+    while index < self.state.entries.len() {
+      let s = &self.state.entries[index];
+      if s.closed.is_some() && at >= s.expires {
+        self.remove(index)?;
+      } else {
+        index += 1;
+      }
+    }
+    while self.used(false) > self.cap(false) {
+      self.evict(health)?;
+    }
+    Ok(())
+  }
+
+  fn evict(&mut self, health: &mut Health) -> Result<()> {
+    if !self.can_prune() {
+      return Err(Failure::Capacity);
+    }
+    let index = self
+      .state
+      .entries
+      .iter()
+      .enumerate()
+      .filter(|(_, s)| !s.dest.audit() && s.closed.is_some())
+      .min_by_key(|(_, s)| (s.closed, s.generation))
+      .map(|(i, _)| i)
+      .ok_or(Failure::Capacity)?;
+    let dest = self.state.entries[index].dest;
+    self.remove(index)?;
+    let mut status =
+      health.status.lock().unwrap_or_else(|e| e.into_inner());
+    status.early_removals =
+      status.early_removals.saturating_add(1);
+    drop(status);
+    health.report(Some(dest), Code::LogDropped, 1);
+    Ok(())
+  }
+
+  fn append(
+    &mut self,
+    dest: Destination,
+    bytes: &[u8],
+    at: Timestamp,
+    durable: bool,
+    health: &mut Health,
+  ) -> Result<()> {
+    let size = bytes.len() as u64;
+    self.prepare(dest, at, size)?;
+    let audit = dest.audit();
+    if self.prune_due
+      && self.used(audit).saturating_add(size) > self.cap(audit)
+    {
+      // Expire eligible generations before considering early
+      // operational eviction. A different lane's failure must
+      // not veto an otherwise healthy destination.
+      if let Err(e) = self.prune(at, health) {
+        health.report(None, e.code(), 1);
+      }
+    }
+    while self.used(audit).saturating_add(size)
+      > self.cap(audit)
+    {
+      if audit {
+        return Err(Failure::Capacity);
+      }
+      self.evict(health)?;
+    }
+    let index = self.state.active(dest).ok_or(Failure::Io)?;
+    let s = &mut self.state.entries[index];
+    let name = dest.file_name();
+    self.log.verify(name, s.id, s.length)?;
+    let file = self.files.get_mut(&dest).ok_or(Failure::Io)?;
+    let result = write_line(file, s, bytes, durable);
+    if result == Err(Failure::Fragment)
+      && let Some(entry) = self.log.entry(name)?
+      && entry.id == s.id
+    {
+      s.length = entry.len;
+    }
+    result?;
+    if durable {
+      self.log.verify(name, s.id, s.length)?;
+    }
+    Ok(())
+  }
+
+  fn write(
+    &mut self,
+    item: &Prepared,
+    reserved: bool,
+    health: &mut Health,
+  ) -> Result<()> {
+    let row = item.record();
+    let at = now()?;
+    self.clock(at, health);
+    // A reserved audit or a staged maintenance item is
+    // acknowledged only after every destination is durable.
+    let durable = reserved
+      || row.category.is_audit()
+      || row.level == Level::Error;
+    let mut result = Ok(());
+    let lines = [
+      (Destination::Full(row.category), Some(item.full())),
+      (Destination::Error, item.summary()),
+    ];
+    for (dest, bytes) in lines {
+      let Some(bytes) = bytes else { continue };
+      let written = if dest.audit() {
+        self.append(dest, bytes, at, durable, health)
+      } else {
+        self.spool_dir.locked().and_then(|dir| {
+          self.spool_bytes =
+            maintenance::usage(&dir, false)?.bytes;
+          self.append(dest, bytes, at, durable, health)
+        })
+      };
+      let written = written.and_then(|_| {
+        let i = self.state.active(dest).ok_or(Failure::Io)?;
+        self.state.entries[i]
+          .retain(row.timestamp, days(self.settings, dest))
+      });
+      if let Err(e) = written {
+        health.failed(dest, e, !reserved);
+        result = Err(e);
+      } else {
+        health.success(dest);
+      }
+    }
+    self.publish(health);
+    result
+  }
+
+  fn collect(&mut self, health: &mut Health) -> Result<()> {
+    let dir = self.spool_dir.locked()?;
+    let pending = maintenance::usage(&dir, true)?;
+    self.spool_bytes = pending.bytes;
+    if pending.damaged > 0 {
+      health.report(None, Code::LogInvalid, pending.damaged);
+    }
+    drop(dir);
+    let mut failed = false;
+    for file in pending.ready {
+      let item = match file.read(&self.spool_dir) {
+        Ok(item) => item,
+        Err(Failure::Invalid) => {
+          file.finish(&self.spool_dir.locked()?, false)?;
+          health.report(None, Code::LogInvalid, 1);
+          continue;
+        }
+        Err(_) => {
+          failed = true;
+          continue;
+        }
+      };
+      if self.write(&item, true, health).is_ok() {
+        file.finish(&self.spool_dir.locked()?, true)?;
+        self.spool_bytes =
+          self.spool_bytes.saturating_sub(file.len);
+      } else {
+        failed = true;
+      }
+    }
+    self.publish(health);
+    if failed {
+      return Err(Failure::Io);
+    }
+    Ok(())
+  }
+
+  fn maintain(
+    &mut self,
+    stopping: bool,
+    health: &mut Health,
+  ) -> Result<()> {
+    let at = now()?;
+    self.clock(at, health);
+    let mut result = self.collect(health);
+    for dest in destinations(self.service) {
+      let check = self.prepare(dest, at, 0).and_then(|_| {
+        if stopping {
+          self.sync(dest)
+        } else {
+          self
+            .files
+            .get_mut(&dest)
+            .ok_or(Failure::Io)?
+            .flush()
+            .map_err(|_| Failure::Sync)
+        }
+      });
+      if let Err(e) = check {
+        health.failed(dest, e, false);
+        result = Err(e);
+      }
+    }
+    if self.prune_due || stopping || self.dirty {
+      self.save()?;
+      self.prune(at, health)?;
+      self.prune_due = false;
+    }
+    self.publish(health);
+    result
+  }
+
+  fn snapshot(&mut self, audit: bool) -> Result<Snapshot> {
+    self.state.check_checkpoint(&self.state_dir)?;
+    if self.state.incomplete || self.dirty {
+      return Err(Failure::Invalid);
+    }
+    let lease = Arc::new(Instant::now() + LEASE);
+    let mut segments = Vec::new();
+    for s in &self.state.entries {
+      if audit && !s.dest.audit() {
+        continue;
+      }
+      if s.damaged || s.removing {
+        return Err(Failure::Invalid);
+      }
+      let name = s.name();
+      self.log.verify(&name, s.id, s.length)?;
+      segments.push(SegmentReader {
+        destination: s.dest,
+        generation: s.generation,
+        opened: s.opened,
+        closed: s.closed,
+        expires: s.expires,
+        lease: lease.clone(),
+        file: self.log.read(&name)?,
+        end: s.length,
+        position: 0,
+      });
+    }
+    self.leases.push(Arc::downgrade(&lease));
+    Ok(Snapshot { lease, segments })
+  }
+}
+
+#[cfg(test)]
+mod tests;
