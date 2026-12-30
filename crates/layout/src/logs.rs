@@ -9,7 +9,7 @@ use std::{
 };
 
 /// JSONL version understood by the v0.3 viewer and emitted by both servers.
-pub const LOG_SCHEMA_VERSION: u8 = 1;
+pub use sousarc_log_schema::SCHEMA_VERSION as LOG_SCHEMA_VERSION;
 const INFO_VERSION: u32 = 1;
 
 pub struct LogsPaths;
