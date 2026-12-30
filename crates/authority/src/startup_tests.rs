@@ -1,5 +1,7 @@
 use crate::config::PreparedConfig;
+#[cfg(unix)]
 use std::os::unix::fs::PermissionsExt;
+
 fn startup(error: Failure) -> StartupError {
   match error {
     Failure::Startup(error) => error,
@@ -32,9 +34,9 @@ impl TestConfig {
     let layout = Layout::new(dir.path(), Role::Authority);
     fs::create_dir_all(layout.config_dir()).unwrap();
     fs::create_dir_all(layout.db()).unwrap();
+    fs::create_dir_all(layout.log()).unwrap();
     #[cfg(unix)]
     {
-      fs::create_dir_all(layout.log()).unwrap();
       for dir in [layout.data(), layout.log()] {
         fs::set_permissions(
           dir,

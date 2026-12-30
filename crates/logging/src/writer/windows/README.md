@@ -34,28 +34,3 @@ cargo test --locked -p sousarc-logging --features authority-audit --lib writer::
 2. Authority の監査鍵を作成して再起動する。保護された操作を確定し、鍵の欠落や権限変更があれば再生成せず縮退することを検査する。Content に鍵領域が存在する場合は配備検査で拒否する。
 3. 保守プロセスの強制終了、書込途中の停止、片側の同期失敗、同名の保存世代、空き容量とユーザー割当の枯渇を試す。PostgreSQL と Fjall の業務結果は別に確認する。監査予約は両側の同期成功まで残し、再配送では ID を維持する。
 4. 使い捨ての仮想マシンで、一時ファイルの同期直後、状態の置換直後、区画の改名直後、鍵の初回作成直後に電源を切る。再開後に区画、管理情報、鍵世代、予約を照合する。破損した末尾への追記、世代番号の再利用、鍵の自動再生成、未確認の削除を検出した場合は配布を保留する。
-
-## 統合時の確認
-
-`writer.rs` から `#[cfg(windows)] #[path = "writer/windows.rs"] pub(crate) mod fs;` として取り込む。共通 Writer、`record.rs`、`writer/health.rs`、`audit/keys.rs` の OS 条件を合わせる。Unix 固有の試験、`nix`、閲覧用の受渡しはそれぞれの対象 OS に限定する。
-
-`windows-sys` 0.61.2 では `Win32_Foundation`、`Win32_Storage_FileSystem`、`Win32_Security`、`Win32_Security_Authorization`、`Win32_System_IO`、`Win32_System_Threading`、`Win32_System_SystemServices`、`Win32_System_WindowsProgramming`、`Wdk_Foundation`、`Wdk_Storage_FileSystem`、`Wdk_System_SystemServices` を使う。`LocalFree` は `Win32_Foundation` にあるため、この実装単独では `Win32_System_Memory` は不要。
-
-以下は `check-log-output` の許可表への追加候補。ABI のオフセット検査、OS が返したハンドルの所有権移譲、隔離した試験用ファイルへの書込に限定する。統合側で個別の式をレビューする。
-
-```tsv
-fixture-io	crates/logging/src/writer/windows/tests.rs		fn put (file : & mut File , bytes : & [u8])	file . write_all (bytes)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (FILE_NAMES_INFORMATION , FileName)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (FILE_NAMES_INFORMATION , FileNameLength)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (FILE_RENAME_INFO , FileName)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (FILE_RENAME_INFO , FileNameLength)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (FILE_RENAME_INFO , RootDirectory)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (Name , length)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (Name , units)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (Rename , bytes)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (Rename , name)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		-	offset_of ! (Rename , root)
-ntfs-abi	crates/logging/src/writer/windows/native.rs		fn names (dir : & File) -> Result < Vec < String > >	offset_of ! (Name , units)
-ntfs-abi	crates/logging/src/writer/windows/security.rs		fn check_owner (file : & File , dir : bool , user : & User ,) -> Result < bool >	offset_of ! (ACCESS_ALLOWED_ACE , SidStart)
-owned-windows-handle	crates/logging/src/writer/windows/native.rs		unsafe fn own (handle : HANDLE ,) -> Result < OwnedHandle >	OwnedHandle :: from_raw_handle (handle)
-```

@@ -28,7 +28,11 @@ fn valid_id(login: &str) -> bool {
 pub struct MaintenanceOwner(Zeroizing<String>);
 
 impl MaintenanceOwner {
-  #[cfg(any(target_os = "linux", target_os = "macos"))]
+  #[cfg(any(
+    target_os = "linux",
+    target_os = "macos",
+    windows
+  ))]
   pub fn read(data: &Path) -> Result<Self> {
     use crate::writer::fs::Directory;
     const DENIED: Code = Code::AuditLookupDenied;
@@ -52,7 +56,11 @@ impl MaintenanceOwner {
     Ok(Self(Zeroizing::new(id.to_owned())))
   }
 
-  #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+  #[cfg(not(any(
+    target_os = "linux",
+    target_os = "macos",
+    windows
+  )))]
   pub fn read(_: &Path) -> Result<Self> {
     Err(Code::AuthDenied)
   }
