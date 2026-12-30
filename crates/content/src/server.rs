@@ -9,7 +9,7 @@ use sousarc_logging::{
   Service, Stage, diagnose,
   storage::{DbFailure, Opened},
   subscriber,
-  writer::Writer,
+  writer::{Writer, transfer::serve_view},
 };
 use sousarc_startup::{StartupError, bind_failure, io_cause};
 use sousarc_transport::{
@@ -17,8 +17,8 @@ use sousarc_transport::{
   observation, relative,
 };
 use std::{
-  future::Future, net::SocketAddr, path::Path,
-  process::ExitCode, time::Duration,
+  future::Future, net::SocketAddr, process::ExitCode,
+  time::Duration,
 };
 use tokio::{
   net::TcpListener,
@@ -41,7 +41,7 @@ pub(super) async fn run(
       }
     };
   if let Some(Command::ViewLogs { view_root }) = command {
-    return match view_logs(
+    return match serve_view(
       Service::Content,
       config.logging,
       &layout.log(),
@@ -101,17 +101,6 @@ fn report(code: Code) -> ExitCode {
     LogWrapperDiagnostic::new(code).service(Service::Content),
   );
   ExitCode::FAILURE
-}
-
-// K00view replaces this function with writer::transfer::serve_view.
-async fn view_logs(
-  _service: Service,
-  _settings: sousarc_logging::LoggingSettings,
-  _log: &Path,
-  _data: &Path,
-  _view: &Path,
-) -> Result<(), Code> {
-  Err(Code::LogInvalid)
 }
 
 struct Startup {

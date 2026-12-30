@@ -52,7 +52,7 @@ let bytes = reply.bytes().await?;
 sousarc-content-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view
 ```
 
-専用の絶対パスを検査し、配備と設定の検証後に [server.rs](src/server.rs) の `view_logs` に進む。K13 の基点では `LOG_INVALID` で終了する。親の統合時に関数本体を次の呼び出しに置き換える。通常の Writer と DB は開かない。
+専用の絶対パスを検査し、配備と設定の検証後に [server.rs](src/server.rs) から[閲覧用受渡し](../logging/src/writer/transfer/README.md)を実行する。通常の Writer と DB は開かない。
 
 ```rust
 sousarc_logging::writer::transfer::serve_view(
