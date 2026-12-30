@@ -44,6 +44,33 @@ pub enum LookupResult {
   Incomplete,
 }
 
+// A search outside its retention window is not a storage failure.
+fn lookup_failure(code: Code) -> (Level, Outcome) {
+  match code {
+    Code::AuditLookupDenied | Code::RateLimited => {
+      (Level::Warn, Outcome::Denied)
+    }
+    Code::AuditExpired => (Level::Info, Outcome::Denied),
+    Code::DbResultUnknown => (Level::Error, Outcome::Unknown),
+    _ => (Level::Error, Outcome::Failure),
+  }
+}
+
+impl LogContext {
+  /// Report a failure before a durable lookup can start. Once started,
+  /// its terminal event is reserved directly by the lookup.
+  pub async fn observe_lookup_failure(&self, code: Code) {
+    let (level, outcome) = lookup_failure(code);
+    let _ = self
+      .event(Event::AuditLookup, level)
+      .stage(Stage::Stop)
+      .outcome(outcome)
+      .code(code)
+      .observe()
+      .await;
+  }
+}
+
 /// Only a complete search may proceed to an external release.
 pub(super) enum Checked {
   Ready {
@@ -547,13 +574,7 @@ impl AuditHandle {
           match self.begin_lookup(ctx, request, auth).await {
             Ok(start) => start,
             Err(code) => {
-              let _ = ctx
-                .event(Event::AuditLookup, Level::Warn)
-                .stage(Stage::Stop)
-                .outcome(Outcome::Denied)
-                .code(code)
-                .observe()
-                .await;
+              ctx.observe_lookup_failure(code).await;
               return Err(code);
             }
           };
@@ -570,22 +591,22 @@ impl AuditHandle {
             .map(|_| (rows, deadline)),
           Err(code) => Err(code),
         };
-        let mut stop = ctx
-          .event(Event::AuditLookup, Level::Info)
-          .stage(Stage::Stop)
-          .reference(Relation::RelatedTo, start);
-        stop = match &checked {
-          Ok((rows, _)) => stop
+        let stop = match &checked {
+          Ok((rows, _)) => ctx
+            .event(Event::AuditLookup, Level::Info)
+            .stage(Stage::Stop)
             .outcome(Outcome::Success)
             .count(rows.len() as u32),
-          Err(code) => stop
-            .outcome(if *code == Code::AuditLookupDenied {
-              Outcome::Denied
-            } else {
-              Outcome::Failure
-            })
-            .code(*code),
-        };
+          Err(code) => {
+            let (level, outcome) = lookup_failure(*code);
+            ctx
+              .event(Event::AuditLookup, level)
+              .stage(Stage::Stop)
+              .outcome(outcome)
+              .code(*code)
+          }
+        }
+        .reference(Relation::RelatedTo, start);
         let mut row = stop.build().map_err(|e| e.code())?;
         row.timestamp = self.now()?;
         let item =

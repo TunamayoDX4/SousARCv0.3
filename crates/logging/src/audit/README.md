@@ -68,6 +68,12 @@ async fn issue(
 
 ## 本人照会
 
+`audit.lookup` の開始は `unknown`、検索の完了は `success` と件数を記録する。
+期間外は INFO、承認拒否・回数制限は WARN で、それぞれ `denied` とする。
+DB、鍵、原本の読み取りや照合ができない場合は ERROR とし、
+対象の識別子を含めず同じ ID の抜粋を `error.log` に残す。
+検索の完了だけでは、最終検査を通って結果が開示されたとは判断できない。
+
 管理 CLI が照合済みページを集めてからファイルを公開する場合は
 `lookup_for_release` を使う。戻り値の `LocalDisclosure` は予約の配送と
 ファイル準備の間も原本の保留を維持する。`release` が同じ承認・対象、

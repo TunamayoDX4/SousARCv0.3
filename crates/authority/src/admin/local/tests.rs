@@ -226,6 +226,45 @@ fn rejects_expired_unprotected_or_linked_material() {
 }
 
 #[tokio::test]
+async fn lookup_before_open_extracts_only_the_storage_failure()
+{
+  use sousarc_logging::{Event, Level, Outcome, Stage};
+  let f = Fixture::new();
+  let writer = f.writer();
+  let ctx = writer.logger().root().unwrap();
+  for code in [DENIED, Code::LogIo] {
+    denied(&ctx, &Command::AuditLookup, code).await;
+  }
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let read = |file: &str| {
+    fs::read(f.layout.log().join(file))
+      .unwrap()
+      .split_inclusive(|b| *b == b'\n')
+      .map(|line| {
+        let row = Record::from_line(line).unwrap();
+        row.check_source(Service::Authority, file).unwrap();
+        assert!(
+          row.actor_hash.is_none() && row.key_id.is_none()
+        );
+        row
+      })
+      .collect::<Vec<_>>()
+  };
+  let full = read("user_security_ops.log");
+  assert_eq!(full.len(), 2);
+  assert_eq!(full[0].level, Level::Warn);
+  assert_eq!(full[0].outcome, Some(Outcome::Denied));
+  assert_eq!(full[1].level, Level::Error);
+  assert_eq!(full[1].event, Event::AuditLookup);
+  assert_eq!(full[1].stage, Some(Stage::Stop));
+  assert_eq!(full[1].code, Some(Code::LogIo));
+  assert_eq!(full[1].outcome, Some(Outcome::Failure));
+  let errors = read("error.log");
+  assert_eq!(errors.len(), 1);
+  assert!(full[1].summary().as_ref() == errors.first());
+}
+
+#[tokio::test]
 async fn local_query_discloses_only_the_selected_fact_once() {
   let f = Fixture::new();
   let writer = f.writer();

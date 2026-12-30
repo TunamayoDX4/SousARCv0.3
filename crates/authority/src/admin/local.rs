@@ -511,7 +511,13 @@ async fn lookup(
   ctx: &LogContext,
   writer: &Writer,
 ) -> Result<(), Code> {
-  let query = ledger.request.lookup()?;
+  let query = match ledger.request.lookup() {
+    Ok(query) => query,
+    Err(code) => {
+      ctx.observe_lookup_failure(code).await;
+      return Err(code);
+    }
+  };
   let authorizer = Authority { ledger, store };
   let mut facts = Vec::new();
   let result = audit
@@ -587,20 +593,9 @@ async fn denied(
   command: &Command,
   code: Code,
 ) {
-  use sousarc_logging::{Event, Level, Outcome, Stage};
+  use sousarc_logging::Stage;
   if matches!(command, Command::AuditLookup) {
-    let outcome = if code == DENIED {
-      Outcome::Denied
-    } else {
-      Outcome::Failure
-    };
-    let _ = ctx
-      .event(Event::AuditLookup, Level::Warn)
-      .stage(Stage::Stop)
-      .outcome(outcome)
-      .code(code)
-      .observe()
-      .await;
+    ctx.observe_lookup_failure(code).await;
   } else {
     crate::decision(
       Operation::AccessCheck,
@@ -619,31 +614,46 @@ async fn execute(
   writer: &Writer,
   ledger: &Ledger,
 ) -> Result<(), Failure> {
-  let database = prepare_storage(config.storage, layout)?;
-  let opened = database
-    .open_observed(&layout.config(), ctx.logger())
-    .await?;
+  let open = async {
+    prepare_storage(config.storage, layout)?
+      .open_observed(&layout.config(), ctx.logger())
+      .await
+  };
+  let opened = match open.await {
+    Ok(opened) => opened,
+    Err(error) => {
+      denied(ctx, &command, error.code()).await;
+      return Err(error.into());
+    }
+  };
   let result = ctx
     .clone()
     .quiet_db()
     .scope(async {
       let store = &opened.store;
-      if matches!(command, Command::AuditLookup)
-        && let Err(code) = ledger.verify_subject(store).await
-      {
-        denied(ctx, &command, code).await;
-        return Err(code);
-      }
-      ledger.check()?;
-      let audit = AuditHandle::open(
-        store.clone(),
-        ctx.logger().clone(),
-        &layout.data(),
-      )
-      .await?;
-      if audit.destination().is_none() {
-        return Err(Code::AuditUnavailable);
-      }
+      let prepare = async {
+        if matches!(command, Command::AuditLookup) {
+          ledger.verify_subject(store).await?;
+        }
+        ledger.check()?;
+        let audit = AuditHandle::open(
+          store.clone(),
+          ctx.logger().clone(),
+          &layout.data(),
+        )
+        .await?;
+        if audit.destination().is_none() {
+          return Err(Code::AuditUnavailable);
+        }
+        Ok(audit)
+      };
+      let audit = match prepare.await {
+        Ok(audit) => audit,
+        Err(code) => {
+          denied(ctx, &command, code).await;
+          return Err(code);
+        }
+      };
       match command {
         Command::AuditLookup => {
           lookup(ledger, store, &audit, ctx, writer).await

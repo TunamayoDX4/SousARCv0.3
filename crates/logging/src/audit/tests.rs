@@ -670,6 +670,8 @@ async fn lookup_permissions_and_delivery_race() {
   let stop = f.pending().await.remove(0);
   assert_eq!(stop.record().stage, Some(Stage::Stop));
   assert_eq!(stop.record().count, Some(1));
+  assert_eq!(stop.record().level, Level::Info);
+  assert!(stop.summary().is_none());
   assert!(stop.record().actor_hash.is_none());
   assert_eq!(
     f.handle
@@ -1033,6 +1035,72 @@ async fn reused_login_conflict_and_tampering() {
   );
 }
 
+fn lookup_error(items: &[Prepared], code: Code) {
+  let mut stops = items.iter().filter(|item| {
+    let row = item.record();
+    row.event == Event::AuditLookup
+      && row.stage == Some(Stage::Stop)
+      && row.code == Some(code)
+  });
+  let item = stops.next().unwrap();
+  assert!(stops.next().is_none());
+  let row = item.record();
+  assert_eq!(row.level, Level::Error);
+  assert_eq!(row.outcome, Some(Outcome::Failure));
+  assert!(row.actor_hash.is_none() && row.key_id.is_none());
+  let summary =
+    Record::from_line(item.summary().unwrap()).unwrap();
+  assert_eq!(row.log_event_id, summary.log_event_id);
+  assert_eq!(summary.code, Some(code));
+  assert!(
+    summary.actor_hash.is_none() && summary.key_id.is_none()
+  );
+  assert!(summary.refs.is_none() && summary.count.is_none());
+}
+
+#[tokio::test]
+async fn lookup_start_distinguishes_database_errors_from_denials()
+ {
+  let f = Fixture::new().await;
+  let from = f
+    .handle
+    .state()
+    .await
+    .unwrap()
+    .0
+    .current()
+    .unwrap()
+    .start;
+  let query = request(from, f.advance(1).await);
+  let check = |n| Allow(AtomicUsize::new(n));
+  f.db.fail.store(true, SeqCst);
+  for (n, code) in
+    [(100, Code::AuditLookupDenied), (0, Code::DbUnavailable)]
+  {
+    assert_eq!(
+      f.handle
+        .lookup(
+          &f.ctx,
+          &query,
+          &check(n),
+          &*f.capture,
+          |_| panic!("unavailable")
+        )
+        .await,
+      Err(code)
+    );
+  }
+  let observed = f.capture.observed.lock().unwrap();
+  assert_eq!(observed.len(), 2);
+  assert_eq!(observed[0].record().level, Level::Warn);
+  assert_eq!(
+    observed[0].record().outcome,
+    Some(Outcome::Denied)
+  );
+  assert!(observed[0].summary().is_none());
+  lookup_error(&observed, Code::DbUnavailable);
+}
+
 #[tokio::test]
 async fn page_recheck_and_missing_destination() {
   let f = Fixture::new().await;
@@ -1093,6 +1161,7 @@ async fn page_recheck_and_missing_destination() {
       .await,
     Ok(LookupResult::Incomplete)
   );
+  lookup_error(&f.pending().await, Code::LogIo);
 }
 
 #[tokio::test]

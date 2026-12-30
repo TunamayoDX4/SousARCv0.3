@@ -88,10 +88,13 @@ async fn decision(
     return;
   };
   let (level, outcome) = match error {
-    Some(Code::AuthUnavailable | Code::DbUnavailable) => {
-      (Level::Error, Outcome::Failure)
-    }
-    Some(_) => (Level::Info, Outcome::Denied),
+    Some(
+      Code::AuthRejected
+      | Code::AuthDenied
+      | Code::AuditLookupDenied,
+    ) => (Level::Info, Outcome::Denied),
+    Some(Code::RateLimited) => (Level::Warn, Outcome::Denied),
+    Some(_) => (Level::Error, Outcome::Failure),
     None => (Level::Info, Outcome::Success),
   };
   let mut row = ctx
