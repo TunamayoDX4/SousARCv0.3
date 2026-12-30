@@ -90,7 +90,7 @@ export async function prepareHarnessRoot(
     await mkdir(join(root, configDir(role), 'tls'), { recursive: true, mode: 0o750 })
     for (const dir of [
       dataDir(role) + '/db',
-      dataDir(role) + '/log-state',
+      dataDir(role) + '/log-state/maintenance',
       dataDir(role) + '/connect-keys/private',
       dataDir(role) + '/connect-keys/public',
       'var/log/sousarc/' + role,
@@ -101,7 +101,7 @@ export async function prepareHarnessRoot(
   }
   await mkdir(join(root, dataDir('authority'), 'images'), { mode: 0o700 })
   await mkdir(join(root, dataDir('authority'), 'log-keys'), { mode: 0o700 })
-  await mkdir(join(root, dataDir('authority'), 'log-admin'), { mode: 0o700 })
+  await mkdir(join(root, dataDir('authority'), 'log-admin/used'), { recursive: true, mode: 0o700 })
   await mkdir(join(root, share, 'dictionaries'))
   return {
     authorityDictionary: await dictionarySetting(root, 'authority', dictionaries.authority),

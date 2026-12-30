@@ -348,10 +348,16 @@ mod tests {
         (role == Role::Authority)
           .then(|| layout.data().join("log-keys"))
       );
+      assert_eq!(
+        layout.log_admin(),
+        (role == Role::Authority)
+          .then(|| layout.data().join("log-admin"))
+      );
       let paths = serde_json::to_string(layout.paths())?;
       assert!(
         !paths.contains("log-state")
           && !paths.contains("log-keys")
+          && !paths.contains("log-admin")
       );
       for folder in [
         layout.db(),

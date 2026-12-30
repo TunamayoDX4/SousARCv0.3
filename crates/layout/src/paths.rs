@@ -141,6 +141,8 @@ impl Layout {
     [self.log_state(), self.log_maintenance()]
       .into_iter()
       .chain(self.log_keys())
+      .chain(self.log_admin())
+      .chain(self.log_admin().map(|dir| dir.join("used")))
   }
 
   pub fn log_maintenance(&self) -> PathBuf {
@@ -149,6 +151,13 @@ impl Layout {
 
   pub fn log_keys(&self) -> Option<PathBuf> {
     self.paths.log_keys().map(|path| self.resolve(&path))
+  }
+
+  /// Service-private requests and consumed approval IDs. The independent
+  /// administrator's grant belongs under etc, outside this subtree.
+  pub fn log_admin(&self) -> Option<PathBuf> {
+    (self.role() == Role::Authority)
+      .then(|| self.data().join("log-admin"))
   }
 
   pub fn paths(&self) -> &Paths {

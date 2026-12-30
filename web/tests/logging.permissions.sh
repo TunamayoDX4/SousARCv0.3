@@ -24,7 +24,9 @@ chmod 755 /srv /srv/qa etc etc/sousarc
 chmod 711 var var/log
 install -d -m0711 -o0 -g0 etc/sousarc/log-approvals /srv/views
 install -d -m0750 -o0 -g"$gid" "$approvals"
-install -d -m0700 -o"$uid" -g"$gid" "$admin" "$admin/used"
+for dir in "$admin" "$admin/used"; do
+  test "$(stat -c %u:%a "$dir")" = "$uid:700"
+done
 
 # Require an actual "no matches" result, including on a grep error.
 absent() {

@@ -696,6 +696,10 @@ fn legacy_update_adds_only_missing_logging_directories_and_preserves_state()
       layout.data().join("log-keys").exists(),
       role == Role::Authority
     );
+    assert_eq!(
+      layout.data().join("log-admin/used").is_dir(),
+      role == Role::Authority
+    );
     dirs.push(layout.db());
     let mut files = Vec::new();
     for dir in dirs {
@@ -772,6 +776,21 @@ fn verify_and_update_reject_unsafe_logs_without_repairing_them()
   fs::create_dir(c.data().join("log-keys")).unwrap();
   reject();
   fs::remove_dir(c.data().join("log-keys")).unwrap();
+  fs::create_dir(c.data().join("log-admin")).unwrap();
+  reject();
+  fs::remove_dir(c.data().join("log-admin")).unwrap();
+  let admin = a.log_admin().unwrap();
+  let owner = admin.join("owner");
+  fs::hard_link(&item, &owner).unwrap();
+  reject();
+  fs::remove_file(owner).unwrap();
+  let used = admin.join("used");
+  fs::set_permissions(&used, fs::Permissions::from_mode(0o750))
+    .unwrap();
+  reject();
+  assert_eq!(mode(&used), 0o750);
+  fs::set_permissions(&used, fs::Permissions::from_mode(0o700))
+    .unwrap();
   assert!(fs::read(item).unwrap() == b"existing");
   p.ok(&["verify", "--dest", "app"]);
 }

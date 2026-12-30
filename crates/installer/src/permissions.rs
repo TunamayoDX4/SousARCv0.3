@@ -156,11 +156,13 @@ impl Policy {
     self.check(root, &layout.data())?;
     self.check(root, &layout.log())?;
     if layout.role() == Role::Content {
-      let keys = layout.data().join("log-keys");
-      ensure!(
-        matches!(keys.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
-        crate::diagnostic::Cause::InvalidPermissions
-      );
+      for name in ["log-keys", "log-admin"] {
+        let dir = layout.data().join(name);
+        ensure!(
+          matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+          crate::diagnostic::Cause::InvalidPermissions
+        );
+      }
     }
     for dir in layout.logging_directories() {
       match dir.symlink_metadata() {
@@ -183,6 +185,7 @@ impl Policy {
     for dir in [layout.log(), layout.log_state()]
       .into_iter()
       .chain(layout.log_keys())
+      .chain(layout.log_admin())
     {
       if allow_missing
         && matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
@@ -412,7 +415,10 @@ fn role_rule(path: &Path, layout: &Layout) -> Option<Rule> {
     connect_keys.join("public"),
     layout.log(),
     layout.cache(),
-  ] {
+  ]
+  .into_iter()
+  .chain(layout.log_admin())
+  {
     if let Some(rule) =
       Rule::tree(path, &base, runtime, 0o700, 0o600)
     {

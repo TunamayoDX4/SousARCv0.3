@@ -220,6 +220,8 @@ for role in authority content; do
   fi
 done
 if [[ -e $viewer ]]; then
+  test -d "$data/authority/log-admin/used"
+  test ! -e "$data/content/log-admin"
   find "$data/authority/log-keys" -type f -exec sha256sum {} + >>preserved
 fi
 
