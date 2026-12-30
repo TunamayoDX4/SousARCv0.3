@@ -19,6 +19,10 @@
 
 正常な読み取り、DB の内部処理、接続の再利用ごとに一律に INFO を出すことは避けています。拒否、完了、結果不明、送信失敗は区別します。たとえば Content がプロフィール変更の応答を受け取っても、それだけで Authority による更新の確定を記録しません。復旧の受付はユーザーの有無や配送結果を推測させないように、各役割で受け付けた事実だけを記録します。
 
+Authority での認証設定の取得、セッション確認、OAuth 公開情報の取得は `resource.operation` です。成功と未ログイン時のセッション確認は DEBUG にし、通常の 401 は `http.response` に残します。Content でも、`GET` または `HEAD` で `/api/v1/auth/me` を照会して Authority が 401 を返した場合は、状態確認を `access.check` の拒否件数に含めません。403 や保護された経路での拒否は引き続き記録します。`component.ready` は起動や機能の準備を調べるときに使います。
+
+MCP の操作では、同じ要求に `access.check` が複数ある場合に `stage` と `outcome` を確認します。Content の `verify / success` に続く `dispatch / denied` は、入口の認証に成功したあとでツールに必要な権限がなかったことを示します。HTTP が 200 でもツールが失敗する場合があります。
+
 ## 設定
 
 `etc/sousarc/authority/authority-server.toml` と `etc/sousarc/content/content-server.toml` で個別に設定します。省略した節と項目は役割に応じて補います。既に節がある場合は該当箇所を編集し、同じ節を追加しないでください。変更後は配備の検証と対象サービスの再起動が必要です。
@@ -51,6 +55,14 @@ pre_delete_history_days = 30
 - 遅延閾値は1〜600,000ミリ秒、1区画は1〜1,024 MiB です。容量上限は各1,048,576 MiB 以下、運用は1区画の4倍以上、監査は2倍以上です。日数と容量は両方確認してください。既定の監査容量で210日を確保できる平均は約19.5 MiB/日で、実運用には区画切替と繁忙時の余裕が必要です。
 - 未知の設定項目、範囲外の値、Content の `[logging.authority]` は設定エラーです。[設定の読込](../../crates/config/src/logging.rs) と [既定値・制約](../../crates/log-schema/src/settings.rs) が基準です。
 
+Authority の保守処理 `seed-sprites` と `reindex` には [`--owner-file`](../../crates/authority/LOGGING.md#保守閲覧) を使います。権限を制限した `var/lib/sousarc/authority/log-admin/owner` に対象のログイン ID を1つだけ入れ、処理後に撤去します。互換用の `--owner ID` は引数に ID が入るため、プロセス一覧やシェル履歴に残るおそれがあります。
+
+### 保存容量を見積もる
+
+各役割で、重要操作と認証操作の2ファイルの1日量に `audit_days` を掛けます。さらに切替時の余裕、繁忙日、再送分、設定変更前の区画を加味します。監査の上限は運用の上限とは別です。空のディスクでも設定した上限が先に効きます。
+
+[両 DB の測定例](logging-verification.md#capacity-example) では、1秒に本人情報を9回取得しプロフィールを1回変更すると、Authority の監査は1日約40.9 MiB、210日で約8.38 GiBです。この比率が続くと、既定の4 GiBでは約80日で80%の警告、約100日で上限に達します。たとえば `audit_cap_mib = 12288` なら、この試算の210日分は上限の約70%です。Content の監査は同じ負荷で1日約30.3 MiB、既定の30日で約0.89 GiBです。見積もりにはログインなど別の操作も加えてください。監査先が満杯のときは業務に影響し得ます。[障害と停止](#障害と停止) も確認してください。
+
 <a id="view"></a>
 ## 閲覧と相関
 
@@ -72,6 +84,8 @@ view=/srv/views/content-ops
 
 Authority の場合は `sousarc-authority-server` を使用します。許可条件を適用する前に、同じ ID の原本、再配送、抜粋に矛盾がないかを検査します。`AUDIT_INTEGRITY` が出たら、見えている行だけで件数を確定しないでください。上限や異常時の動作は [受け渡しの制約](../../crates/logging/src/writer/transfer/README.md#上限と追従) にまとめています。
 
+受け渡しプロセスと閲覧ツールは同じ契約の版を使います。公開先には [期限とファイルの対応を示す `.view.json`](../../crates/logging/src/writer/transfer/README.md#公開の有効期限と更新) が加わります。役割ごとの作業ディレクトリ `.authority` と `.content` は実行 UID 専用です。これらを手動で差し替えたり、ログだけを複写して管理情報と切り離したりしないでください。
+
 ### 3. 別の閲覧 UID で TUI を開く
 
 ```sh
@@ -88,7 +102,11 @@ Authority の場合は `sousarc-authority-server` を使用します。許可条
 | 走査範囲を確認する | `i` で保留・破損・未走査の範囲を確認。`Esc` で中断、`n` で続きから再開。`f` で追従・休止 |
 | 画面を閉じる | `?` で操作一覧、`q` または Ctrl+C で終了 |
 
+たとえば Content で `HTTP_5XX` を見つけたら、詳細の `caused_by` と同じ要求の経過を開きます。`upstream.request` で `CONNECT_REFUSED` があれば、発生時刻と Authority の待受開始・停止の記録を照合します。接続失敗、中継失敗、公開側の 5xx は異なる観測です。原本と抜粋は同じ `log_event_id` で数え、1つの要求に由来する影響は `trace_id` で確認します。接続を複数の要求で再利用する場合は接続単位の記録も確認してください。
+
 [読取処理](../../crates/log-reader/src/reader.rs) の1回の走査は最大 256 MiB または20万行、保持は4,096イベントまたは64 MiB です。件数は表示中の範囲内で同一 ID をまとめた数です。範囲外や未検査を「該当なし」とは判定できません。参照が未取得の場合、発生時刻が近い別の記録を代用しないでください。[全キー操作と制限](../../crates/logs/README.md)
+
+追記だけの更新は、追従時に追加分を読み、同じイベントの選択と参照履歴を保ちます。静止中・休止中も公開期限を確認し、対象外になった行を一覧・詳細・経過から外します。再公開まで一時的に「未作成」と表示することがあります。新しい設定で保存日数を短くしても、既存区画の長い保持期間は短縮しません。
 
 ### 4. 失効と停止
 
@@ -110,7 +128,7 @@ Authority の場合は `sousarc-authority-server` を使用します。許可条
 
 鍵の定期交代・初回生成・手動交代は監査に記録します。手動交代や廃棄には照会とは別の承認を使い、同じ入口で `audit-keys` を実行します。[承認・依頼の完全な例と障害時の手順](../../crates/authority/LOGGING.md#本人照会と鍵管理)
 
-Authority だけがログ専用の32バイト鍵で `User.Key` の UUID 16バイトを BLAKE3 keyed hash に入力します。本人を確定できた対象操作だけに仮名と鍵世代を付けます。同じ世代では仮名や時刻から操作を関連付けられるため、原本自体を機密として扱います。鍵、暗号化した対応表、ログ、バックアップのアクセスを分けてください。v0.3 にはログイン ID 変更とアカウント削除の公開 API がないため、旧割当ての保存・同名再登録・期限処理は合成した更新で検証しています。導入前に失われた対応は復元できません。
+Authority だけがログ専用の32バイト鍵で `User.Key` の UUID 16バイトを BLAKE3 keyed hash に入力します。本人を確定できた対象操作だけに仮名と鍵世代を付けます。同じ世代では仮名や時刻から操作を関連付けられるため、原本自体を機密として扱います。鍵、暗号化した対応表、ログ、バックアップのアクセスを分けてください。[v0.3 の公開 API](../../crates/auth/src/router.rs#L345) にログイン ID 変更、アカウント削除、認証器の個別削除はありません。旧割当ての保存・同名再登録・期限処理は合成した更新で検証しています。導入前に失われた対応は復元できません。
 
 ## 障害と停止
 
@@ -150,5 +168,6 @@ Authority では保護対象の更新と監査の配送予約を同じ DB バッ
 
 - 入口の [相関処理](../../crates/logging/src/context.rs) と [出力型](../../crates/logging/src/record.rs) を使います。ログや診断に引数、任意文字列、生の `Debug`・`Display` や下位エラーを渡しません。`instrument` は `skip_all` を基本とし、引数・戻り値・例外を暗黙に収集しません。
 - [Authority](../../crates/authority/LOGGING.md)、[Content](../../crates/content/LOGGING.md)、[認証](../../crates/auth/README.md)、[文書・画像・ジョブ](../../crates/documents/LOGGING.md) の確定点を確認し、同じ事実を入口と業務処理の両方で成功として記録しないようにします。
+- テストで文字列、本文、識別子や任意の構造体を比較するときは、真偽の検査か、[失敗時に値を表示しない比較マクロ](../../crates/test-assertions/src/lib.rs) を使います。対象クレートの `[dev-dependencies]` に `sousarc-test-assertions.workspace = true` を追加し、テストモジュール内で `use sousarc_test_assertions::assert_eq_redacted as assert_eq;` と明示できます。`assert_ne_redacted` も同様です。失敗文に変数を埋め込まないでください。
 - `cargo xtask check-log-output`、`cargo test --locked -p sousarc-log-checks`、関連クレートの試験を実行します。許可表を変更する場合は個別の出力先と入力型を確認します。[分担仕様](../research/server-logging/spec/work.md) と [実装時の判断](../research/server-logging/spec/integration.md) に経緯があります。
 - サーバーの書込と鍵管理には Linux・macOS・[Windows NTFS](../../crates/logging/src/writer/windows/README.md) の実装があります。閲覧用の受け渡し、TUI、ローカル承認付きの本人照会と鍵管理、配布索引 v3 は Linux 向けです。OS ごとの確認範囲は [検証記録](logging-verification.md) に示します。将来の Web 運用コンソールや外部向け照会 API は含みません。

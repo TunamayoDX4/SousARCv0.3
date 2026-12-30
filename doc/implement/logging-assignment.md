@@ -6,6 +6,8 @@
 
 K00 の受け渡し版は `55a453eb34ecc60cfeea66d66f23783ccc88ba35`。Authority と Content は [配置と安全な診断](../../crates/authority/LOGGING.md) および [公開要求と中継](../../crates/content/LOGGING.md) の境界で分けた。画面と読み取り権限、サーバーの原本と配布物は独立に検証した。
 
+親は全27件の Task と Dispatch の重複がないことを照合した。実装24件については、各基点が子の成果と親の受入コミットの双方の祖先となり、各受入コミットが統合版 `c27c6e123d4161c06889d885a40bc8a0578552c3` の祖先になっていることを確認した。残り3件は読み取り専用の独立監査。最後に親がブラウザー試験のログを横断して認証照会の誤分類を修正し、[統合後の確認](logging-verification.md#統合後の確認) を行った。
+
 ## [K01 設定・起動診断の保護・TLS 観測の共通化](../research/server-logging/spec/work.md#k01)
 
 - `logimpl-startup` · Task `task_8430d22188a2` · Dispatch `ctx_901a548efceb`
@@ -131,3 +133,39 @@ K00 の受け渡し版は `55a453eb34ecc60cfeea66d66f23783ccc88ba35`。Authority
 - `logimpl-viewhistory` · Task `task_ec1a0b9ee166` · Dispatch `ctx_592df88baa4b`
 - 基点 `4f6fbcbe788f3224217f6c6cd826e74bf00a15d0`
 - 成果 `24ed8b122ee86acd12d4b35e00f01cbbd765ec68` → 受入 `bc5692eb3b28ac5f017b36ede39331afefb7ef0a`
+
+## [K16 独立監査 Authority の認証・照会・保持と失効](../research/server-logging/spec/work.md#k16)
+
+- `logimpl-audit_auth` · Task `task_6da0736b45ba` · Dispatch `ctx_92bc9638974d`
+- 基点 `82a34015a9e75c49372c76048fc08b36a643a317`
+- 読み取り専用。成果は独立監査の報告。
+
+## [K16 独立監査 Content の接続・相関・秘匿と出力範囲](../research/server-logging/spec/work.md#k16)
+
+- `logimpl-audit_content` · Task `task_168733b1d121` · Dispatch `ctx_7467b08360d5`
+- 基点 `82a34015a9e75c49372c76048fc08b36a643a317`
+- 読み取り専用。成果は独立監査の報告。
+
+## [K16 独立監査 共通書込・出力制約・閲覧境界と配布](../research/server-logging/spec/work.md#k16)
+
+- `logimpl-audit_all` · Task `task_938834c32416` · Dispatch `ctx_5830a55d4d1a`
+- 基点 `82a34015a9e75c49372c76048fc08b36a643a317`
+- 読み取り専用。成果は独立監査の報告。
+
+## [K15 閲覧の保存期限と追従時の公開更新を Reader・TUI に反映](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-refresh` · Task `task_bffafc2f6643` · Dispatch `ctx_e5e5f0559b07`
+- 基点 `018cbb3a5f72dabf14f5cde65ce437478979ab83`
+- 成果 `470e0ec5cc5edcd938388f9957c2786554f6fa4e` → 受入 `6e01cda495343489feba3eb5bf8386a34b69ab8a`
+
+## [K05 出力構文検査の戻り型と名前解決、比較失敗の診断を強化](../research/server-logging/spec/work.md#k05)
+
+- `logimpl-scopeguard` · Task `task_5d6cb7cb34b8` · Dispatch `ctx_ad22356091c5`
+- 基点 `018cbb3a5f72dabf14f5cde65ce437478979ab83`
+- 成果 `b15499438b2958d2f8a5db0c5014ed035215c4fc` → 受入 `99a9b0d5eb91d7f44a7935d6c93880a06a002a93`
+
+## [K15 保守の必須開始・終了と受け渡し領域の障害分離](../research/server-logging/spec/work.md#k15)
+
+- `logimpl-maintfix` · Task `task_f7ba939c5d72` · Dispatch `ctx_55cf0be45322`
+- 基点 `018cbb3a5f72dabf14f5cde65ce437478979ab83`
+- 成果 `1e4ace1fae00c414a2356bdce4d5bd60562f40da` → 受入 `00043e6bd668b024820f7798599d3b805e0f5965`

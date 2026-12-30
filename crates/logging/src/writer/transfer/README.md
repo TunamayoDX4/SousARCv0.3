@@ -38,16 +38,16 @@ async fn publish(
 `RENAME_NOREPLACE` と `RENAME_EXCHANGE`。これらをサポートする
 ローカルファイルシステムを使う。
 
-管理者が起動前に作る `grant.json` の例。期日は実際の許可に合わせる。
+管理者が起動前に作る `grant.json` の例。ここでは15分間の記録を対象にし、その終了から30分後に失効させる。時刻とファイルは実際の許可に合わせる。
 
 ```json
 {
   "version": 1,
   "revision": 1,
   "audit": false,
-  "expires": "2027-02-01T00:00:00.000Z",
-  "start": "2027-01-01T00:00:00.000Z",
-  "end": "2027-02-01T00:00:00.000Z",
+  "expires": "2027-01-01T03:45:00.000Z",
+  "start": "2027-01-01T03:00:00.000Z",
+  "end": "2027-01-01T03:15:00.000Z",
   "inputs": [
     {"service": "content", "files": ["application.log", "conn_authority.log", "error.log"]}
   ],
