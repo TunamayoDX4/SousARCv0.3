@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sousarc-logging.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 sousarc-document-archive = { path = "../document-archive" }
 sousarc-config.workspace = true
 anyhow.workspace = true

@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sousarc-logging.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zip = { version = "4", default-features = false }
 tempfile = "3"
 tokio-util = { version = "0.7", features = ["io"] }
