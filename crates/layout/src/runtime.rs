@@ -15,6 +15,10 @@ use std::{
   path::{Component, Path, PathBuf},
 };
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Emit the validated embedded build manifest verbatim"
+)]
 fn publish(info: PublicBuildInfo<'_>) -> io::Result<()> {
   let mut output = io::stdout().lock();
   output.write_all(info.bytes())?;

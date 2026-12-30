@@ -306,6 +306,10 @@ fn router(lab: Arc<Lab>, dist: &Path) -> Router {
 // Only the bound loopback port is variable.
 struct LabAddress(u16);
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Fixed readiness message with the bound loopback port"
+)]
 fn ready(address: LabAddress) -> std::io::Result<()> {
   let line = format!(
     "SousARC FIDO2 事前検証  http://localhost:{}/\n",
@@ -314,11 +318,16 @@ fn ready(address: LabAddress) -> std::io::Result<()> {
   std::io::stdout().write_all(line.as_bytes())
 }
 
-#[tokio::main]
-async fn main() -> ExitCode {
-  match run().await {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(_) => ExitCode::FAILURE,
+fn main() -> ExitCode {
+  sousarc_startup::install_panic_hook();
+  match tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+  {
+    Ok(runtime) if runtime.block_on(run()).is_ok() => {
+      ExitCode::SUCCESS
+    }
+    _ => ExitCode::FAILURE,
   }
 }
 

@@ -2509,3 +2509,32 @@ mod audited {
     fixture.check_private(&["synthetic_private_proof"]);
   }
 }
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn mismatched_authority_handles_cannot_register_an_issuer()
+ {
+  use crate::observation_tests::AuditFixture;
+  let db: SharedStore = Arc::new(MemoryStore::default());
+  let other: SharedStore = Arc::new(MemoryStore::default());
+  let a =
+    AuditFixture::new(db.clone(), config_without_smtp()).await;
+  let b =
+    AuditFixture::new(other.clone(), config_without_smtp())
+      .await;
+  for (store, logger) in
+    [(db.clone(), b.logger), (other.clone(), a.logger)]
+  {
+    let before = store.scan("auth/").await.unwrap();
+    let result = Auth::from_prepared_authority_observed(
+      store.clone(),
+      config_without_smtp().prepare().unwrap(),
+      "invalid-issuer",
+      logger,
+      a.handle.clone(),
+    )
+    .await;
+    assert!(result.is_err());
+    assert!(store.scan("auth/").await.unwrap() == before);
+  }
+}

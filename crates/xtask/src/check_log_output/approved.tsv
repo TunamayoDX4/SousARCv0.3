@@ -1,5 +1,8 @@
 # purpose	source	module or impl	function signature	call or declaration
 # Canonical syn tokens. Long or multiline expressions use their SHA-256 digest.
+auth-decision	crates/auth/src/observation.rs	Attempt	async fn finish (& self , decision : Decision)	row . observe ()
+auth-decision	crates/auth/src/observation.rs	Call	fn drop (& mut self)	row . observe ()
+fixture-smtp	crates/auth/src/tests.rs		async fn smtp_reply (stream : & mut TcpStream , reply : SmtpReply)	stream . write_all (reply . 0)
 document-archive	crates/document-archive/src/codec.rs		fn write (out : & mut File , archive : & Archive , max_document_bytes : usize ,) -> Result < () >	out . write_all (& (manifest . len () as u32) . to_be_bytes ())
 document-archive	crates/document-archive/src/codec.rs		fn write (out : & mut File , archive : & Archive , max_document_bytes : usize ,) -> Result < () >	out . write_all (& Sha256 :: digest (& manifest))
 document-archive	crates/document-archive/src/codec.rs		fn write (out : & mut File , archive : & Archive , max_document_bytes : usize ,) -> Result < () >	out . write_all (& [VERSION , kind_code (archive . entries [0] . entry . kind) ,])
@@ -58,6 +61,9 @@ image-accounting	crates/images/src/catalog.rs	tests	async fn expired_upload_is_r
 image-accounting	crates/images/src/catalog/transfer.rs	ImageService	sha256:91e4845c6bb3a5068450eb3c006a93e1c087273f825a30406d705a401bae641d	usage . write (owner)
 fixture-io	crates/images/src/catalog/transfer/tests.rs		async fn reuse_checks_owner_bytes_and_revision_again_at_apply () -> Result < () >	std :: fs :: write (& path , vec ! [0 ; size as usize])
 fixture-io	crates/images/src/catalog/transfer/tests.rs		async fn reuse_checks_owner_bytes_and_revision_again_at_apply () -> Result < () >	std :: fs :: write (path , & a . bytes)
+verified-build-info	crates/layout/src/runtime.rs		fn publish (info : PublicBuildInfo < '_ >) -> io :: Result < () >	expect (clippy :: disallowed_methods , reason = "Emit the validated embedded build manifest verbatim")
+verified-build-info	crates/layout/src/runtime.rs		fn publish (info : PublicBuildInfo < '_ >) -> io :: Result < () >	io :: stdout ()
+verified-build-info	crates/layout/src/runtime.rs		fn publish (info : PublicBuildInfo < '_ >) -> io :: Result < () >	output . write_all (info . bytes ())
 module-reexport	crates/log-reader/src/lib.rs		-	access :: *
 module-reexport	crates/log-reader/src/lib.rs		-	extract :: *
 module-reexport	crates/log-reader/src/lib.rs		-	reader :: *
@@ -277,4 +283,7 @@ emergency-notice	crates/startup/src/panic.rs		fn install_panic_hook ()	panic :: 
 emergency-notice	crates/startup/src/panic.rs	tests	fn panic_notice_is_fixed_and_caught_startup_is_reported_once ()	error . report ("private-program")
 typed-tls-event	crates/transport/src/accept.rs		fn accept_failure (logger : & Logger , error : & io :: Error)	event (& ctx , Level :: Error , Stage :: Unknown) . outcome (Outcome :: Failure) . code (Code :: ConnectFailed) . emit ()
 fixture-io	crates/transport/src/accept/tests.rs		async fn both_listeners_preserve_the_observed_peer_and_id_on_keep_alive ()	stream . write_all (b"GET / HTTP/1.1\r\nHost: private.test\r\n\r\nGET / HTTP/1.1\r\nHost: private.test\r\nConnection: close\r\n\r\n")
+preflight-ready	crates/webauthn/examples/preflight.rs		fn ready (address : LabAddress) -> std :: io :: Result < () >	expect (clippy :: disallowed_methods , reason = "Fixed readiness message with the bound loopback port")
+preflight-ready	crates/webauthn/examples/preflight.rs		fn ready (address : LabAddress) -> std :: io :: Result < () >	std :: io :: stdout ()
+preflight-ready	crates/webauthn/examples/preflight.rs		fn ready (address : LabAddress) -> std :: io :: Result < () >	std :: io :: stdout () . write_all (line . as_bytes ())
 fixture-panic-hook	web/tests/e2e/fixtures/editor-tags/main.rs		fn main () -> ExitCode	std :: panic :: set_hook (Box :: new (| _ | { }))

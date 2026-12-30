@@ -27,7 +27,7 @@ async fn prepare(
 }
 ```
 
-- `store` は Authority の計測付き open で得た `SharedStore`。監査と認証の両方に **同じ Store と Logger の clone** を渡す。基点の `AuditHandle` は Store の同一性を公開していないため、起動側で同一の値を共有する。Logger の役割は Authority に限定する。複数発行元は共有 DB・鍵ストアと保存先別の永続 ID で `open_with` を使う。発行元の識別子には既存の listener identity を維持する。
+- `store` は Authority の計測付き open で得た `SharedStore`。監査と認証の両方に **同じ Store と Logger の clone** を渡す。`AuditHandle::belongs_to` で両方の同一性を発行元登録前に検査する。Logger の役割は Authority に限定する。複数発行元は共有 DB・鍵ストアと保存先別の永続 ID で `open_with` を使う。発行元の識別子には既存の listener identity を維持する。
 - `AuditHandle::open` の失敗は起動失敗。ハンドルが返った後の鍵・予約障害では権限追加を拒否し、失効を受け付ける。配送先の状態を点検し、`audit.run(signal)` を保存先ごとに一つ起動する。鍵不足時の通知と欠落記録は監査側が担当する。
 - `auth.router()` を `/api/v1/auth` に、`auth.oauth_router()` を既存の OAuth 経路に接続し、完成した Router を `sousarc_transport::observation::wrap(app, logger.clone(), "")` で囲む。管理経路と MCP には同じ `auth.clone()` を使う。HTTP 終端、公開側の拒否、内部要求の認可判定、MCP 発行前の入力・対象検査は外側が担当する。認証側の `AccessCheck` は資格・セッションの検査結果、`DelegationIssue` は実際の発行結果を表す。
 - 復旧開始と復旧メールは外側で `logger.recovery(op)` を一度だけ呼び、その制限付き文脈の中で処理する。認証側は同じ文脈を継承する。単独の Router では入口を補う。障害時は `recovery_failed()` で集約し、独立した定期処理から `logger.flush_recovery_failures()` を呼ぶ。SMTP、DB、子処理の結果を復旧要求に結び付けない。

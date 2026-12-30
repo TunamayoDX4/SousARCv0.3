@@ -205,7 +205,8 @@ impl Auth {
     logger: sousarc_logging::Logger,
     audit: sousarc_logging::audit::AuditHandle,
   ) -> anyhow::Result<Self> {
-    let audit = crate::observation::Audit::new(logger, audit)?;
+    let audit =
+      crate::observation::Audit::new(&store, logger, audit)?;
     Self::register_issuer(
       store,
       config,

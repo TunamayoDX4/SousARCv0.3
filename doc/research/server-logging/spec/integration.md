@@ -53,3 +53,5 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 ## Authority のローカル管理操作
 
 K12 の本人照会は [監査の接続例](../../../../crates/logging/src/audit/README.md) の `lookup_local` を使う。本人照会・鍵操作で専用の管理権限と期限付き承認を検証し、サーバー停止中に `Writer::open` が成功してから監査 DB に接続する。排他未取得の CLI が `AuditHandle::open` で稼働中サーバーの配送先所有世代を奪わないようにする。既設の保守コマンドには `Writer::maintenance` を使う。K13 が参照する文書等の配線は [文書・画像・MCP の記録](../../../../crates/documents/LOGGING.md) の通り。Content は上流通信と公開結果、MCP は RPC とツールの結果を担当する。
+
+[認証と永続監査](../../../../crates/auth/README.md) の接続を使う。起動時に認証と監査が参照する Store と Logger の同一性を検査する。本人照会の対象が現存する場合は承認台帳、本人確認済みの対象 UUID、`sousarc_auth::lookup_user` の `User.key` と ID が一致することを毎回検査する。旧版で割当て開始時刻が残っていない場合は承認した検索開始時点を含む本人確認済みの区間を使う。削除・改名前の照会には Authority 管理下の暗号化対応表と承認された割当て区間の両端を使う。一括照合、HTTP 公開、閲覧ツールからの照会は設けない。

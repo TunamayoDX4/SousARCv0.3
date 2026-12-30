@@ -280,6 +280,17 @@ impl AuditHandle {
     Ok(handle)
   }
 
+  /// Check the actual handles, not database URLs, paths or role labels.
+  /// Mixing stores here would apply a business batch to the wrong database.
+  pub fn belongs_to(
+    &self,
+    store: &SharedStore,
+    logger: &Logger,
+  ) -> bool {
+    Arc::ptr_eq(&self.0.store, store)
+      && Arc::ptr_eq(&self.0.logger.0, &logger.0)
+  }
+
   pub fn destination(&self) -> Option<DestinationId> {
     self.0.destination
   }

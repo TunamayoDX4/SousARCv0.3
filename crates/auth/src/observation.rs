@@ -40,12 +40,14 @@ pub(crate) enum Audit {
 
 impl Audit {
   pub fn new(
+    store: &sousarc_store::SharedStore,
     logger: Logger,
     handle: AuditHandle,
   ) -> anyhow::Result<Self> {
     anyhow::ensure!(
-      logger.service() == Service::Authority,
-      "invalid audit service"
+      logger.service() == Service::Authority
+        && handle.belongs_to(store, &logger),
+      "inconsistent audit service"
     );
     Ok(Self::Enabled {
       logger,
