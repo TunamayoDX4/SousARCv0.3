@@ -15,14 +15,38 @@ pub fn capture_command(
   timeout: Duration,
   limit: usize,
 ) -> Result<(i32, Capture), Failure> {
-  let mut child = command
-    .process_group(0)
-    .stdin(Stdio::null())
-    .stdout(Stdio::piped())
-    .stderr(Stdio::piped())
-    .spawn()
-    .map_err(|_| Failure::CaptureIo)?;
-  let result = collect(&mut child, timeout, limit);
+  let start = Instant::now();
+  // A concurrent fork can retain a writable descriptor for a
+  // just-created fixture until exec. Retry only before it starts.
+  // The original deadline covers both launch and pipe collection.
+  let mut delays = [2, 4, 8, 16, 32, 64].into_iter();
+  let mut child = loop {
+    if start.elapsed() >= timeout {
+      return Err(Failure::Timeout);
+    }
+    match command
+      .process_group(0)
+      .stdin(Stdio::null())
+      .stdout(Stdio::piped())
+      .stderr(Stdio::piped())
+      .spawn()
+    {
+      Ok(child) => break child,
+      Err(e) if e.kind() == ErrorKind::ExecutableFileBusy => {
+        let ms = delays.next().ok_or(Failure::CaptureIo)?;
+        std::thread::sleep(
+          Duration::from_millis(ms)
+            .min(timeout.saturating_sub(start.elapsed())),
+        );
+      }
+      Err(_) => return Err(Failure::CaptureIo),
+    }
+  };
+  let result = collect(
+    &mut child,
+    timeout.saturating_sub(start.elapsed()),
+    limit,
+  );
   if result.is_err() {
     // SAFETY: process_group(0) で作った子専用のグループ。回収前の子の PID を使う。
     if let Ok(group) = libc::pid_t::try_from(child.id()) {
@@ -166,4 +190,41 @@ pub fn check_cli(
     captured.exact(empty, b"")?;
   }
   Ok(())
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+  use super::*;
+  use std::fs;
+
+  #[test]
+  fn busy_fixture_starts_after_the_writable_copy_closes() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("fixture");
+    fs::copy("/bin/true", &path).unwrap();
+    let writable =
+      fs::OpenOptions::new().write(true).open(&path).unwrap();
+    let mut command = Command::new(&path);
+    assert!(matches!(
+      capture_command(
+        &mut command,
+        Duration::from_millis(4),
+        128
+      ),
+      Err(Failure::Timeout)
+    ));
+    // Model another thread's fork holding the write descriptor
+    // until exec. Releasing it must allow this command to start.
+    let closer = std::thread::spawn(move || {
+      std::thread::sleep(Duration::from_millis(24));
+      drop(writable);
+    });
+    let result = capture_command(
+      &mut command,
+      Duration::from_secs(3),
+      128,
+    );
+    closer.join().unwrap();
+    assert!(matches!(result, Ok((0, _))));
+  }
 }
