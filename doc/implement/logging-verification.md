@@ -125,6 +125,33 @@ MCP の変更後に両 DB 各3回で、Content の同じ要求・スパンに属
 - [出力検査](../../crates/xtask/src/check_log_output.rs#L28) の[許可条件](../../crates/xtask/src/check_log_output/approval.rs#L21)は、パス・モジュール・関数シグネチャ・構文上の式の組み合わせで決まる。検査器の一時コピーで許可に一致した組のダイジェストだけを数え、[許可表](../../crates/xtask/src/check_log_output/approved.tsv) と突き合わせた。71用途、136ファイル、769組のうち試験用入出力 `fixture-io` は399組。計804回の一致で769組がすべて使われた。同じ関数内の同一式は複数回一致し得る。件数には試験データや業務上のファイル操作も含み、ログの行数や出力先の数を表すものではない。
 - `graphify update .` 後は18,088ノード、48,738辺、586コミュニティ。辺の内訳は `EXTRACTED` が46,543、`INFERRED` が2,195、参照先のない辺は0。調査時の版に対して追加・変更した Rust ファイル405本はすべてグラフ内にファイルの記録があった。推定の関連を実行時の到達や網羅性の根拠には使わない。
 
+## ローリング追加時の検証
+
+対象は `87e9068a3fed6c57a4743bc34ec5ef52f3bcfa23`。[切替間隔と保持数の設定](logging.md#rolling) を両役割で検証した。上の統合時の数値とは別の試験である。
+
+| 確認項目 | 結果 |
+| --- | --- |
+| [設定](../../crates/config/src/tests.rs) と [対話編集](../../crates/installer/src/settings/draft/tests.rs) | 旧設定、片方の項目だけの指定、両役割の独立した変更を確認した。ゼロ秒、負の保持数、範囲外の整数、配列や未知の項目を拒否した。 |
+| [原本の切替と削除](../../crates/logging/src/writer/storage/tests/rolling.rs) | UTC の境界、サイズ超過、出力のない時間帯、停止時の最終診断、再起動時の保持数変更を検査した。削除中の中断、同名ファイルとの衝突、時計の逆行、照会中の保留も再現した。監査原本を保護したまま、古いエラー抜粋だけを削除できた。 |
+| [閲覧用の複写](../../crates/logging/src/writer/transfer/source/tests.rs) | 公開直前の切替と、改名から次の管理情報の保存までの間を再現した。古い複写を公開せずに再照合した。3回とも切り替わって照合できない場合は公開を中止した。 |
+| [追記との競合](../../crates/logging/src/writer/transfer/source/rows.rs) | 追記中のファイルが伸びる場合と、長さに先立って変更時刻が進む場合を検査した。読み取り開始時の終端まで照合し、同じ長さのまま内容を変更した場合は公開を拒否した。閉鎖済みの同名ファイルは変更時刻だけが変わった場合も拒否した。 |
+
+初回の並行試験で切替中に閲覧が停止し、切替を再照合するように変更した後にも追記中の停止を1回観測した。両方の修正を含む上記の版で、次の確認を行った。
+
+- Linux の署名検証済みの一時配備で、切替間隔と保持数を Authority は1秒・2本、Content は2秒・3本に設定した。両サーバーと各役割の `view-logs` を同時に起動し、通常の24組と要求間隔を短くした24組で、計6,107回の未認証の HTTPS 要求を送った。全48組で、両役割のアプリケーションログの現行ファイルと保持分を合わせた内容が閲覧用の複写とバイト単位で一致した。
+- 各役割の保持数を1本に減らして再起動すると、切替済みの最新の1本だけが残った。別の一時配備では、既存の上限超過分4,096本を起動時に削除できた。
+- 切替と閲覧の回帰試験18件を各30回、無通信時の切替と閲覧先からの削除を確認する結合試験を50回実行し、すべて成功した。
+- Rust のワークスペース試験は通常構成と全機能構成でそれぞれ1,369件成功、失敗0件、対象外25件。対象外のうち PostgreSQL 18 を使う16件と大量の履歴を扱う4件は別途成功した。途中の版で一度失敗したインストーラの `fake_systemctl_observes_only_show_and_selected_units` は単独での再実行と最終版の両構成で成功した。初回の失敗原因は特定できていない。
+- `cargo fmt`、`cargo xtask check-log-output`、両構成の Clippy を通した。設定・起動・ログの関連4クレートでは Windows GNU と macOS 向けの `cargo check` も通した。実行試験は Linux で行った。
+
+Linux で切替と閲覧の回帰試験を再実行するには、リポジトリのルートで次のコマンドを使う。
+
+```sh
+cargo test --locked -p sousarc-logging --all-features --lib writer::storage::tests::rolling
+cargo test --locked -p sousarc-logging --all-features --lib writer::transfer::source::tests
+cargo test --locked -p sousarc-logging --all-features --test transfer idle_ticks_roll_real_jsonl_and_withdraw_the_old_generation
+```
+
 ## 計測方法と読み方
 
 ### 原本と TUI
