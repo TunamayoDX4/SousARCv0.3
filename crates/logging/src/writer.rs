@@ -73,6 +73,9 @@ use std::{
   time::{Duration, Instant},
 };
 
+#[cfg(feature = "log-view")]
+pub mod transfer;
+
 mod health;
 pub use health::Status;
 

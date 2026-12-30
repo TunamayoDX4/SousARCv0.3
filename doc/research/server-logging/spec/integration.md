@@ -43,3 +43,9 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 - K10 のうちビルド情報の公開制約と模擬コンパイラーの出力調整を K00 で実装済み。K10 は子プロセスの環境とストリーム、ビルドエラーの扱いを引き継ぐ。
 
 - K02・K03 の実装は [writer](../../../../crates/logging/src/writer.rs) と [監査の接続例](../../../../crates/logging/src/audit/README.md) を参照。K08 は Authority 実行時の `AuditHandle` 受け渡しを用意する。監査が未設定のまま保護操作を成功にするサーバー起動経路を残さない。業務バッチとの混在時は DB の1回の通常確定として観測し、配送確認等の監査専用アクセスは通常 DEBUG、故障や遅延を通知する。保護対象の確定結果が不明な場合は保留し、受領記録を照合する。識別情報の推測につながる検索・本人照会は quiet_db を維持する。
+
+## 閲覧用受渡しの担当
+
+- K00 の読取・受渡し共通処理のうち、発行側の監査と配置を別の担当に分ける。両サーバーのビルドでは `sousarc-logging` の `log-view` を有効にした。入口は `sousarc_logging::writer::transfer::serve_view(service: Service, settings: LoggingSettings, log: &Path, data: &Path, view: &Path) -> Result<(), Code>`（async）。このコマンドは閲覧専用の別プロセス。通常の Writer や DB を開かず、停止中・稼働中の原本を読める権限で起動する。TUI 側からは管理側に接続できない。Linux を対象とし、未対応 OS は安全に拒否する。
+- K12 は `sousarc-authority-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` を追加。K13 は従来どおり引数なしでサーバーを起動し、`sousarc-content-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` の場合だけ受渡しを行う。どちらも配備を検証し、設定の logging、`layout.log()` と `layout.data()` を渡す。未実装期間はサーバー担当が CLI の定義と引数の診断だけを準備してもよい。統合時には接続と実体試験を行う。
+- 受渡しプロセスは許可が生きている間だけ前面で継続。固定名での安全な読取、保持期限の検査、衝突・仮名・範囲外の参照の除去を行う。同名の既存ファイルを上書きしない。SIGTERM、Ctrl+C、期限切れ、許可の変更、整合性を保証できないときは自分の公開を止める。端末側は範囲を拡張できない。OS の失効操作と異常終了後の片付けは配備の手順にも記す。
