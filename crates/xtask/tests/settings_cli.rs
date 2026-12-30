@@ -44,7 +44,7 @@ fn config_cli_respects_layout_roles_and_noninteractive_use() {
     &["config", "edit", "flat/content-server.toml"],
     false,
   );
-  assert_eq!(fs::read(&path).unwrap(), original);
+  assert!(fs::read(&path).unwrap() == original);
   run(
     cwd,
     &[
@@ -161,7 +161,7 @@ fn diagnostics_use_original_text_and_never_print_invalid_values()
       &["check", "config", "root", "--role", "content"],
       true,
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    assert!(fs::read_to_string(&path).unwrap() == broken);
   }
 }
 
@@ -212,7 +212,7 @@ fn sensitive_arguments_are_redacted_on_parse_and_file_errors() {
         .args(command)
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(expected));
+    assert!(result.status.code() == Some(expected));
     for bytes in [result.stdout, result.stderr] {
       assert!(
         !String::from_utf8_lossy(&bytes)

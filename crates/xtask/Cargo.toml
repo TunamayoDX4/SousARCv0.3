@@ -26,3 +26,6 @@ sousarc-ssdf = { path = "../ssdf" }
 tempfile = "3"
 tokio.workspace = true
 uuid.workspace = true
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true

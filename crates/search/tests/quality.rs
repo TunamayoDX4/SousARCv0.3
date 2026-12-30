@@ -37,7 +37,7 @@ fn labeled_precision_at_one() {
     "data/lindera-7.3.0.json"
   ))
   .unwrap();
-  for (name, tokens) in dictionaries {
+  for tokens in dictionaries.into_values() {
     let analyzer = Recorded(tokens);
     let mut correct = [0; 3];
     for (query, expected) in labels {
@@ -65,10 +65,6 @@ fn labeled_precision_at_one() {
           .is_some_and(|h| h.entry.key == expected),
       );
     }
-    assert_eq!(
-      correct,
-      [1, 2, 3],
-      "{name} top-1 successes out of three labels"
-    );
+    assert!(correct == [1, 2, 3]);
   }
 }

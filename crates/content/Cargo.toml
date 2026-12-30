@@ -43,4 +43,5 @@ sousarc-ssdf = { path = "../ssdf" }
 sousarc-search = { path = "../search" }
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"

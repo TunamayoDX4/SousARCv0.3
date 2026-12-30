@@ -6,6 +6,7 @@ use sousarc_ssdf::{
   external::{node, nodes, render},
   from_mock, pack, search_node_fields, unpack,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
@@ -133,7 +134,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
   ] {
     let mut value = image();
     value.as_object_mut().unwrap().remove(field);
-    assert!(import(&body(json!([value]))).is_err(), "{field}");
+    assert!(import(&body(json!([value]))).is_err());
   }
   for (field, value) in [
     ("children", json!([])),
@@ -162,7 +163,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
   ] {
     let mut image = image();
     image[field] = value;
-    assert!(import(&body(json!([image]))).is_err(), "{image}");
+    assert!(import(&body(json!([image]))).is_err());
   }
   for width in [
     "0em", "00.000px", ".5px", "1.px", "100000px", "0.0001em",
@@ -170,10 +171,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
   ] {
     let mut image = image();
     image["thumbnail"] = json!({"width":width});
-    assert!(
-      import(&body(json!([image]))).is_err(),
-      "{width:?}"
-    );
+    assert!(import(&body(json!([image]))).is_err());
   }
   let mut edge = image();
   edge["alt"] = json!("森".repeat(30));
@@ -188,8 +186,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
   {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
-        .is_ok(),
-      "{parent}"
+        .is_ok()
     );
   }
   for parent in [
@@ -202,8 +199,7 @@ fn validates_leaf_shape_versions_and_field_limits() {
   ] {
     assert!(
       Document::validate_edit_child(Some(parent), &image())
-        .is_err(),
-      "{parent}"
+        .is_err()
     );
   }
   assert!(
@@ -277,8 +273,7 @@ fn inline_images_share_wire_attributes_and_require_direct_inline_parents()
   ] {
     assert!(
       Document::validate_edit_child(Some(parent), &inline)
-        .is_err(),
-      "{parent}"
+        .is_err()
     );
   }
   assert!(
@@ -288,15 +283,13 @@ fn inline_images_share_wire_attributes_and_require_direct_inline_parents()
   let reject = |value: Value| {
     assert!(
       serde_json::from_value::<Document>(value.clone())
-        .is_err(),
-      "{value}"
+        .is_err()
     );
     assert!(
       decode_named::<Document>(
         &rmp_serde::to_vec_named(&value).unwrap()
       )
-      .is_err(),
-      "{value}"
+      .is_err()
     );
   };
   for (field, bad) in [
@@ -358,8 +351,7 @@ fn inline_images_share_wire_attributes_and_require_direct_inline_parents()
         Some("paragraph"),
         &container
       )
-      .is_err(),
-      "{kind}"
+      .is_err()
     );
     *children = json!([container]);
     reject(value);
@@ -419,17 +411,14 @@ fn indexes_image_text_and_exports_keyed_subtrees_without_asset_urls()
       export(part, value, "html"),
       comrak::markdown_to_html(&markdown, &options),
     ] {
-      assert!(html.contains("月影 &lt;figure&gt;"), "{html}");
-      assert!(
-        html.contains("冬毛 &amp; [記録](other)"),
-        "{html}"
-      );
-      assert!(html.contains("生息地"), "{html}");
+      assert!(html.contains("月影 &lt;figure&gt;"));
+      assert!(html.contains("冬毛 &amp; [記録](other)"));
+      assert!(html.contains("生息地"));
       for hidden in [IMAGE, "/api/v1/images", "<img", "href="] {
-        assert!(!html.contains(hidden), "{html}");
+        assert!(!html.contains(hidden));
       }
     }
-    assert!(!markdown.contains(IMAGE), "{markdown}");
+    assert!(!markdown.contains(IMAGE));
   }
   assert!(
     export("node", &subtree, "html").contains("<figcaption>")

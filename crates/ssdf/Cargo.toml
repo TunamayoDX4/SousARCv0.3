@@ -43,4 +43,5 @@ sousarc-search = { path = "../search" }
 wasm-bindgen = "=0.2.129"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 serde_json.workspace = true

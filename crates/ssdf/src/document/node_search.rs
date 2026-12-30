@@ -333,6 +333,7 @@ impl Block {
 mod tests {
   use super::*;
   use serde_json::json;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn images_split_text_and_keep_node_keys_and_ruby_offsets() {

@@ -257,6 +257,7 @@ pub(crate) fn rank_context(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn equal_products_choose_fewer_edges_and_propagate_that_distance()

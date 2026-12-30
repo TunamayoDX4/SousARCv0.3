@@ -8,6 +8,7 @@ use sousarc_log_reader::{
   Grant, LogFile, Mode, Query, Reader, Source,
 };
 use sousarc_logging::{writer::Writer, *};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::{DirBuilderExt, MetadataExt},

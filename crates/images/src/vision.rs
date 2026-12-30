@@ -124,6 +124,7 @@ mod tests {
     Frame, ImageFormat, Rgba, RgbaImage,
     codecs::gif::GifEncoder,
   };
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::io::Cursor;
 
   fn png(image: &DynamicImage) -> Vec<u8> {

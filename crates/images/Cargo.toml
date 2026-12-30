@@ -23,6 +23,7 @@ blake3 = "1"
 thiserror = "2"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }

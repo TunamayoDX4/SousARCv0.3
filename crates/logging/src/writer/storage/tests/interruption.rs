@@ -1,5 +1,6 @@
 //! Leave the actual file at a write boundary without running destructors.
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::process::Command;
 
 const CHILD: &str = "SOUSARC_WRITER_INTERRUPTION_FIXTURE";

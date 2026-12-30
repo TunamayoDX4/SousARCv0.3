@@ -3,6 +3,7 @@ use crate::crypto::token;
 use sousarc_model::external::{
   ExternalAccess, GrantTarget, TargetKind,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const MANAGEMENT: &str = "/api-tokens";
 const REST: &str = "/api/v1/external";
@@ -1469,6 +1470,7 @@ mod audited {
     AuditFixture, FaultStore, operation, verified,
   };
   use sousarc_logging::{Code, Operation, Outcome, Stage};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::sync::atomic::Ordering::SeqCst;
 
   async fn setup()
@@ -1665,7 +1667,7 @@ mod audited {
       .post(MANAGEMENT, create("lost"))
       .await
       .error(503, "unavailable");
-    assert_eq!(db.commits.load(SeqCst), 1);
+    assert!(db.commits.load(SeqCst) == 1);
     assert_eq!(
       db.scan("auth/personal/grants/").await.unwrap().len(),
       1

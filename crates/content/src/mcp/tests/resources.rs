@@ -1,6 +1,7 @@
 use super::*;
 use axum::{Router, body::to_bytes};
 use sousarc_mcp::{SUPPORTED_VERSIONS, VERSION_HEADER};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::sync::{
   Arc,
   atomic::{AtomicUsize, Ordering::SeqCst},

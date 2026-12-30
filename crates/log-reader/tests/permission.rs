@@ -143,7 +143,7 @@ fn same_revision_replacement_purges_results() {
     Mode::Follow,
   )
   .unwrap();
-  assert_eq!(reader.scan().unwrap().matches, 1);
+  assert!(reader.scan().unwrap().matches == 1);
   fs::rename(install(root, "next", POLICY), policy).unwrap();
   assert!(matches!(reader.page(0, 1), Err(Error::Revoked)));
   assert!(matches!(reader.scan(), Err(Error::Revoked)));

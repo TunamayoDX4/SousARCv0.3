@@ -196,7 +196,7 @@ fn cli_uses_only_fixed_help_and_diagnostics() {
       .args(args)
       .output()
       .unwrap();
-    assert_eq!(output.status.code(), Some(expected));
+    assert!(output.status.code() == Some(expected));
     assert_eq!(output.stdout.is_empty(), expected != 0);
     assert_eq!(output.stderr.is_empty(), expected == 0);
     for stream in [&output.stdout, &output.stderr] {

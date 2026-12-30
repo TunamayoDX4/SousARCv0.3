@@ -2,6 +2,7 @@ use super::*;
 use axum::{Extension, extract::Path, routing::get};
 use sousarc_auth::AuthConfig;
 use sousarc_store::{Batch, SharedStore};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   sync::{
     Arc,
@@ -503,7 +504,7 @@ async fn rpc_lifecycle_shapes_and_scope_errors() {
   ] {
     let reply =
       body(send(&app, mcp_post(&token), input).await).await;
-    assert_eq!(reply["error"]["code"], code, "{input}");
+    assert_eq!(reply["error"]["code"], code);
   }
 
   let unsupported_header =

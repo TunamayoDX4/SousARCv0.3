@@ -7,6 +7,7 @@ use serde::Serialize;
 use sousarc_model::{
   CreatePage, EditSnapshot, SaveReceipt, UpdateDocument,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 pub(super) fn writer_app(
   store: &SharedStore,

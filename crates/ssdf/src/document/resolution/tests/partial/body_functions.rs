@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn manuscript(children: Vec<Value>) -> Arc<Document> {
   Arc::new(
@@ -108,7 +109,7 @@ fn search_uses_regions_but_diagnostics_identify_individual_outputs()
       .unwrap()
       .markdown,
   ] {
-    assert!(markdown.contains("開始24末尾"), "{markdown}");
+    assert!(markdown.contains("開始24末尾"));
     assert!(
       markdown.contains("成功") && markdown.contains("25")
     );
@@ -187,20 +188,17 @@ fn copied_regions_use_the_original_tables_and_keep_the_outer_site()
         && f.cell == key(7)
     ));
     for term in ["16", "15", "独立"] {
-      assert!(
-        hits.iter().any(|h| h.is_reference
-          && h.key == key(site)
-          && h.anchor == key(0)
-          && h.text.contains(term)),
-        "{site}: {term}"
-      );
+      assert!(hits.iter().any(|h| h.is_reference
+        && h.key == key(site)
+        && h.anchor == key(0)
+        && h.text.contains(term)));
     }
   }
   assert!(
     !hits.iter().any(|h| h.text.contains("計算できません"))
   );
   let md = view.markdown(&Value::Null).unwrap();
-  assert_eq!(md.matches("開始16末尾").count(), 3, "{md}");
+  assert_eq!(md.matches("開始16末尾").count(), 3);
 }
 
 #[test]
@@ -282,11 +280,7 @@ fn list_and_inline_copies_keep_remote_image_origins_ruby_and_distinct_keys()
     ),
   );
   let view = reader.finish().unwrap();
-  assert!(
-    view.diagnostics.is_empty(),
-    "{:?}",
-    view.diagnostics
-  );
+  assert!(view.diagnostics.is_empty());
   let annotation =
     view.annotated(AnnotatedOptions::default()).unwrap();
   assert_eq!(annotation.images.len(), 6);
@@ -353,11 +347,7 @@ fn ordinary_cells_can_read_a_body_range_and_detect_the_return_path()
         && f.issue == Issue::Cycle));
       assert!(!hits.iter().any(|h| h.is_reference));
     } else {
-      assert!(
-        view.diagnostics.is_empty(),
-        "{:?}",
-        view.diagnostics
-      );
+      assert!(view.diagnostics.is_empty());
       assert!(hits.iter().any(|h| h.key == key(15)
         && h.text == "15"
         && h.is_reference));

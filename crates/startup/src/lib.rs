@@ -279,8 +279,8 @@ mod tests {
     .with_config(Path::new("private-root/private.toml"))
     .with_position(3, 10)
     .with_note("private-note");
-    assert_eq!(error.code(), Code::StartupInvalid);
-    assert_eq!(program_label("private-program"), "SousARC");
+    assert!(error.code() == Code::StartupInvalid);
+    assert!(program_label("private-program") == "SousARC");
     assert!(
       error.to_string()
         == "工程　起動
@@ -317,7 +317,7 @@ mod tests {
       "192.0.2.7:12678".parse().unwrap(),
       &io,
     );
-    assert_eq!(error.code(), Code::StartupAddressInUse);
+    assert!(error.code() == Code::StartupAddressInUse);
     let text = error.to_string();
     assert!(text.contains("工程　HTTPS 待受"));
     assert!(text.contains("設定項目　authority.listen"));

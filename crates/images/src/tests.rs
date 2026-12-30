@@ -6,6 +6,10 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sousarc_model::{User, external::images::ImageVariant};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use tower::ServiceExt;
 
 #[derive(Default)]

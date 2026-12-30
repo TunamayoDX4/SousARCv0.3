@@ -1,3 +1,4 @@
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 #[path = "management_tests.rs"]
 mod management_tests;
 
@@ -1697,6 +1698,7 @@ mod audited {
     AuditFixture, FaultStore, operation, verified,
   };
   use sousarc_logging::{Code, Outcome, Relation, Stage};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::sync::atomic::Ordering::SeqCst;
 
   #[tokio::test]

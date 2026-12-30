@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 #[path = "external/tests.rs"]
 mod external_tests;
 use crate::{
@@ -2292,8 +2293,7 @@ fn static_email_normalization_matches_runtime_address_parser() {
     };
     assert_eq!(
       sousarc_config::normalize_email(input),
-      expected,
-      "{input:?}"
+      expected
     );
   }
 }
@@ -2305,6 +2305,7 @@ mod audited {
     AuditFixture, operation, verified,
   };
   use sousarc_logging::{Code, Operation, Outcome, Stage};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[tokio::test]
   async fn registration_login_reauth_and_verified_recovery_share_the_account_only()
@@ -2451,7 +2452,7 @@ mod audited {
     for r in rows.iter().filter(|r| {
       r.operation.is_some_and(Operation::is_recovery_entry)
     }) {
-      assert_eq!(r.outcome, Some(Outcome::Unknown));
+      assert!(r.outcome == Some(Outcome::Unknown));
       assert!(
         r.code.is_none()
           && r.duration_ms.is_none()
@@ -2504,7 +2505,7 @@ mod audited {
     assert!(denied[0].outcome == Some(Outcome::Denied));
     let logout = operation(&rows, Operation::Logout);
     assert_eq!(logout.len(), 1);
-    assert_eq!(logout[0].stage, Some(Stage::Unchanged));
+    assert!(logout[0].stage == Some(Stage::Unchanged));
     assert!(logout[0].actor_hash.is_none());
     fixture.check_private(&["synthetic_private_proof"]);
   }

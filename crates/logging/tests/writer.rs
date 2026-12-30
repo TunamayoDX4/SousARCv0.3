@@ -4,6 +4,7 @@ use sousarc_logging::{
   writer::{Destination, Writer},
   *,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   io::Read,

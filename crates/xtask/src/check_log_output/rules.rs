@@ -109,6 +109,15 @@ pub fn sink(path: &str) -> Option<&'static str> {
 
 /// マクロの追加は名前と用途のレビューを要求する。外部の同名マクロを許可しない。
 pub fn macro_rule(path: &str) -> Option<&'static str> {
+  // These two test macros only compare borrowed operands. Their
+  // definitions are pinned, like all macro_rules!, in approved.tsv.
+  if matches!(
+    path,
+    "sousarc_test_assertions::assert_eq_redacted"
+      | "sousarc_test_assertions::assert_ne_redacted"
+  ) {
+    return None;
+  }
   let short = path
     .strip_prefix("std::")
     .or_else(|| path.strip_prefix("core::"))

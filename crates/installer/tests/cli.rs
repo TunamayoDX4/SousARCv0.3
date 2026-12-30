@@ -30,7 +30,7 @@ fn parse_and_operation_failures_are_fixed_and_help_is_separate()
       .args(args)
       .output()
       .unwrap();
-    assert_eq!(output.status.code(), Some(status));
+    assert!(output.status.code() == Some(status));
     assert!(output.stdout.is_empty());
     let text = String::from_utf8_lossy(&output.stderr);
     assert!(

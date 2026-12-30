@@ -144,7 +144,7 @@ mod tests {
           _ => panic!("expected deploy or update"),
         };
       assert!(options.from.is_none());
-      assert_eq!(options.sha256.as_deref(), Some("abc"));
+      assert!(options.sha256.as_deref() == Some("abc"));
     }
   }
 }

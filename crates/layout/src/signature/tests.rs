@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::Result;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::fs;
 
 fn write(path: &Path, bytes: &[u8]) -> Result<()> {

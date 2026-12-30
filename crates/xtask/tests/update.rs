@@ -1,5 +1,9 @@
 #![cfg(unix)]
 
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 mod support;
 
 use sha2::{Digest, Sha256};
@@ -582,11 +586,7 @@ fn extracted_archives_supply_offline_install_and_selective_update()
       .args(["--dest", "app"])
       .output()
       .unwrap();
-    assert_eq!(
-      output.status.success(),
-      expect_success,
-      "command status"
-    );
+    assert_eq!(output.status.success(), expect_success);
   };
   let a = Layout::new(root.join("app"), Role::Authority);
   let c = Layout::new(root.join("app"), Role::Content);

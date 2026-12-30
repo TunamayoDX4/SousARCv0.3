@@ -29,4 +29,5 @@ libc = "0.2"
 nix.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 uuid.workspace = true

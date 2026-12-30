@@ -306,11 +306,11 @@ mod tests {
     health.notice(None, key.1, 1);
     let first = health.issues[&key].last;
     health.notice(None, key.1, 4);
-    assert_eq!(first, health.issues[&key].last);
+    assert!(first == health.issues[&key].last);
     health.issues.get_mut(&key).unwrap().last -=
       Duration::from_secs(60);
     health.notice(None, key.1, 1);
-    assert_eq!(health.issues[&key].count, 6);
+    assert!(health.issues[&key].count == 6);
     assert!(health.issues[&key].last >= first);
     health.recovered(None, key.1);
     assert!(health.issues.is_empty());

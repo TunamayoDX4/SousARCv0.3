@@ -188,9 +188,9 @@ mod tests {
     )
     .unwrap();
     assert_eq!(paths.len(), 1);
-    assert_eq!(
-      paths[&Role::Authority],
-      Path::new("/arbitrary target/authority-server")
+    assert!(
+      paths[&Role::Authority]
+        == Path::new("/arbitrary target/authority-server")
     );
     assert!(server_paths(Vec::new(), &roles).is_err());
   }

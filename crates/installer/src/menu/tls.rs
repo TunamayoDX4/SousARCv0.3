@@ -255,6 +255,7 @@ mod tests {
   use Certificates::{Existing, Generate};
   use KeyCode::{Down, Enter, Esc, Up};
   use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))

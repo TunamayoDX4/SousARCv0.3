@@ -12,6 +12,10 @@ use sousarc_model::{
   MovePageReceipt, PagePlacement, Placement, ReorderEntries,
   SaveReceipt, UpdateDocument,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 struct WorkshopFixture {
   owner: User,
@@ -685,7 +689,7 @@ async fn overlapping_roots_and_invalid_keys_are_rejected_before_any_write()
     (stale_destination, StatusCode::CONFLICT),
   ] {
     let response = f.send(&app, &request).await;
-    assert_eq!(response.status(), status, "{request:?}");
+    assert_eq!(response.status(), status);
     assert!(
       to_bytes(response.into_body(), 0)
         .await

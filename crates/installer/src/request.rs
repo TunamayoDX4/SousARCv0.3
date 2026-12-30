@@ -120,9 +120,8 @@ mod tests {
         )
         .all(|resource| all.selected(resource))
     );
-    assert_eq!(
-      all.selected(Resource::Logs),
-      cfg!(target_os = "linux")
+    assert!(
+      all.selected(Resource::Logs) == cfg!(target_os = "linux")
     );
   }
 }

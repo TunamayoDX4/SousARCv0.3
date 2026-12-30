@@ -184,7 +184,7 @@ mod tests {
       "[authority]\nlisten = \"127.0.0.1:9443\"",
     )
     .unwrap();
-    assert_eq!(config.authority.listen.port(), 9443);
+    assert!(config.authority.listen.port() == 9443);
   }
 
   #[test]

@@ -16,4 +16,5 @@ url = "2"
 email_address = "0.2"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 toml = "0.9"

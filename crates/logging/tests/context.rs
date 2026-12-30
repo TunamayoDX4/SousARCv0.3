@@ -1,5 +1,9 @@
 use http::{HeaderMap, HeaderValue};
 use sousarc_logging::*;
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   collections::HashSet,
   sync::{Arc, Mutex},

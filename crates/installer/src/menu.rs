@@ -684,7 +684,7 @@ fn unsafe_input_cannot_launch_a_menu_task() {
       menu.event(key(KeyCode::Char(ch)));
     }
     assert!(menu.event(key(KeyCode::Enter)).is_none());
-    assert_eq!(menu.page(), page);
+    assert!(menu.page() == page);
     assert!(menu.error.is_some());
     menu.event(Event::Key(KeyEvent::new(
       KeyCode::Char('u'),

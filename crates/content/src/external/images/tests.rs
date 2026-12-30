@@ -1,5 +1,6 @@
 use super::*;
 use axum::{Json, body::Body, http::HeaderMap};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use tower::ServiceExt;
 
 const OWNER: &str = "0193dea2-2bf5-7404-bc1e-d95f336cf09f";
@@ -36,10 +37,7 @@ fn only_canonical_resource_identifiers_are_accepted() {
     ("stored", "stored#123"),
     ("stored", "original"),
   ] {
-    assert!(
-      resource_parts(&uri.replace(from, to)).is_err(),
-      "{to}"
-    );
+    assert!(resource_parts(&uri.replace(from, to)).is_err());
   }
 }
 
@@ -175,8 +173,7 @@ async fn media_reads_validate_grants_versions_and_content() {
   ] {
     assert_eq!(
       rest(&up, &handle, token, query).await.status().as_u16(),
-      status,
-      "{query}"
+      status
     );
   }
   let mut headers = HeaderMap::new();

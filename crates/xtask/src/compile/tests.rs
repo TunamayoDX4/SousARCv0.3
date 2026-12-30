@@ -1,5 +1,6 @@
 use super::*;
 use sousarc_layout::BuildInfo;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::cell::Cell;
 
 fn run(command: &mut Command) -> String {

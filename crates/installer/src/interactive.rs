@@ -245,6 +245,7 @@ mod tests {
   use super::*;
   use crate::config::tables;
   use anyhow::Result;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn answers_follow_the_printed_numbers_after_reordering()

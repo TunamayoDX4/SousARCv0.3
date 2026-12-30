@@ -258,6 +258,7 @@ fn tool_version(value: &str, prefix: &str) -> bool {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::fs;
 
   #[test]

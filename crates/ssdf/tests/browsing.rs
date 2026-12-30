@@ -6,6 +6,10 @@ use sousarc_ssdf::{
     index_text, node, render, section_by_id,
   },
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use uuid::Uuid;
 
 const DOCUMENT_KEY: Uuid =

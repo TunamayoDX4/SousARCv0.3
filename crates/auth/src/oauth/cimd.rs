@@ -567,6 +567,7 @@ async fn decode_response(
 mod tests {
   use super::*;
   use serde_json::{Value, json};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   const ID: &str = "https://apps.example.org/clients/tools";
   const CALLBACK: &str = "http://127.0.0.1:1234/cb";
@@ -602,7 +603,7 @@ mod tests {
       "2001::1",
       "3fff::1",
     ] {
-      assert!(!public(addr.parse().unwrap()), "{addr}");
+      assert!(!public(addr.parse().unwrap()));
     }
     for addr in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
       assert!(public(addr.parse().unwrap()))
@@ -619,7 +620,7 @@ mod tests {
       "https://app.localhost/client",
       "https://example.org/c#fragment",
     ] {
-      assert!(identifier(id).is_err(), "{id}")
+      assert!(identifier(id).is_err())
     }
     let c: Client = serde_json::from_value(metadata()).unwrap();
     assert!(c.validate(ID).is_ok());
@@ -697,11 +698,7 @@ mod tests {
       m["redirect_uris"] = json!([registered]);
       let client: Client = serde_json::from_value(m).unwrap();
       client.validate(ID).unwrap();
-      assert_eq!(
-        client.permits(requested),
-        expected,
-        "{requested}"
-      );
+      assert_eq!(client.permits(requested), expected);
     }
   }
 

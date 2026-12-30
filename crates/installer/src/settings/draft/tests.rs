@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::path::PathBuf;
 
 fn source(role: Role, original: Option<String>) -> Source {
@@ -223,10 +224,7 @@ fn keeps_original_bytes_and_ignored_settings() {
     "smtp_host = 987 # disabled SMTP field",
     "secret = 'example value' # ignored key",
   ] {
-    assert!(
-      result.files[0].text.contains(comment),
-      "missing {comment}"
-    );
+    assert!(result.files[0].text.contains(comment));
   }
 }
 

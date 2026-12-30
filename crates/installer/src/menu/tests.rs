@@ -10,6 +10,7 @@ use ratatui::{
     KeyEvent, KeyModifiers,
   },
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn press(
   menu: &mut Menu,
@@ -21,10 +22,7 @@ fn press(
 
 fn navigate(menu: &mut Menu, codes: &[KeyCode]) {
   for &code in codes {
-    assert!(
-      press(menu, code).is_none(),
-      "unexpected task after {code:?}"
-    );
+    assert!(press(menu, code).is_none());
   }
 }
 
@@ -578,7 +576,7 @@ fn help_includes_nested_arguments_and_handles_narrow_displays()
     "preview",
     "check startup",
   ] {
-    assert!(m.help.contains(flag), "{flag}");
+    assert!(m.help.contains(flag));
   }
   assert!(matches!(
     m.event(Event::Key(KeyEvent::new(

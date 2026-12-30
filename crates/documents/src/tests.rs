@@ -20,6 +20,10 @@ use sousarc_ssdf::{Document, from_mock, pack};
 use sousarc_store::{
   Batch, Record, SharedStore, Store, deadline_expired,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   collections::BTreeMap,
   fmt::Write,
@@ -165,11 +169,7 @@ async fn get(
     req.extensions_mut().insert(user.clone());
   }
   let res = app.clone().oneshot(req).await.unwrap();
-  assert_eq!(
-    res.headers()[header::CACHE_CONTROL],
-    "no-store",
-    "{path}"
-  );
+  assert_eq!(res.headers()[header::CACHE_CONTROL], "no-store");
   res
 }
 
@@ -661,12 +661,7 @@ async fn tag_membership_and_assignment_follow_their_own_scopes()
       .await,
     )
     .await;
-    assert_eq!(
-      entries.iter().collect::<Vec<_>>(),
-      expected,
-      "{}",
-      tag.title
-    );
+    assert_eq!(entries.iter().collect::<Vec<_>>(), expected);
     let collection: CollectionResponse = msgpack(
       get(
         &app,

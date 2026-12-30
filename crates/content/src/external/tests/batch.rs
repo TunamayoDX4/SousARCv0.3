@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const PATH: &str = "/document-exports";
 
@@ -107,8 +108,7 @@ async fn requires_permission_before_selection_and_limits_the_request()
     );
     assert_eq!(
       f.tool("get_documents", input.clone()).await["error"]["code"],
-      -32602,
-      "{input}"
+      -32602
     );
   }
   assert_eq!(f.a.batch.requests.load(SeqCst), 0);
@@ -173,7 +173,7 @@ async fn tree_and_ordered_exports_are_checked_after_formatting()
     )
     .await;
   let result = &mcp["result"];
-  assert_eq!(result["content"][0]["text"], "# Child", "{mcp}");
+  assert_eq!(result["content"][0]["text"], "# Child");
   assert_eq!(result["content"][1]["text"], "# Parent");
   let doc0 = &result["structuredContent"]["documents"][0];
   assert!(doc0.get("markdown").is_none());

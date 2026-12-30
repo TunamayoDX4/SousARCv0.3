@@ -1,5 +1,9 @@
 use super::*;
 use serde_json::{Value, json};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 fn example() -> Value {
   serde_json::from_str(include_str!(
@@ -94,8 +98,8 @@ fn same_snapshot_for_web_and_server() {
   assert!(views["Q000000005A"].get("document").is_none());
   let resolved = resolve(&input);
   let md = resolved.markdown(&json!({})).unwrap();
-  assert_eq!(md.matches("隊長は青葉").count(), 2, "{md}");
-  assert_eq!(md.matches("設定資料").count(), 1, "{md}");
+  assert_eq!(md.matches("隊長は青葉").count(), 2);
+  assert_eq!(md.matches("設定資料").count(), 1);
   assert!(md.contains("参照先を利用できません"));
   assert!(!md.contains(&id(3).to_string()));
   assert_eq!(resolved.sources.len(), 4);
@@ -263,12 +267,12 @@ fn a_v11_import_uses_the_v12_sources_own_private_input_table() {
   let view = reader.finish().unwrap();
   assert!(view.diagnostics.is_empty());
   let md = view.markdown(&json!({})).unwrap();
-  assert!(md.contains(">72<") && md.contains(">24<"), "{md}");
+  assert!(md.contains(">72<") && md.contains(">24<"));
   assert!(!md.contains("lookup_") && !md.contains("sum("));
-  assert_eq!(md.matches("Beryl</").count(), 1, "{md}");
+  assert_eq!(md.matches("Beryl</").count(), 1);
   let nodes = view.searchable_nodes();
   for text in ["72", "24", "97", "未登録"] {
-    assert!(nodes.iter().any(|n| n.text == text), "{text}");
+    assert!(nodes.iter().any(|n| n.text == text));
   }
 }
 
@@ -310,7 +314,7 @@ fn preserve_rich_formula_images_from_the_original_table_and_rekey_each_copy()
     );
   }
   let md = view.markdown(&json!({})).unwrap();
-  assert_eq!(md.matches(">51<").count(), 2, "{md}");
+  assert_eq!(md.matches(">51<").count(), 2);
   assert!(!md.contains("cell_ref("));
   assert_eq!(view.diagnostics.len(), 2);
   let nodes = view.searchable_nodes();
@@ -587,7 +591,7 @@ fn snippets_filter_original_paths_before_fetching_and_keep_sections_separate()
   assert!(reader.needed().is_empty());
   let view = reader.finish().unwrap();
   let md = view.markdown(&Value::Null).unwrap();
-  assert!(md.contains("AB CD…"), "{md}");
+  assert!(md.contains("AB CD…"));
   assert!(md.contains("出典"));
   assert!(!md.contains("見出し11"));
   assert!(
@@ -755,11 +759,8 @@ fn excerpt_stops_before_hidden_dependencies_and_uses_one_line_for_a_short_previe
   // One and two lines of content, plus one attribution apiece.
   assert_eq!(children.len(), 5);
   let md = view.markdown(&Value::Null).unwrap();
-  assert_eq!(md.matches("…").count(), 2, "{md}");
-  assert!(
-    md.contains("見出し0…") && md.contains("甲乙…"),
-    "{md}"
-  );
+  assert_eq!(md.matches("…").count(), 2);
+  assert!(md.contains("見出し0…") && md.contains("甲乙…"));
   assert_eq!(md.matches("出典").count(), 2);
   assert!(!md.contains("丙丁"));
 }
@@ -785,8 +786,8 @@ fn an_omitted_paragraph_marks_its_own_section_and_not_the_next_one()
   );
   let md =
     reader.finish().unwrap().markdown(&Value::Null).unwrap();
-  assert!(md.contains("甲乙…") && md.contains("末尾"), "{md}");
-  assert_eq!(md.matches('…').count(), 1, "{md}");
+  assert!(md.contains("甲乙…") && md.contains("末尾"));
+  assert_eq!(md.matches('…').count(), 1);
 }
 
 #[test]
@@ -835,8 +836,7 @@ fn excerpt_table_limits_preserve_a_header_and_clip_cells_and_coordinates()
   assert!(
     md.contains(">4-7")
       && !md.contains(">5-0")
-      && !md.contains(">0-8"),
-    "{md}"
+      && !md.contains(">0-8")
   );
 }
 
@@ -912,7 +912,7 @@ fn a_headings_snippet_can_read_an_active_root_but_recursion_cannot()
   let blocks = &web.results[&key(1)].blocks;
   let result = session.finish().unwrap();
   let text = serde_json::to_string(blocks).unwrap();
-  assert!(text.contains("出典　文書2"), "{text}");
+  assert!(text.contains("出典　文書2"));
   assert_eq!(text.matches(Issue::Cycle.message()).count(), 1);
   assert_eq!(
     result.diagnostics,
@@ -995,23 +995,15 @@ fn keyed_indexes_and_excerpts_pay_once_and_leave_room_for_a_small_sibling()
       .previews()
       .unwrap();
     for n in [1, 2, 4] {
-      assert_eq!(views[&key(n)].issue, None, "{kind} {n}");
+      assert_eq!(views[&key(n)].issue, None);
     }
-    assert_eq!(
-      views[&key(3)].issue,
-      Some(Issue::Limit),
-      "{kind}"
-    );
+    assert_eq!(views[&key(3)].issue, Some(Issue::Limit));
     let tight = project::Render::new(&session)
       .with_budget(bytes(1) - 1)
       .previews()
       .unwrap();
-    assert_eq!(
-      tight[&key(1)].issue,
-      Some(Issue::Limit),
-      "{kind}"
-    );
-    assert_eq!(tight[&key(4)].issue, None, "{kind}");
+    assert_eq!(tight[&key(1)].issue, Some(Issue::Limit));
+    assert_eq!(tight[&key(4)].issue, None);
   }
 }
 

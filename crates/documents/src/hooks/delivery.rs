@@ -416,6 +416,7 @@ mod tests {
   use super::*;
   use crate::hooks::DocumentHooks;
   use crate::hooks::tests::{Memory, contract};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::sync::Arc;
 
   #[tokio::test]

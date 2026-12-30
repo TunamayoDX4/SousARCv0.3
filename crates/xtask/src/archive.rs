@@ -190,6 +190,7 @@ mod tests {
   use flate2::read::GzDecoder;
   use sousarc_installer::distribution::Target;
   use sousarc_layout::BuildInfo;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{collections::BTreeMap, io::Read};
 
   #[test]

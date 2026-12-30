@@ -47,10 +47,7 @@ fn http_endpoints_require_loopback_hosts() {
     "http://[::1]:9000",
     "http://localhost:9000/s3",
   ] {
-    assert!(
-      sousarc_config::s3_endpoint(endpoint).unwrap(),
-      "{endpoint}"
-    );
+    assert!(sousarc_config::s3_endpoint(endpoint).unwrap());
   }
   assert!(
     !sousarc_config::s3_endpoint("https://s3.example.com")
@@ -70,10 +67,7 @@ fn http_endpoints_require_loopback_hosts() {
     "file:///tmp/images",
     "s3.example.com",
   ] {
-    assert!(
-      sousarc_config::s3_endpoint(endpoint).is_err(),
-      "{endpoint}"
-    );
+    assert!(sousarc_config::s3_endpoint(endpoint).is_err());
   }
 }
 
@@ -94,7 +88,7 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
   let path = images_root
     .join(owner.to_string())
     .join(key.to_string());
-  assert_eq!(std::fs::read(&path).unwrap(), original);
+  assert!(std::fs::read(&path).unwrap() == original);
   store.delete(other, key).await.unwrap();
   assert!(store.get(other, key, None, false).await.is_err());
   store
@@ -112,9 +106,8 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
 
   let store = Storage::open(&config, &images_root).unwrap();
   let body = store.get(owner, key, None, false).await.unwrap();
-  assert_eq!(
-    to_bytes(body, original.len()).await.unwrap(),
-    original
+  assert!(
+    to_bytes(body, original.len()).await.unwrap() == original
   );
   store.delete(owner, key).await.unwrap();
   store.delete(owner, key).await.unwrap();
@@ -146,5 +139,5 @@ async fn concurrent_filesystem_puts_have_one_winner() {
   )
   .await
   .unwrap();
-  assert_eq!(stored, if a.is_ok() { first } else { second });
+  assert!(stored == (if a.is_ok() { first } else { second }));
 }

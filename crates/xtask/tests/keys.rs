@@ -1,5 +1,6 @@
 #![cfg(unix)]
 
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 mod support;
 
 use sousarc_layout::{Layout, Role};

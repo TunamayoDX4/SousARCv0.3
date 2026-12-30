@@ -1,4 +1,5 @@
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const DUPLICATE: &str = "検索に一致する位置が複数あります";
 const MISSING: &str = "検索に一致するセルがありません";
@@ -56,11 +57,7 @@ fn hundreds_of_exact_and_prefix_queries_share_one_scan() {
   let values = evaluate(rows);
   assert_eq!(values.len(), 900);
   for (i, value) in values.iter().enumerate() {
-    assert_eq!(
-      value["text"],
-      (449 - i / 2).to_string(),
-      "{value}"
-    );
+    assert_eq!(value["text"], (449 - i / 2).to_string());
   }
 }
 
@@ -138,8 +135,7 @@ fn splitting_edges_keeps_hits_and_distinct_terminals() {
   ]) {
     assert_eq!(
       value.get("message").unwrap_or(&value["text"]),
-      expected,
-      "{value}"
+      expected
     );
   }
 }
@@ -291,7 +287,7 @@ fn cached_depth_is_checked_at_first_second_or_end_as_needed() {
   assert_eq!(v[2]["text"], "x");
   assert_eq!(v[3]["message"], DUPLICATE);
   for value in &v[4..8] {
-    assert_eq!(value["message"], DEPTH, "{value}");
+    assert_eq!(value["message"], DEPTH);
   }
   // A caller one level shallower can consume the entire line.
   assert_eq!(v[10]["text"], "only");
@@ -382,7 +378,7 @@ fn failed_search_retains_dependency_depth_when_reused() {
     let mut data = vec![text("x"); 16];
     data.push(formula("1/0"));
     let results = evaluate(vec![cells, data]);
-    assert_eq!(results[1]["message"], DEPTH, "warm={warm}");
+    assert_eq!(results[1]["message"], DEPTH);
     assert_eq!(results[2]["message"], "0 で割れません");
   }
 }

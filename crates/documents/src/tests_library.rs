@@ -7,6 +7,10 @@ use serde_json::Value;
 use sousarc_model::{
   CreatePage, EditSnapshot, LibraryResult, SaveReceipt,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 const COMMAND: &str = "/library/command";
 
@@ -16,7 +20,7 @@ async fn run(
   input: Value,
 ) -> LibraryResult {
   let response = post(app, COMMAND, Some(user), &input).await;
-  assert_eq!(response.status(), StatusCode::OK, "{input}");
+  assert_eq!(response.status(), StatusCode::OK);
   msgpack(response).await
 }
 
@@ -230,11 +234,7 @@ async fn create_checks_namespaces_receipts_and_clicked_targets()
       StatusCode::NOT_FOUND,
     ),
   ] {
-    assert_eq!(
-      status(&app, &owner, &input).await,
-      code,
-      "{input}"
-    );
+    assert_eq!(status(&app, &owner, &input).await, code);
   }
   for invalid in [
     foreign_target,
@@ -255,8 +255,7 @@ async fn create_checks_namespaces_receipts_and_clicked_targets()
         &json!({"action":"check_paste","target":invalid})
       )
       .await
-      .is_client_error(),
-      "{invalid}"
+      .is_client_error()
     );
   }
   assert_eq!(before, store.scan("").await.unwrap());
@@ -361,7 +360,7 @@ async fn separate_deletion_marks_hide_every_legacy_route_and_survive_reopen()
     format!("/documents/{}",money.key),format!("/documents/{}/edit",money.key),
     format!("/document-header?key={}",money.key),format!("/tags/{}/documents",tag.key),
     "/document-header?path=owner/sousarc/sprites-ideas/sprites-culture/sprites-money".into(),
-  ] { assert_eq!(get(&app,&path,Some(&owner)).await.status(),StatusCode::NOT_FOUND,"{path}"); }
+  ] { assert_eq!(get(&app,&path,Some(&owner)).await.status(),StatusCode::NOT_FOUND); }
   assert_eq!(post(&app,&format!("/documents/{}/edit",money.key),Some(&owner),&json!({"title":"not saved","base_revision":"0","request_id":"hidden"})).await.status(),StatusCode::NOT_FOUND);
   assert_eq!(
     post(&app, "/pages", Some(&owner), &conflicting)

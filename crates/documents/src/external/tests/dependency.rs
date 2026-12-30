@@ -1,5 +1,6 @@
 use super::*;
 use sousarc_ssdf::resolution::MAX_BYTES as BUDGET;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 async fn path(
   app: &Router,

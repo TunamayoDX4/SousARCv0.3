@@ -436,9 +436,9 @@ touch "$out/lindera_wasm.js" "$out/lindera_wasm.d.ts" "$out/lindera_wasm_bg.wasm
       npm.args(["-ec", fake_npm, "npm"]);
       build_wasm_with(workspace, release, &out, wasm, npm)
         .unwrap();
-      assert_eq!(
-        fs::read_to_string(out.join("ssdf/ssdf.js")).unwrap(),
-        expected
+      assert!(
+        fs::read_to_string(out.join("ssdf/ssdf.js")).unwrap()
+          == expected
       );
       assert!(out.join("lindera/LICENSE").is_file());
       assert!(out.join("lindera/opfs.js").is_file());

@@ -25,7 +25,7 @@ fn cli_never_repeats_argv_runtime_or_db_secrets() {
       .env("RUST_BACKTRACE", "full")
       .output()
       .unwrap();
-    assert_eq!(output.status.code(), Some(expected));
+    assert!(output.status.code() == Some(expected));
     assert_eq!(output.stderr.is_empty(), expected == 0);
     assert_eq!(output.stdout.is_empty(), expected != 0);
     for bytes in [output.stdout, output.stderr] {

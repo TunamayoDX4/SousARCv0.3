@@ -47,7 +47,7 @@ fn real_dictionaries_preserve_utf8_offsets_and_morphology() {
     }
     let verb =
       tokens.iter().find(|t| t.surface == "走っ").unwrap();
-    assert_eq!((verb.start, verb.end), (11, 17));
+    assert!((verb.start, verb.end) == (11, 17));
     assert!(verb.base_form.as_deref() == Some("走る"));
     assert!(verb.reading.as_deref() == Some("ハシッ"));
     assert!(verb.part_of_speech.as_deref() == Some("動詞"));

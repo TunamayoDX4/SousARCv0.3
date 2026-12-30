@@ -1,5 +1,6 @@
 use super::*;
 use crate::external::Selection;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::num::NonZeroUsize;
 
 fn session(

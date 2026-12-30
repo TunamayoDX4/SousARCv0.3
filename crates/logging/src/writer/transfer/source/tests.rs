@@ -4,6 +4,7 @@ use crate::{
   Category, Event, Level, Operation, Outcome, writer::Writer,
 };
 use sousarc_log_reader::Permission;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration,
 };

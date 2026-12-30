@@ -2,6 +2,7 @@ use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use sousarc_webauthn::*;
 use webauthn_authenticator_rs::{
   WebauthnAuthenticator, softpasskey::SoftPasskey,

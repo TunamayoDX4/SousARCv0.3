@@ -6,6 +6,7 @@ use ratatui::{
   crossterm::event::KeyModifiers,
 };
 use sousarc_layout::Role;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::path::PathBuf;
 
 #[derive(Default)]

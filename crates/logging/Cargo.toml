@@ -45,4 +45,5 @@ windows-sys = { version = "0.61", features = [
 ] }
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"

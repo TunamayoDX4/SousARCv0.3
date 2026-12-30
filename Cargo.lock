@@ -3894,6 +3894,7 @@ dependencies = [
  "sousarc-postgres",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sousarc-webauthn",
  "subtle",
  "tempfile",
@@ -3933,6 +3934,7 @@ dependencies = [
  "sousarc-postgres",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "tempfile",
  "time",
@@ -3956,6 +3958,7 @@ dependencies = [
  "sousarc-log-schema",
  "sousarc-model",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "toml",
  "url",
@@ -3991,6 +3994,7 @@ dependencies = [
  "sousarc-ssdf",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "tempfile",
  "tokio",
@@ -4015,6 +4019,7 @@ dependencies = [
  "similar",
  "sousarc-model",
  "sousarc-ssdf",
+ "sousarc-test-assertions",
  "tempfile",
  "uuid",
  "zstd",
@@ -4044,6 +4049,7 @@ dependencies = [
  "sousarc-search",
  "sousarc-ssdf",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "tempfile",
  "tokio",
@@ -4064,6 +4070,7 @@ dependencies = [
  "sousarc-logging",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "tempfile",
  "tokio",
 ]
@@ -4088,6 +4095,7 @@ dependencies = [
  "sousarc-postgres",
  "sousarc-ssdf",
  "sousarc-store",
+ "sousarc-test-assertions",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -4114,6 +4122,7 @@ dependencies = [
  "sousarc-model",
  "sousarc-ssdf",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "tempfile",
  "toml",
@@ -4136,6 +4145,7 @@ dependencies = [
  "sha2 0.10.9",
  "sousarc-log-schema",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "tempfile",
  "time",
 ]
@@ -4176,6 +4186,7 @@ dependencies = [
  "sousarc-logging",
  "sousarc-postgres",
  "sousarc-store",
+ "sousarc-test-assertions",
  "syn 2.0.119",
  "tempfile",
  "tokio",
@@ -4192,6 +4203,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-log-schema",
+ "sousarc-test-assertions",
  "tempfile",
  "time",
 ]
@@ -4202,6 +4214,7 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sousarc-test-assertions",
  "time",
 ]
 
@@ -4222,6 +4235,7 @@ dependencies = [
  "sousarc-log-reader",
  "sousarc-log-schema",
  "sousarc-store",
+ "sousarc-test-assertions",
  "subtle",
  "tempfile",
  "time",
@@ -4245,6 +4259,7 @@ dependencies = [
  "signal-hook",
  "sousarc-log-reader",
  "sousarc-log-schema",
+ "sousarc-test-assertions",
  "tempfile",
  "time",
  "tui-input",
@@ -4261,6 +4276,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-logging",
+ "sousarc-test-assertions",
  "tokio",
 ]
 
@@ -4281,6 +4297,7 @@ dependencies = [
  "sousarc-logging",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sqlx",
  "tokio",
 ]
@@ -4294,6 +4311,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-model",
+ "sousarc-test-assertions",
  "unicode-normalization",
  "uuid",
 ]
@@ -4315,6 +4333,7 @@ dependencies = [
  "sha2 0.10.9",
  "sousarc-model",
  "sousarc-search",
+ "sousarc-test-assertions",
  "unicode-normalization",
  "unicode-segmentation",
  "unicode-width",
@@ -4338,6 +4357,7 @@ dependencies = [
  "sousarc-ssdf",
  "sousarc-startup",
  "sousarc-store",
+ "sousarc-test-assertions",
  "sousarc-transport",
  "tempfile",
  "tokio",
@@ -4363,6 +4383,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-test-assertions"
+version = "0.3.0"
+
+[[package]]
 name = "sousarc-transport"
 version = "0.3.0"
 dependencies = [
@@ -4377,6 +4401,7 @@ dependencies = [
  "serde_path_to_error",
  "sousarc-logging",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "tempfile",
  "tokio",
  "tokio-rustls",
@@ -4394,6 +4419,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "tokio",
  "tower",
  "tower-http",
@@ -5748,6 +5774,7 @@ dependencies = [
  "sousarc-model",
  "sousarc-ssdf",
  "sousarc-startup",
+ "sousarc-test-assertions",
  "syn 2.0.119",
  "tar",
  "tempfile",

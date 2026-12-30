@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 mod body_functions;
 mod inputs;
@@ -69,7 +70,7 @@ fn selection_matches_in_native_and_web_and_stale_text_disappears()
   );
   let view = read(document.clone(), other.clone());
   let md = view.markdown(&json!({})).unwrap();
-  assert!(md.contains("開始👨‍👩‍👦風末尾"), "{md}");
+  assert!(md.contains("開始👨‍👩‍👦風末尾"));
   let hits = view.searchable_nodes();
   assert_eq!(hits.iter().filter(|n| n.is_reference).count(), 1);
   assert!(hits.iter().any(|n| n.is_reference
@@ -132,14 +133,10 @@ fn row_rectangle_and_row_snippet_use_the_original_formula_context()
     ),
   ]);
   let view = read(root, Arc::new(other));
-  assert!(
-    view.diagnostics.is_empty(),
-    "{:?}",
-    view.diagnostics
-  );
+  assert!(view.diagnostics.is_empty());
   let md = view.markdown(&json!({})).unwrap();
-  assert_eq!(md.matches(">72<").count(), 3, "{md}");
-  assert_eq!(md.matches(">21<").count(), 2, "{md}");
+  assert_eq!(md.matches(">72<").count(), 3);
+  assert_eq!(md.matches(">21<").count(), 2);
   assert!(!md.contains("Beryl") && !md.contains("未登録"));
   let hits = view.searchable_nodes();
   for n in 1..=3 {
@@ -230,11 +227,7 @@ fn refreshed_inline_cell_is_shared_with_dependent_formulas() {
     [("24", "72", "73"), ("25", "73", "74")]
   {
     let view = read(document.clone(), total(age));
-    assert!(
-      view.diagnostics.is_empty(),
-      "{:?}",
-      view.diagnostics
-    );
+    assert!(view.diagnostics.is_empty());
     let hits = view.searchable_nodes();
     assert!(hits.iter().any(|n| n.key == key(13)
       && n.text == result
@@ -279,9 +272,7 @@ fn remote_formula_reads_just_its_dependencies_and_stops_mixed_cycles()
           .diagnostics
           .iter()
           .any(|d| d.node_handle == key(15)
-            && d.issue == Issue::Cycle),
-        "{:?}",
-        view.diagnostics
+            && d.issue == Issue::Cycle)
       );
       assert!(
         view
@@ -292,11 +283,7 @@ fn remote_formula_reads_just_its_dependencies_and_stops_mixed_cycles()
             && f.issue == Issue::Cycle)
       );
     } else {
-      assert!(
-        view.diagnostics.is_empty(),
-        "{:?}",
-        view.diagnostics
-      );
+      assert!(view.diagnostics.is_empty());
       assert!(
         nodes
           .iter()
@@ -448,13 +435,9 @@ fn copied_row_uses_authored_reference_keys_for_cycles() {
   )
   .unwrap();
   let view = read(body(vec![row]), body(vec![table.clone()]));
-  assert!(
-    view.diagnostics.is_empty(),
-    "{:?}",
-    view.diagnostics
-  );
+  assert!(view.diagnostics.is_empty());
   let md = view.markdown(&Value::Null).unwrap();
-  assert_eq!(md.matches(">16<").count(), 2, "{md}");
+  assert_eq!(md.matches(">16<").count(), 2);
 
   // Preview does not reserve the insertion key, so the copy gets 4.
   table["body"]["rows"][0]["cols"][3]["children"][0] =
@@ -532,14 +515,10 @@ fn row_snippet_reads_only_visible_cells_and_their_dependencies()
     body(vec![calculation_table(cell_read(15, 5, 14))]),
   );
   let view = reader.finish().unwrap();
-  assert!(
-    view.diagnostics.is_empty(),
-    "{:?}",
-    view.diagnostics
-  );
+  assert!(view.diagnostics.is_empty());
   assert!(view.formula_failures.is_empty());
   let md = view.markdown(&Value::Null).unwrap();
-  assert!(md.contains(">16<") && md.contains(">15…<"), "{md}");
+  assert!(md.contains(">16<") && md.contains(">15…<"));
 }
 
 #[test]
@@ -560,11 +539,7 @@ fn snippet_does_not_report_a_ninth_column_formula_failure() {
     "target":{"kind":"table","key":key(10)}}),
   );
   let view = read(body(vec![snippet]), body(vec![table]));
-  assert!(
-    view.formula_failures.is_empty(),
-    "{:?}",
-    view.formula_failures
-  );
+  assert!(view.formula_failures.is_empty());
   assert!(view.diagnostics.is_empty());
 }
 
@@ -613,7 +588,7 @@ fn snippet_formula_error_cannot_hide_unrelated_authored_text() {
   assert_eq!(view.formula_failures.len(), 1);
   assert_eq!(view.formula_failures[0].cell, key(13));
   let md = view.markdown(&Value::Null).unwrap();
-  assert!(md.contains("独立した段落"), "{md}");
+  assert!(md.contains("独立した段落"));
   assert!(
     view
       .searchable_nodes()

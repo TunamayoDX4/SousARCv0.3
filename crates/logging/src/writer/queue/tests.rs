@@ -1,5 +1,6 @@
 use super::*;
 use crate::{Code, Event, Logger, Operation, Outcome};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn item(event: Event, level: Level) -> Prepared {
   let logger = Logger::new(

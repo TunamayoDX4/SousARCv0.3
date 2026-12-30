@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn manuscript(children: Vec<Value>) -> Value {
   let mut doc = body(children);
@@ -133,7 +134,7 @@ async fn one_site_keeps_distinct_formulas_and_broken_references()
       f.add("利用側", Some(&root(section, formula))).await;
     let page = f.fetch(json!({"book":book})).await;
     assert_eq!(page["unchecked"], 0);
-    assert_eq!(page["total"], 4, "{page}");
+    assert_eq!(page["total"], 4);
     let items = &page["items"];
     assert_eq!(items[0]["category"], "broken");
     assert!(items[0].get("source").is_none());
@@ -218,8 +219,7 @@ async fn health_and_search_share_the_limit_in_both_orders() {
             source,
             resolved
           ),
-          (u64::from(limit), 1, usize::from(!limit)),
-          "{reverse} {formula} {page}"
+          (u64::from(limit), 1, usize::from(!limit))
         );
         assert_eq!(page["total"], 1 + usize::from(limit));
       }

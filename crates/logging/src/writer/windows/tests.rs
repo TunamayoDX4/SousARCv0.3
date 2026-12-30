@@ -3,6 +3,10 @@ use crate::{
   Event, Level, LoggingSettings, Operation, Record, Service,
   Stage, writer::Writer,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   fs::{self, OpenOptions},
   io::{Seek, SeekFrom, Write},

@@ -5,6 +5,7 @@ use axum::{
   http::{HeaderValue, StatusCode, header},
   response::IntoResponse,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const ORIGIN: &str = "https://books.example.test";
 
@@ -222,8 +223,7 @@ async fn sdk_accepts_only_the_configured_public_host_and_browser_origin()
       .insert(name, HeaderValue::from_static(value));
     assert_eq!(
       respond(&Catalog, req).await.status(),
-      StatusCode::FORBIDDEN,
-      "{value}"
+      StatusCode::FORBIDDEN
     );
   }
   let init = rpc("reader", json!({"jsonrpc":"2.0","id":"init","method":"initialize",

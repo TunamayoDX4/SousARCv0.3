@@ -492,6 +492,10 @@ mod tests {
   use crate::{settings::Source, staging};
   use anyhow::bail;
   use sousarc_layout::Paths;
+  use sousarc_test_assertions::{
+    assert_eq_redacted as assert_eq,
+    assert_ne_redacted as assert_ne,
+  };
 
   fn draft(
     root: &Path,

@@ -9,6 +9,10 @@ use sousarc_model::external::{
   ExternalAccess, GrantTarget, TargetKind,
 };
 use sousarc_model::{SaveReceipt, UpdateDocument};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 struct Fixture {
@@ -164,7 +168,7 @@ impl Fixture {
         &json!({"request_id":req,"count":count}),
       )
       .await;
-    assert_eq!(status, StatusCode::OK, "{result}");
+    assert_eq!(status, StatusCode::OK);
     result
   }
 
@@ -260,7 +264,7 @@ async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
     {"op":"insert","target":ids[1],"position":"before","node":{"type":"quote","children":[]}}
   ]});
   let (a, b) = tokio::join!(f.edit(&req), f.edit(&req));
-  assert_eq!(a.0, StatusCode::OK, "{:?}", a.1);
+  assert_eq!(a.0, StatusCode::OK);
   assert_eq!(a, b);
   assert_eq!(a.1["revision"], "1");
   let keys = &a.1["node_keys"];
@@ -397,7 +401,7 @@ async fn format_edits_keep_v10_after_removal() {
      ]}}
   ]});
   let (status, receipt) = f.edit(&insert).await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(status, StatusCode::OK);
   let ruby_key = &receipt["node_keys"][ruby.as_str().unwrap()];
   let stored = f.stored().await;
   assert_eq!(stored["schema_version"], 10);
@@ -424,7 +428,7 @@ async fn format_edits_keep_v10_after_removal() {
      ]}}
   ]});
   let (status, receipt) = f.edit(&frames).await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(status, StatusCode::OK);
   let collapse_key =
     &receipt["node_keys"][collapse.as_str().unwrap()];
   let heading_key = receipt["node_keys"]
@@ -492,11 +496,7 @@ async fn malformed_edits_leave_body_reservations_index_and_hooks_untouched()
     json!({"type":"quote","children":[{"type":"paragraph","children":[{"type":"text","text":"bad","key":id},{"type":"text","text":"duplicate","key":id}]}]}),
   ] {
     let req = json!({"request_id":"same","base_revision":"0","operations":[{"op":"insert","target":target,"position":"last_child","node":node}]});
-    assert_eq!(
-      f.edit(&req).await.0,
-      StatusCode::BAD_REQUEST,
-      "{node}"
-    );
+    assert_eq!(f.edit(&req).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(
       f.store.scan("documents/").await.unwrap(),
       baseline
@@ -581,7 +581,7 @@ async fn create_and_patch_honor_parent_tag_and_replay_scope() {
   let created = f
     .call(Method::POST, "/pages", Some(&f.access), &req)
     .await;
-  assert_eq!(created.0, StatusCode::OK, "{:?}", created.1);
+  assert_eq!(created.0, StatusCode::OK);
   assert_eq!(
     f.call(Method::POST, "/pages", Some(&f.access), &req)
       .await,
@@ -643,7 +643,7 @@ async fn link_patch_replays_and_survives_body_and_node_edits() {
   let patch = json!({"request_id":"links","base_revision":"0","links":links});
   let (left, right) =
     tokio::join!(f.patch(&patch), f.patch(&patch));
-  assert_eq!(left.0, StatusCode::OK, "{:?}", left.1);
+  assert_eq!(left.0, StatusCode::OK);
   assert_eq!(left, right);
   assert_eq!(left.1["revision"], "1");
   let stored = f.stored().await;
@@ -829,7 +829,7 @@ async fn registering_links_creates_a_body_for_a_bodyless_document()
       &patch,
     )
     .await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(status, StatusCode::OK);
   assert_eq!(receipt["revision"], "1");
   let browser = editor::writer_app(&f.store, MAX_BYTES);
   let saved: Value = msgpack(
@@ -1251,7 +1251,7 @@ async fn table_edits_follow_rows_cols_and_cell_inlines_and_keep_keys()
     ]}}
   ]});
   let (status, receipt) = f.edit(&request).await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(status, StatusCode::OK);
   assert_eq!(f.edit(&request).await, (status, receipt.clone()));
   let keys = &receipt["node_keys"];
   assert_eq!(keys.as_object().unwrap().len(), 6);
@@ -1357,8 +1357,7 @@ async fn malformed_tables_and_unsupported_bodies_are_rejected_atomically()
     ]});
     assert_eq!(
       f.edit(&request).await.0,
-      StatusCode::BAD_REQUEST,
-      "{node}"
+      StatusCode::BAD_REQUEST
     );
     assert_eq!(f.store.scan("").await.unwrap(), baseline);
   }
@@ -1486,7 +1485,7 @@ async fn node_edits_promote_on_first_reference_and_keep_v11_after_removal()
     "node":{"type":"quote","children":[{"type":"block_reference","ref":reference}]}
   }]});
   let edited = f.edit(&insert).await;
-  assert_eq!(edited.0, StatusCode::OK, "{edited:?}");
+  assert_eq!(edited.0, StatusCode::OK);
   let stored = f.stored().await;
   let node = &stored["doc-root"]["children"][1]["children"][0];
   assert_eq!(stored["schema_version"], 11);
@@ -1559,7 +1558,7 @@ async fn named_outputs_receive_keys_and_rename_without_rewriting_consumers()
     }
   }]});
   let (status, receipt) = f.edit(&insert).await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  assert_eq!(status, StatusCode::OK);
   assert_eq!(f.edit(&insert).await.1, receipt);
   let key = |i: usize| {
     receipt["node_keys"][ids[i].as_str().unwrap()]
@@ -1589,8 +1588,8 @@ async fn named_outputs_receive_keys_and_rename_without_rewriting_consumers()
       "type":"block_function","outputs":[{"kind":"number","formula":{"language_version":3,"source":source}}]
     }}
   ]});
-  let (status, receipt) = f.edit(&update).await;
-  assert_eq!(status, StatusCode::OK, "{receipt}");
+  let (status, _) = f.edit(&update).await;
+  assert_eq!(status, StatusCode::OK);
   let current = f.stored().await;
   let nodes = &current["doc-root"]["children"];
   assert_eq!(
@@ -1708,7 +1707,7 @@ async fn partial_reference_edits_promote_only_the_completed_tree()
     assert_eq!(f.stored().await["schema_version"], 10);
     let save = json!({"request_id":"new","base_revision":"1","operations":[replace(&node)]});
     let result = f.edit(&save).await;
-    assert_eq!(result.0, StatusCode::OK, "{node}");
+    assert_eq!(result.0, StatusCode::OK);
     assert_eq!(f.edit(&save).await, result);
     assert_eq!(f.stored().await["schema_version"], 13);
     let clear = json!({"request_id":"clear","base_revision":"2","operations":[replace(&empty)]});
@@ -1742,7 +1741,7 @@ async fn partial_edits_promote_direct_formula_inputs_to_v15() {
       {"op":"replace","target":target,"node":node}
     ]});
     let result = f.edit(&edit).await;
-    assert_eq!(result.0, StatusCode::OK, "{result:?}");
+    assert_eq!(result.0, StatusCode::OK);
     let stored = f.stored().await;
     assert_eq!(stored["schema_version"], 15);
     let saved = &stored["doc-root"]["children"][0];

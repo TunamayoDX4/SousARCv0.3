@@ -1,6 +1,7 @@
 use super::{Body, Document, WriteDocument, reference::Export};
 use crate::{decode_named, pack, unpack};
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const DOC: &str = "01900123-4567-7000-8000-000000000001";
 const EXPORT: &str = "01900123-4567-7000-8000-000000000002";
@@ -126,7 +127,7 @@ fn only_range_retrievals_carry_a_basis_and_no_projection_is_persisted()
     json!({"kind":"index"}),
   ] {
     *body.pointer_mut(path).unwrap() = json!([{"type":"inline_reference","key":"inline0000A","ref":spec}]);
-    assert!(write(&body).is_err(), "{spec}");
+    assert!(write(&body).is_err());
   }
   for parent in ["paragraph", "table_cell"] {
     Document::validate_edit_child(Some(parent), &valid)

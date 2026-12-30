@@ -1,6 +1,10 @@
 use super::*;
 use crate::ImageConfig;
 use image::{DynamicImage, ImageFormat};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{io::Cursor, time::Duration};
 
 fn service(dir: &tempfile::TempDir) -> ImageService {

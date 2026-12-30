@@ -9,6 +9,7 @@ use sousarc_ssdf::{
   from_mock, pack, search_node_fields, unpack,
   visit_body_link_hrefs, visit_internal_links,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
@@ -223,11 +224,10 @@ fn each_formatted_type_requires_v9_and_a_unique_key() {
     for version in 1..=8 {
       input["schema_version"] = json!(version);
       keyed["schema_version"] = json!(version);
-      assert!(import(&input).is_err(), "{input}");
+      assert!(import(&input).is_err());
       assert!(
         serde_json::from_value::<WriteDocument>(keyed.clone())
-          .is_err(),
-        "{keyed}"
+          .is_err()
       );
     }
 
@@ -271,12 +271,12 @@ fn v9_enforces_attributes_child_types_and_nesting() {
     (boxed, "children", base.clone()),
   ] {
     node[field] = invalid;
-    assert!(import(&body(json!([node]))).is_err(), "{node}");
+    assert!(import(&body(json!([node]))).is_err());
   }
   for field in ["default_close", "children"] {
     let mut node = collapse.clone();
     node.as_object_mut().unwrap().remove(field);
-    assert!(import(&body(json!([node]))).is_err(), "{node}");
+    assert!(import(&body(json!([node]))).is_err());
   }
 
   for value in [
@@ -290,11 +290,10 @@ fn v9_enforces_attributes_child_types_and_nesting() {
   ] {
     let mut frame = collapse.clone();
     frame["title"] = json!(value);
-    assert!(import(&body(json!([frame]))).is_err(), "{frame}");
+    assert!(import(&body(json!([frame]))).is_err());
     let node = ruby(value, base.clone());
     assert!(
-      import(&body(json!([paragraph(json!([node]))]))).is_err(),
-      "{node}"
+      import(&body(json!([paragraph(json!([node]))]))).is_err()
     );
   }
 
@@ -330,8 +329,7 @@ fn v9_enforces_attributes_child_types_and_nesting() {
     ),
   ] {
     assert!(
-      import(&body(json!([paragraph(json!([node]))]))).is_err(),
-      "{node}"
+      import(&body(json!([paragraph(json!([node]))]))).is_err()
     );
   }
   for bad in [
@@ -346,8 +344,7 @@ fn v9_enforces_attributes_child_types_and_nesting() {
       let node = color(kind, bad, base.clone());
       assert!(
         import(&body(json!([paragraph(json!([node]))])))
-          .is_err(),
-        "{node}"
+          .is_err()
       );
     }
   }
@@ -394,7 +391,7 @@ fn v9_exports_frames_ruby_and_colors_as_document_and_subtrees()
       "<summary>詳細</summary>",
       "<ruby>親<rt>&lt;rt&gt; &amp; *</rt></ruby>",
     ] {
-      assert!(html.contains(fragment), "{fragment}\n{html}");
+      assert!(html.contains(fragment));
     }
   }
   let plaintext = export("document", &body, "text");

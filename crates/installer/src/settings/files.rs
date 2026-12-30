@@ -326,6 +326,7 @@ fn commit(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   fn changes(
     sources: Vec<Source>,

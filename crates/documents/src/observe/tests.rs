@@ -92,8 +92,8 @@ async fn blocking_worker_has_its_own_span_and_inherits_restrictions()
     .await;
   let rows = sink.rows(Operation::DocumentTransfer);
   assert_eq!(rows.len(), 1);
-  assert_eq!(rows[0].trace_id, ctx.trace_id());
-  assert_eq!(rows[0].parent_span_id, Some(ctx.span_id()));
+  assert!(rows[0].trace_id == ctx.trace_id());
+  assert!(rows[0].parent_span_id == Some(ctx.span_id()));
 }
 
 #[tokio::test]

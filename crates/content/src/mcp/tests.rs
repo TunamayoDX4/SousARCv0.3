@@ -5,6 +5,7 @@ use axum::{
 use serde_json::json;
 use sousarc_mcp::MAX_SEARCH_RESPONSE_BYTES;
 use sousarc_model::external::default_max_relation_hops;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn tool(name: &str, arguments: Value) -> ToolCall {
   serde_json::from_value(

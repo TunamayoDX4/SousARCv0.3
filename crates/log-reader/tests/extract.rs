@@ -1,5 +1,6 @@
 use sousarc_log_reader::*;
 use sousarc_log_schema::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::cell::Cell;
 
 const EXAMPLES: &str = include_str!(

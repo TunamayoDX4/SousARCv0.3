@@ -1,5 +1,9 @@
 use super::*;
 use crate::catalog::{WorkingEntry, WorkingVersion, decode};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::io::Write;
 
 fn legacy(text: &str) -> Document {

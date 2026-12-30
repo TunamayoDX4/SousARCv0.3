@@ -6,6 +6,10 @@ use super::{
 use serde_json::Value;
 use sousarc_document_archive::{Archive, Item, codec};
 use sousarc_model::{EditSnapshot, external::DocumentLink};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::io::{Read, Seek};
 
 #[path = "tests_portable/body.rs"]
@@ -103,12 +107,7 @@ impl Fixture {
     let code = res.status();
     let body =
       to_bytes(res.into_body(), MAX_BYTES).await.unwrap();
-    assert_eq!(
-      code,
-      status,
-      "{path} {}",
-      String::from_utf8_lossy(&body)
-    );
+    assert_eq!(code, status);
     serde_json::from_slice(&body).unwrap()
   }
 

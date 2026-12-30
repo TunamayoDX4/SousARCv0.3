@@ -31,6 +31,7 @@ url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }
 tower = { version = "0.5", features = ["util"] }

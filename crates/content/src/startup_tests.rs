@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use sousarc_transport::relative;
 use std::fs;
 use tower::ServiceExt;
@@ -260,6 +261,7 @@ mod service {
     Code, Event, Level, Operation, Outcome, Record, Service,
     Stage, writer::Writer,
   };
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{os::unix::fs::PermissionsExt, process::Command};
 
   fn deployment() -> (tempfile::TempDir, Layout) {

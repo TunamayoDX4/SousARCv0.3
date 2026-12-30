@@ -1,5 +1,6 @@
 use super::*;
 use axum::body::{Body, to_bytes};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use tower::ServiceExt;
 
 const PORT: u16 = 43172;

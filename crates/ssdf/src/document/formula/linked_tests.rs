@@ -1,6 +1,7 @@
 //! Linked inputs are supplied for one evaluation of the source document.
 use super::*;
 use serde_json::{Value as Json, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn key(value: &str) -> NodeKey {
   NodeKey::try_from(value.to_owned()).unwrap()
@@ -147,7 +148,7 @@ fn projections_search_and_statistics_use_expanded_values() {
     ("numCount00A", "2"),
     ("allCount00A", "8"),
   ] {
-    assert_eq!(results[cell]["text"], expected, "{cell}");
+    assert_eq!(results[cell]["text"], expected);
   }
   assert_eq!(serde_json::to_value(&doc).unwrap(), source);
 }

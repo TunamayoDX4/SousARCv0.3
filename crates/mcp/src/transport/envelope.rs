@@ -386,6 +386,7 @@ pub(super) async fn bounded_response(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::sync::{
     Arc,
     atomic::{AtomicUsize, Ordering},

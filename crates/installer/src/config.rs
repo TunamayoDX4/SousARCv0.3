@@ -664,6 +664,7 @@ pub(crate) fn tables() -> Result<(Table, Table)> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn generates_separate_configs_with_matching_limits()

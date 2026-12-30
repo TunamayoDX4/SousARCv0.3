@@ -1,4 +1,8 @@
 use super::*;
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 mod budget;
 mod selection;
 
@@ -157,12 +161,9 @@ async fn resolved_is_default_and_source_does_not_follow_references()
   assert_eq!(reply.headers()[header::CONTENT_TYPE], MARKDOWN);
   let md =
     String::from_utf8(data(reply).await.to_vec()).unwrap();
-  assert_eq!(md.matches("隊長は青葉").count(), 2, "{md}");
+  assert_eq!(md.matches("隊長は青葉").count(), 2);
   assert!(md.contains("設定資料") && md.contains("港"));
-  assert!(
-    md.contains(&format!("sarcdoc:{KEY}#Q000000000A")),
-    "{md}"
-  );
+  assert!(md.contains(&format!("sarcdoc:{KEY}#Q000000000A")));
   assert!(
     md.contains("参照先を利用できません")
       && !md.contains(MISSING)
@@ -339,8 +340,7 @@ async fn resolution_rejects_structural_binary_and_write_requests_before_reading(
     let path = format!("/documents/{id}/export?{query}");
     assert_eq!(
       f.get("grant1", &path).await.status(),
-      StatusCode::BAD_REQUEST,
-      "{path}"
+      StatusCode::BAD_REQUEST
     );
   }
   for path in [
@@ -357,8 +357,7 @@ async fn resolution_rejects_structural_binary_and_write_requests_before_reading(
   ] {
     assert_eq!(
       f.get("grant1", &path).await.status(),
-      StatusCode::BAD_REQUEST,
-      "{path}"
+      StatusCode::BAD_REQUEST
     );
   }
   for suffix in [
@@ -397,7 +396,7 @@ async fn resolution_rejects_structural_binary_and_write_requests_before_reading(
       .unwrap()
       .extend(extra.as_object().unwrap().clone());
     let reply = f.tool("get_document", args).await;
-    assert_eq!(reply["error"]["code"], -32602, "{reply}");
+    assert_eq!(reply["error"]["code"], -32602);
   }
   assert_eq!(f.a.reads.load(SeqCst), 0);
   assert_eq!(f.a.references.probes.load(SeqCst), 0);

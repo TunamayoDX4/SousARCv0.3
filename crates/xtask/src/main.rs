@@ -431,8 +431,8 @@ mod tests {
       panic!("expected a standalone build");
     };
     assert!(args.debug);
-    assert_eq!(args.resources, [Content, Tests]);
-    assert_eq!(args.out.unwrap(), Path::new("out dir"));
+    assert!(args.resources == [Content, Tests]);
+    assert!(args.out.unwrap() == Path::new("out dir"));
   }
 
   #[test]
@@ -465,9 +465,9 @@ mod tests {
    {
     for command in ["deploy", "update"] {
       let task = common(&[command, "--dest", "production"]);
-      assert_eq!(
-        matches!(task, Shared::Update { .. }),
-        command == "update"
+      assert!(
+        matches!(task, Shared::Update { .. })
+          == (command == "update")
       );
       assert!(task.requires_source());
       assert!(

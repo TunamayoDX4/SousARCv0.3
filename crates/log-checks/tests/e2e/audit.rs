@@ -4,6 +4,7 @@ use sousarc_logging::audit::{
   Lookup, LookupResult, Purpose, Subject, VerifiedUser,
 };
 use sousarc_store::Batch;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const AUTH: Service = Service::Authority;

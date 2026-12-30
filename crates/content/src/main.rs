@@ -680,6 +680,7 @@ mod startup_tests;
 mod tests {
   use super::*;
   use axum::body::Bytes;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::Notify,
@@ -1337,18 +1338,13 @@ mod tests {
         .body(Body::empty())
         .unwrap();
       let response = proxy(state.clone(), request).await;
-      assert_eq!(
-        response.status(),
-        StatusCode::OK,
-        "{method} {path}"
-      );
+      assert_eq!(response.status(), StatusCode::OK);
       assert_eq!(
         response
           .headers()
           .get(header::CONTENT_DISPOSITION)
           .map(|value| value.to_str().unwrap()),
-        forwarded.then_some(ATTACHMENT),
-        "{method} {path}"
+        forwarded.then_some(ATTACHMENT)
       );
       assert_eq!(
         to_bytes(response.into_body(), 32).await.unwrap(),
@@ -1415,8 +1411,7 @@ mod tests {
           StatusCode::NO_CONTENT
         } else {
           StatusCode::BAD_GATEWAY
-        },
-        "{method} {path}"
+        }
       );
     }
     server.abort();

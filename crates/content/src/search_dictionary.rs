@@ -142,6 +142,7 @@ mod tests {
     http::Method,
   };
   use sousarc_lindera::DICTIONARY_FILES;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{
     fs,
     sync::{Arc, Mutex},

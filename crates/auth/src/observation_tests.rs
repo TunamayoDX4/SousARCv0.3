@@ -219,7 +219,7 @@ pub(crate) fn verified(
 ) -> &Record {
   let matches = operation(rows, op);
   assert_eq!(matches.len(), 1);
-  assert_eq!(matches[0].outcome, Some(Outcome::Success));
+  assert!(matches[0].outcome == Some(Outcome::Success));
   assert!(matches[0].actor_hash.is_some());
   assert!(matches[0].key_id.is_some());
   matches[0]

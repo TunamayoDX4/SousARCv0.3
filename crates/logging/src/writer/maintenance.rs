@@ -292,6 +292,7 @@ impl Spool {
 #[cfg(all(test, unix))]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{fs, os::unix::fs::PermissionsExt, sync::Arc};
 
   #[test]

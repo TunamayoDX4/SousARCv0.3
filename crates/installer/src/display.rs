@@ -164,7 +164,7 @@ mod tests {
       "http://[::1]:9000/s3/archive",
     ] {
       for end in 0..=url.len() {
-        assert!(policy.visible(&url[..end]), "{}", &url[..end]);
+        assert!(policy.visible(&url[..end]));
       }
       assert!(policy.confirmable(url));
       assert!(!InputPolicy::Text.visible(url));
@@ -206,7 +206,7 @@ mod tests {
     ] {
       assert!(!visible_input(url));
       assert!(confirmable_input(url));
-      assert_eq!(label(url), url);
+      assert!(label(url) == url);
     }
     for value in [
       "demo://user:FAKE",
@@ -236,7 +236,7 @@ mod tests {
       "line\nbreak",
     ] {
       assert!(!visible_env(value));
-      assert_eq!(label(value), HIDDEN);
+      assert!(label(value) == HIDDEN);
     }
   }
 }

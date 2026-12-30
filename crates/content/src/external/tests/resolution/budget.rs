@@ -1,5 +1,6 @@
 use super::*;
 use sousarc_ssdf::resolution::MAX_BYTES;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const MIB: usize = 1024 * 1024;
 
@@ -111,7 +112,7 @@ async fn dependency_transfers_within_budget_and_skips_repeated_oversized_bodies(
       &mut *f.a.references.reads.lock().unwrap(),
     );
     let sent = reads.iter().map(|r| r.2).sum::<usize>();
-    assert!(sent <= MAX_BYTES, "{reads:?}");
+    assert!(sent <= MAX_BYTES);
     let ids: Vec<_> = reads.iter().map(|r| r.0).collect();
     assert_eq!(
       ids,

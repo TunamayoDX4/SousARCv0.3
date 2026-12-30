@@ -100,7 +100,7 @@ mod tests {
       "2..=0",
       "4294967296",
     ] {
-      assert!(value.parse::<Hops>().is_err(), "{value}");
+      assert!(value.parse::<Hops>().is_err());
     }
     for (s, min, max) in [
       ("1", 1, 1),
@@ -113,10 +113,7 @@ mod tests {
         .unwrap()
         .bounds(default_max_relation_hops())
         .unwrap();
-      assert_eq!(
-        (range.min.get(), range.max.get()),
-        (min, max)
-      );
+      assert!((range.min.get(), range.max.get()) == (min, max));
     }
     assert!(
       "9"

@@ -3,6 +3,7 @@ use axum::http::request::Builder;
 use grants::{
   GRANT_PREFIX, Grant, OWNER_PREFIX, expiry_key, grant_key,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const LIST: &str = "/oauth-grants";
 

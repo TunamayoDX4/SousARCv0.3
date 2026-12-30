@@ -8,6 +8,10 @@ use sousarc_logging::{
   writer::{Writer, transfer::serve_view},
   *,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   fs::{self, OpenOptions, Permissions},
   io::Write,

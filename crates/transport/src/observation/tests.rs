@@ -4,6 +4,10 @@ use axum::{
   http::{HeaderValue, Method as HttpMethod},
   routing::{get, post},
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::sync::Mutex;
 use tower::ServiceExt;
 

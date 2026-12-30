@@ -583,8 +583,8 @@ mod tests {
       .filter(|row| row.event == Event::JobRun)
       .collect();
     assert_eq!(jobs.len(), 2);
-    assert_eq!(jobs[0].count, Some(1));
-    assert_eq!(jobs[1].count, Some(0));
+    assert!(jobs[0].count == Some(1));
+    assert!(jobs[1].count == Some(0));
     assert!(jobs[0].trace_id != jobs[1].trace_id);
   }
 }

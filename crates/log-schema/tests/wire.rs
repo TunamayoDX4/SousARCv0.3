@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use sousarc_log_schema::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::collections::BTreeSet;
 
 const FIXTURES: &str = include_str!(

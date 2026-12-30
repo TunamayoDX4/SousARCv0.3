@@ -1,6 +1,10 @@
 use super::*;
 use crate::document::reference::Endpoint;
 use serde_json::{Value, json};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 const DOC: Uuid =
   Uuid::from_u128(0x01900123_4567_7000_8000_000000000001);
@@ -37,8 +41,8 @@ fn range(a: u64, start: u32, b: u64, end: u32) -> Target {
 }
 
 fn reject(root: &Block, target: &Target) {
-  assert!(select(root, target).is_none(), "{target:?}");
-  assert!(basis(DOC, root, target).is_none(), "{target:?}");
+  assert!(select(root, target).is_none());
+  assert!(basis(DOC, root, target).is_none());
 }
 
 #[test]

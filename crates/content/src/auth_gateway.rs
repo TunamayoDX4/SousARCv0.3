@@ -132,6 +132,7 @@ mod tests {
     routing::get,
   };
   use reqwest::dns::{Name, Resolve, Resolving};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{sync::Arc, time::Duration};
   use tokio::net::TcpListener;
 

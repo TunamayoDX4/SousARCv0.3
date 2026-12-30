@@ -327,9 +327,9 @@ client_key = "client.key"
       )?;
       let settings = preview.check_paths()?;
       assert!(!settings.postgres);
-      assert_eq!(
-        settings.https_base.as_deref(),
-        Some("https://127.0.0.1:8443")
+      assert!(
+        settings.https_base.as_deref()
+          == Some("https://127.0.0.1:8443")
       );
     }
     Ok(())

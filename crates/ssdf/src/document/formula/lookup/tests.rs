@@ -1,6 +1,7 @@
 //! v0.2 lookup examples 6, 7 and 9 in all three formula placements.
 use super::super::Document;
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const NAMES: &str = r#"lookup_row(table("people0000A"), 0, "^(Beryl|Mica)$", offset(1), "regex").text()"#;
 const TEENS: &str = r#"lookup_row(table("people0000A"), 1, "^1\\d$", offset(-1), "regex").text()"#;
@@ -90,7 +91,7 @@ fn names_follow_rows_without_removing_the_name_column() {
     (ROWS.replace("\"24\"", "\"2[0-9]\"").replace(").text()", ", \"regex\").text()"), "18"),
   ] {
     body.pointer_mut(CELL).unwrap()["source"] = json!(source);
-    assert_eq!(result(body.clone())["text"], expected, "{source}");
+    assert_eq!(result(body.clone())["text"], expected);
   }
   let mut original = fixture(ROWS);
   let first = &mut rows(&mut original)[1]["cols"];
@@ -135,8 +136,7 @@ fn invalid_names_are_never_misses_even_when_the_term_is_absent()
     assert!(
       value["message"]
         .as_str()
-        .is_some_and(|s| s.contains(part)),
-      "{value}"
+        .is_some_and(|s| s.contains(part))
     );
   };
   for name in ["Beryl", "Mica"] {
@@ -212,8 +212,7 @@ fn only_regex_misses_use_the_fallback() {
       failure["message"]
         .as_str()
         .unwrap()
-        .contains("正規表現"),
-      "{failure}"
+        .contains("正規表現")
     );
   }
   let unique =

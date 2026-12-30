@@ -31,9 +31,13 @@ pub(super) async fn restart(backend: &str) -> Result<()> {
     .lines()
     .map(serde_json::from_str)
     .collect::<Result<_, _>>()?;
-  assert_eq!(
-    observed,
-    [events[0].clone(), events[0].clone(), events[1].clone()]
+  assert!(
+    observed
+      == [
+        events[0].clone(),
+        events[0].clone(),
+        events[1].clone()
+      ]
   );
   Ok(())
 }
@@ -114,9 +118,9 @@ async fn delivery_worker() -> Result<()> {
     }
   } else {
     let key = format!("fixture/doc/{}", events[0].document);
-    assert_eq!(
-      store.get(&key).await?,
-      Some(2u64.to_be_bytes().to_vec())
+    assert!(
+      store.get(&key).await?
+        == Some(2u64.to_be_bytes().to_vec())
     );
   }
   let worker = hooks.spawn(store.clone());

@@ -8,6 +8,10 @@ use sousarc_logging::{
   Category, EmitFailure, LoggingSettings, Prepared, Record,
   Sink,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   path::Path, process::Command, sync::Mutex, time::Duration,
 };

@@ -322,9 +322,9 @@ mod reference_sources_tests {
         .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(r#"{"keys":[]}"#))
         .unwrap();
-      assert_eq!(
-        app.clone().oneshot(req).await.unwrap().status(),
-        status
+      assert!(
+        app.clone().oneshot(req).await.unwrap().status()
+          == status
       );
     }
   }

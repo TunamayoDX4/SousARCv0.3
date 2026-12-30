@@ -1,3 +1,7 @@
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 mod batch;
 mod resolution;
 use super::*;
@@ -518,7 +522,7 @@ async fn data(r: Response) -> Bytes {
   to_bytes(r.into_body(), SMALL * 2).await.unwrap()
 }
 async fn success(r: Response) -> Value {
-  assert!(r.status().is_success(), "unexpected {}", r.status());
+  assert!(r.status().is_success());
   serde_json::from_slice(&data(r).await).unwrap()
 }
 
@@ -1327,11 +1331,7 @@ async fn navigation_hops_follow_the_configured_limit_and_protocol_types()
   ] {
     let reply =
       f.get("grant1", &format!("{base}&hops={value}")).await;
-    assert_eq!(
-      reply.status(),
-      StatusCode::BAD_REQUEST,
-      "{value}"
-    );
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
   }
   for value in [
     Value::Null,
@@ -1352,7 +1352,7 @@ async fn navigation_hops_follow_the_configured_limit_and_protocol_types()
       "list_document_relations",
       json!({"handle":source,"relation":"outgoing_links","hops":value}),
     ).await;
-    assert_eq!(reply["error"]["code"], -32602, "{value}");
+    assert_eq!(reply["error"]["code"], -32602);
   }
   assert!(f.a.navigation.lock().unwrap().is_empty());
 
@@ -1479,11 +1479,7 @@ async fn navigation_checks_authority_shape_before_updating_handle_leases()
       Some((StatusCode::OK, page.clone()));
     let response =
       f.get("grant1", &format!("{base}?{query}")).await;
-    assert_eq!(
-      response.status(),
-      StatusCode::BAD_GATEWAY,
-      "{query}: {page}"
-    );
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
   }
 
   let error = json!({"error":"traversal_too_large"});
@@ -1875,7 +1871,7 @@ async fn mounted_mcp_checks_host_and_origin_without_path() {
       .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#))
       .unwrap();
     let r = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(r.status(), status, "{host} {origin}");
+    assert_eq!(r.status(), status);
   }
 }
 
@@ -2118,11 +2114,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
   ] {
     let reply =
       f.get("grant1", &format!("{base}/{suffix}")).await;
-    assert_eq!(
-      reply.status(),
-      StatusCode::BAD_REQUEST,
-      "{suffix}"
-    );
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
   }
   let grant = f.mcp_grant("grant1").await;
   for (name, arguments) in [
@@ -2316,10 +2308,7 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     "export?format=annotated&expected_revision=1",
     "section?format=annotated&heading=Missing",
   ] {
-    assert!(
-      !get(suffix).await.status().is_success(),
-      "{suffix}"
-    );
+    assert!(!get(suffix).await.status().is_success());
   }
   f.a.image_links_conflict.store(true, SeqCst);
   assert_eq!(

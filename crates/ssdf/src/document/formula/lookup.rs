@@ -189,7 +189,7 @@ impl<'a> Run<'a> {
       }
       if indexed {
         let line = self.lookups.lines.get_mut(&key).unwrap();
-        debug_assert_eq!(line.next, pos);
+        debug_assert!(line.next == pos);
         line.trie.insert(text, hit, end, &mut self.budget)?;
         line.next = end;
         line.usage = usage;

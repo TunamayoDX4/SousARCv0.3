@@ -8,6 +8,7 @@ use sousarc_logging::{
   storage::{DbFailure, Open, Opened, Progress, internal},
 };
 use sousarc_store::Batch;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   collections::HashSet,
   sync::{Arc, Mutex},

@@ -5,6 +5,7 @@ use crossterm::event::{
 use ratatui::{Terminal, backend::TestBackend, style::Color};
 use sousarc_log_reader::Permission;
 use sousarc_log_schema::{Code, Level, Outcome, Record};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::PermissionsExt,

@@ -241,20 +241,20 @@ fn run(mode: Mode) -> Result<(), Failure> {
       || expand(decoded.clone(), |key| cache[&key].clone());
 
     let (view, batches) = resolve();
-    assert_eq!(batches, usize::from(docs != 0));
+    assert!(batches == (usize::from(docs != 0)));
     assert!(view.diagnostics.is_empty());
-    assert_eq!(view.sources.len(), docs * copies * 4);
+    assert!(view.sources.len() == docs * copies * 4);
     let md = view.markdown(&Value::Null).unwrap();
     let nodes = view.searchable_nodes();
-    assert_eq!(md.matches("隊長は青葉").count(), docs * copies);
-    assert_eq!(md.matches(">49<").count(), docs * copies);
+    assert!(md.matches("隊長は青葉").count() == docs * copies);
+    assert!(md.matches(">49<").count() == docs * copies);
     assert!(!md.contains("cell_ref"));
-    assert_eq!(md.matches("出典").count(), docs * copies);
+    assert!(md.matches("出典").count() == docs * copies);
     assert!(!nodes.iter().any(|n| n.text.contains("出典")
       || n.text.contains("cell_ref")));
-    assert_eq!(
-      nodes.iter().filter(|n| n.text == formula).count(),
-      docs * copies
+    assert!(
+      (nodes.iter().filter(|n| n.text == formula).count())
+        == docs * copies
     );
 
     let search_bytes =

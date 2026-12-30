@@ -2,6 +2,7 @@ use serde_json::{Value, json};
 use sousarc_ssdf::{
   Document, WriteDocument, decode_named, external, pack, unpack,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const FIRST: &str = "/doc-root/children/0/body/rows/1/cols/1";
 const SECOND: &str = "/doc-root/children/1/body/rows/0/cols/1";
@@ -22,10 +23,7 @@ fn expression(source: &str) -> Value {
 }
 fn reject(input: Value) {
   let packed = rmp_serde::to_vec_named(&input).unwrap();
-  assert!(
-    decode_named::<WriteDocument>(&packed).is_err(),
-    "accepted {input}"
-  );
+  assert!(decode_named::<WriteDocument>(&packed).is_err());
   assert!(serde_json::from_value::<Document>(input).is_err());
 }
 
@@ -178,11 +176,7 @@ fn precedence_conversion_nested_calls_and_headers() {
     ),
     ("\"{{tblhead}}\\n\\\"\\\\\"", "{{tblhead}}\n\"\\"),
   ] {
-    assert_eq!(
-      expression(source)["text"],
-      expected,
-      "{source}"
-    );
+    assert_eq!(expression(source)["text"], expected);
   }
   let mut source = example();
   source["doc-root"]["children"][0]["body"]["rows"][1]["cols"]
@@ -206,7 +200,7 @@ fn dynamic_errors_are_local_survive_storage_and_clear_after_repair()
     "row_count(table(\"xxxxxxxxxxA\"))",
     "cell_ref(self,0,\"\").number()",
   ] {
-    assert_eq!(expression(source)["kind"], "error", "{source}");
+    assert_eq!(expression(source)["kind"], "error");
   }
   let mut bad = example();
   bad.pointer_mut(FIRST).unwrap()["formula"]["source"] =
@@ -502,8 +496,7 @@ fn every_covered_column_finds_the_correct_vertical_owner() {
   }
   let values = table_results(&rows, json!({}));
   assert_eq!(values.len(), expected.len());
-  for (i, (v, text)) in values.iter().zip(expected).enumerate()
-  {
-    assert_eq!(v["text"], text, "cell {i}: {v}");
+  for (v, text) in values.iter().zip(expected) {
+    assert_eq!(v["text"], text);
   }
 }

@@ -301,6 +301,7 @@ pub(super) fn publish(
 mod tests {
   use super::*;
   use anyhow::bail;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn failure_after_publication_restores_files_and_removes_new_entries()

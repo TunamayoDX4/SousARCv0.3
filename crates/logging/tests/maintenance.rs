@@ -1,6 +1,7 @@
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 
 use sousarc_logging::{writer::Writer, *};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::{PermissionsExt, symlink},

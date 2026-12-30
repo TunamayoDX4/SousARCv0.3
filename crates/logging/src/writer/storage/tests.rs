@@ -2,6 +2,7 @@ use super::*;
 #[cfg(not(feature = "authority-audit"))]
 use crate::Sink;
 use crate::{Category, Event, Logger, Operation, Outcome};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{fs, io, os::unix::fs::PermissionsExt};
 use tempfile::TempDir;
 

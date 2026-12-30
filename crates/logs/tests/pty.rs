@@ -145,7 +145,7 @@ fn expired_detail_is_removed_in_static_and_paused_views() {
       .arg(root.path())
       .output()
       .unwrap();
-    assert!(result.status.success(), "PTY 期限試験失敗 {mode}");
+    assert!(result.status.success());
     assert!(
       result.stdout.is_empty() && result.stderr.is_empty()
     );

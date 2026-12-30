@@ -1,6 +1,7 @@
 use super::*;
 use crate::Cli;
 use clap::Parser;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const SECRET: &str = "synthetic-token-for-redaction-test";
 const DOCUMENT_KEY: &str =

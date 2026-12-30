@@ -492,7 +492,7 @@ impl<'a> Grid<'a> {
       }
       Reference::Offset => {
         let from = from.expect("typed cell context");
-        debug_assert_eq!(self.key, from.table);
+        debug_assert!(self.key == from.table);
         let dr =
           operands.pop().expect("typed offset").integer()?;
         let dc = last.integer()?;

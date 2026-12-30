@@ -1,5 +1,6 @@
 use super::*;
 use sousarc_layout::Layout;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::fs;
 
 // The Rust test harness prints the Debug representation of returned
@@ -380,6 +381,7 @@ mod signed {
   use super::*;
   use crate::permissions::Policy;
   use sousarc_layout::{Paths, signature};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::collections::BTreeMap;
 
   fn info(

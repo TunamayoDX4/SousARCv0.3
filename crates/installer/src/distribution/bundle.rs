@@ -711,6 +711,7 @@ mod tests {
   use sousarc_layout::{
     Build, Environment, GitInfo, Paths, SCHEMA_VERSION,
   };
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   const BOTH: [(Role, bool); 2] =
     [(Role::Authority, true), (Role::Content, false)];

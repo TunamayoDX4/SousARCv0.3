@@ -7,6 +7,7 @@ use sousarc_logging::{
 };
 use sousarc_postgres::open_observed;
 use sousarc_store::{Batch, verify_contract};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use sqlx::PgPool;
 use std::{
   sync::{Arc, Mutex},

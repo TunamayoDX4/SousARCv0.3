@@ -13,5 +13,6 @@ sousarc-startup.workspace = true
 tokio.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 sousarc-store = { workspace = true, features = ["contract-tests"] }
 tempfile = "3"

@@ -1,6 +1,7 @@
 //! Independent users share only the audit counters. Local reservations and
 //! acknowledgments must not exhaust the business transaction retry budget.
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{collections::BTreeSet, sync::Arc};
 use tokio::{
   sync::{Barrier, watch},
@@ -30,7 +31,7 @@ async fn commit_concurrently(backend: Driver) {
   )
   .await
   .unwrap();
-  assert_eq!(audit.deliver_once().await.unwrap().delivered, 1);
+  assert!(audit.deliver_once().await.unwrap().delivered == 1);
   let (tx, rx) = watch::channel(false);
   let worker = audit.clone();
   let delivery =

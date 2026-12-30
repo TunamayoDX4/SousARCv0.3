@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use sousarc_ssdf::{Document, pack, unpack};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn fixture() -> Value {
   serde_json::from_str(include_str!(
@@ -32,11 +33,7 @@ fn language_two_is_opt_in_and_mixes_with_old_expressions() {
     ("numCount00A", "3"),
     ("allCount00A", "8"),
   ] {
-    assert_eq!(
-      actual[key]["text"], text,
-      "{key}: {}",
-      actual[key]
-    );
+    assert_eq!(actual[key]["text"], text);
   }
   assert_eq!(
     actual["lookupOne0A"]["children"],
@@ -134,7 +131,7 @@ fn first_column_names_work_on_both_axes_and_with_a_signed_result_offset()
     let mut body = formula(source);
     body["doc-root"]["children"][0]["header"]["settings"]["header_position"] =
       json!("first_column");
-    assert_eq!(run(body)["text"], expected, "{source}");
+    assert_eq!(run(body)["text"], expected);
   }
 }
 
@@ -168,8 +165,7 @@ fn table_syntax_checks_even_branches_that_will_not_be_taken() {
     ),
   ] {
     assert!(
-      serde_json::from_value::<Document>(formula(bad)).is_err(),
-      "{bad}"
+      serde_json::from_value::<Document>(formula(bad)).is_err()
     );
   }
   for body in [
@@ -218,8 +214,7 @@ fn typed_fallback_is_lazy_and_keeps_the_surrounding_operand_stack()
   ] {
     assert_eq!(
       run(formula(&expr)),
-      json!({"kind":"number","text":expected}),
-      "{expr}"
+      json!({"kind":"number","text":expected})
     );
   }
   let rich = run(formula(

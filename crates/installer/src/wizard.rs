@@ -423,6 +423,10 @@ mod tests {
     Terminal, backend::TestBackend,
     crossterm::event::KeyModifiers,
   };
+  use sousarc_test_assertions::{
+    assert_eq_redacted as assert_eq,
+    assert_ne_redacted as assert_ne,
+  };
 
   fn screen(wizard: &Wizard) -> String {
     let mut terminal =

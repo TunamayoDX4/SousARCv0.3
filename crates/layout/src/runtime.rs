@@ -237,6 +237,7 @@ impl Layout {
 mod tests {
   use super::*;
   use clap::Parser;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[cfg(unix)]
   #[test]
@@ -259,7 +260,7 @@ mod tests {
         let result = check_trust_path(&trust, |part| {
           Ok(if part == bad { invalid } else { safe(part) })
         });
-        assert!(result.is_err(), "{bad:?} {invalid:?}");
+        assert!(result.is_err());
       }
     }
     Ok(())

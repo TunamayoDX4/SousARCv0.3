@@ -4,6 +4,10 @@ use sousarc_layout::{
   Build, BuildInfo, Environment, GitInfo, Layout, Mode, Paths,
   Role, SCHEMA_VERSION, signature,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   fs,
   io::Write,

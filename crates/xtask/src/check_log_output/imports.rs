@@ -57,7 +57,12 @@ impl Imports {
     for item in items.clone() {
       match item {
         Item::Use(item) => {
-          parent_glob |= scope.add(&item.tree, "", parent);
+          let conditional = item.attrs.iter().any(|attr| {
+            attr.path().is_ident("cfg")
+              || attr.path().is_ident("cfg_attr")
+          });
+          parent_glob |=
+            scope.add(&item.tree, "", parent, conditional);
         }
         Item::ExternCrate(item) => {
           if let Some((_, alias)) = &item.rename {
@@ -141,6 +146,7 @@ impl Imports {
     tree: &UseTree,
     prefix: &str,
     parent: Option<&Self>,
+    conditional: bool,
   ) -> bool {
     let (ident, alias) = match tree {
       UseTree::Path(path) => {
@@ -152,12 +158,14 @@ impl Imports {
             ident.trim_start_matches("r#")
           ),
           parent,
+          conditional,
         );
       }
       UseTree::Group(group) => {
         let mut parent_glob = false;
         for item in &group.items {
-          parent_glob |= self.add(item, prefix, parent);
+          parent_glob |=
+            self.add(item, prefix, parent, conditional);
         }
         return parent_glob;
       }
@@ -179,6 +187,15 @@ impl Imports {
       (Some(parent), Some(rest)) => parent.resolve(rest),
       _ => path.clone(),
     };
+    // A conditional import can leave the prelude macro in scope.
+    // Keep both possibilities, even when no second use is present.
+    if conditional
+      && (super::assertions::is_assertion(key)
+        || super::rules::sink(key)
+          == Some(super::rules::OUTPUT))
+    {
+      self.insert(key, key.to_owned());
+    }
     self.insert(key, resolved);
     false
   }

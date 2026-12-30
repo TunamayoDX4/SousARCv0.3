@@ -5,6 +5,7 @@ use crate::{
   decode_named, external, pack, search_fields, unpack,
 };
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const DOC: &str = "01900123-4567-7000-8000-0000000000af";
@@ -65,13 +66,9 @@ fn read(value: &Value) -> Document {
 
 fn reject(value: Value) {
   let bytes = rmp_serde::to_vec_named(&value).unwrap();
+  assert!(decode_named::<WriteDocument>(&bytes).is_err());
   assert!(
-    decode_named::<WriteDocument>(&bytes).is_err(),
-    "MessagePack accepted {value}"
-  );
-  assert!(
-    serde_json::from_value::<Document>(value.clone()).is_err(),
-    "JSON accepted {value}"
+    serde_json::from_value::<Document>(value.clone()).is_err()
   );
 }
 

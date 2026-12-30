@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::json;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::path::Path;
 
 fn args(mode: Mode) -> Args {

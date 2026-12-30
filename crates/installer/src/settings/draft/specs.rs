@@ -629,10 +629,10 @@ mod tests {
         let field = spec.field(&DocumentMut::new());
         assert!(matches!(field.state, State::Required));
         let (section, key) = field.key.split_once('.').unwrap();
-        assert_eq!(section, role.name());
-        assert_eq!(
-          table[section][key].as_str(),
-          Some(field.value.as_str())
+        assert!(section == role.name());
+        assert!(
+          table[section][key].as_str()
+            == Some(field.value.as_str())
         );
         assert!(keys.insert(field.key));
       }

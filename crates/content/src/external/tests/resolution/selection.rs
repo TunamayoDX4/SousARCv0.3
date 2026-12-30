@@ -1,4 +1,8 @@
 use super::*;
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 const IMPORT: &str = "Q000000002A";
 const CURRENT: &str = "/sessions/desk:YQ/current";
@@ -117,8 +121,7 @@ async fn missing_selections_and_source_reads_never_fetch_dependencies()
         rpc["result"]["content"][0]["text"]
           .as_str()
           .unwrap()
-          .contains("輸入"),
-        "{rpc}"
+          .contains("輸入")
       );
       assert!(
         rpc["result"]["structuredContent"]
@@ -131,8 +134,7 @@ async fn missing_selections_and_source_reads_never_fetch_dependencies()
         );
         let bytes = data(f.get("grant1", &path).await).await;
         assert!(
-          std::str::from_utf8(&bytes).unwrap().contains("輸入"),
-          "{path}"
+          std::str::from_utf8(&bytes).unwrap().contains("輸入")
         );
       }
     }
@@ -180,10 +182,7 @@ async fn selected_displays_fetch_only_visible_dependencies() {
       args["resolution"] = json!("resolved");
       let rpc = f.tool(name, args).await;
       let text = &rpc["result"]["content"][0]["text"];
-      assert!(
-        text.as_str().unwrap().contains("隊長は青葉"),
-        "{rpc}"
-      );
+      assert!(text.as_str().unwrap().contains("隊長は青葉"));
       if format == "annotated" {
         let view = success(reply).await;
         assert_eq!(view["diagnostics"], json!([]));
@@ -234,8 +233,7 @@ async fn formulas_use_the_full_snapshot_even_for_selected_nodes()
     assert!(
       text.contains("合計は72です。")
         && text.contains("73")
-        && text.contains("74"),
-      "{text}"
+        && text.contains("74")
     );
     if format != "json_markdown" {
       let path =

@@ -425,6 +425,43 @@ fn macro_aliases_are_scoped_to_their_module_and_block() {
 }
 
 #[test]
+fn redacted_comparisons_require_the_reviewed_macro_in_scope() {
+  let dir = tempfile::tempdir().unwrap();
+  init_git(dir.path());
+  let path = dir.path().join("test.rs");
+  let import = "use sousarc_test_assertions::assert_eq_redacted as assert_eq;";
+  let compare =
+    r#"fn f() { assert_eq!(read(), "SYNTHETIC"); }"#;
+  fs::write(&path, format!("{import} {compare}")).unwrap();
+  assert!(guard::scan(dir.path()).is_empty());
+  for source in [
+    format!("mod other {{ {import} }} {compare}"),
+    format!("#[cfg(any())] {import} {compare}"),
+    format!(
+      "{import} fn f() {{ std::assert_eq!(read(), 1); }}"
+    ),
+    format!(
+      "use other::assert_eq_redacted as assert_eq; {compare}"
+    ),
+    format!(
+      "{import} fn f() {{ assert_eq!(read(), dbg!(x)); }}"
+    ),
+    r#"#[cfg(any())] use std::format as println;
+        fn f() { println!("SYNTHETIC"); }"#
+      .into(),
+  ] {
+    fs::write(&path, source).unwrap();
+    let findings = guard::scan(dir.path());
+    assert!(!findings.is_empty());
+    assert!(
+      findings
+        .iter()
+        .all(|v| !v.to_string().contains("SYNTHETIC"))
+    );
+  }
+}
+
+#[test]
 fn failed_comparisons_must_not_print_unverified_values() {
   let dir = tempfile::tempdir().unwrap();
   init_git(dir.path());

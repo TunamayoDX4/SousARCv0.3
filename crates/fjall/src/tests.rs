@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 mod storage;
 use anyhow::bail;
 use sousarc_store::{verify_contract, verify_queued_expiry};

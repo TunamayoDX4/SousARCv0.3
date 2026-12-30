@@ -1,5 +1,6 @@
 use super::*;
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn empty() -> Content {
   Content {
@@ -74,7 +75,7 @@ fn auto(
     let (actual, conflicts) =
       resolve(&baseline(base).unwrap(), l, r, &BTreeMap::new())
         .unwrap();
-    assert!(conflicts.is_empty(), "{conflicts:?}");
+    assert!(conflicts.is_empty());
     assert_eq!(&actual, expected);
   }
 }
@@ -90,7 +91,7 @@ fn manual(
     resolve(&base, current, incoming, &BTreeMap::new())
       .unwrap();
   assert_eq!(&preview, current);
-  assert_eq!(conflicts.len(), 1, "{conflicts:?}");
+  assert_eq!(conflicts.len(), 1);
   assert_eq!(conflicts[0].key, key);
   for (side, expected) in
     [("current", current), ("incoming", incoming)]
@@ -827,7 +828,7 @@ fn changing_only_a_formula_input_shows_both_choices() {
         .filter(|part| part.kind != exclude)
         .map(|part| part.text.as_str())
         .collect();
-      assert!(side.contains(id), "{key}: {side}");
+      assert!(side.contains(id));
     }
   }
 }

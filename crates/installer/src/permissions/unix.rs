@@ -380,6 +380,7 @@ fn set_mode(fd: &OwnedFd, mode: Mode) -> nix::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn system_ownership() {

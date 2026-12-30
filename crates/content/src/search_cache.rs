@@ -131,6 +131,10 @@ mod tests {
     response::{IntoResponse, Response},
     routing::get,
   };
+  use sousarc_test_assertions::{
+    assert_eq_redacted as assert_eq,
+    assert_ne_redacted as assert_ne,
+  };
   use std::sync::atomic::{AtomicUsize, Ordering};
 
   #[derive(Clone, Default)]

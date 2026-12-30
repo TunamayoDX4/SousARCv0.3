@@ -1,6 +1,10 @@
 use super::*;
 use crate::writer::Writer;
 use sousarc_store::{Store, deadline_expired};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   collections::BTreeMap,
   sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},

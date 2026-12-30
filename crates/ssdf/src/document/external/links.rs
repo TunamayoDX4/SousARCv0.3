@@ -169,13 +169,13 @@ mod tests {
         assert!(found.is_empty());
       }
     }
-    assert_eq!(
-      found,
-      [
-        ("AAAAAAAAAAE".into(), "AAAAAAAAAAM".into()),
-        ("AAAAAAAAAAE".into(), "AAAAAAAAAAQ".into()),
-        ("AAAAAAAAAAE".into(), "AAAAAAAAAAU".into())
-      ]
+    assert!(
+      found
+        == [
+          ("AAAAAAAAAAE".into(), "AAAAAAAAAAM".into()),
+          ("AAAAAAAAAAE".into(), "AAAAAAAAAAQ".into()),
+          ("AAAAAAAAAAE".into(), "AAAAAAAAAAU".into())
+        ]
     );
   }
 }

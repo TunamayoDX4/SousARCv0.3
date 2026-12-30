@@ -4,6 +4,7 @@
 use super::*;
 use sousarc_log_checks::capture_command;
 use sousarc_store::{SharedStore, Store};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   process::Command,
   sync::{

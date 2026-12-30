@@ -1,5 +1,6 @@
 use super::*;
 use nix::unistd::{Gid, Uid, getegid, geteuid};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::{MetadataExt, PermissionsExt, symlink},
@@ -133,12 +134,12 @@ fn applies_and_checks_every_permission_class() {
   for (relative, directory, expected) in fixtures {
     let path = root.join(relative);
     chmod(&path, if directory { 0o777 } else { 0o666 });
-    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    assert!(policy.check(&root, &path).is_err());
     policy.apply(&root, &path).unwrap();
     policy.check(&root, &path).unwrap();
     policy.apply(&root, &path).unwrap();
     let meta = path.metadata().unwrap();
-    assert_eq!(meta.mode() & 0o7777, expected, "{relative}");
+    assert_eq!(meta.mode() & 0o7777, expected);
     assert_eq!(meta.uid(), geteuid().as_raw());
     assert_eq!(meta.gid(), getegid().as_raw());
   }
@@ -217,8 +218,8 @@ fn rejects_paths_outside_the_selected_layout() {
   for relative in paths {
     let path = create(&root, relative, false);
     chmod(&path, 0o666);
-    assert!(policy.apply(&root, &path).is_err(), "{relative}");
-    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    assert!(policy.apply(&root, &path).is_err());
+    assert!(policy.check(&root, &path).is_err());
     assert_eq!(path.metadata().unwrap().mode() & 0o7777, 0o666);
   }
   let (_other_dir, other_root) = temp_root();

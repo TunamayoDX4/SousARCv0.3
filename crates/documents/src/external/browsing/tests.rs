@@ -12,6 +12,10 @@ use sousarc_model::{
   User,
   external::{ExternalAccess, GrantTarget, TargetKind},
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use tower::ServiceExt;
 use uuid::Uuid;
 
@@ -90,7 +94,7 @@ async fn ok(
   } else {
     StatusCode::OK
   };
-  assert_eq!(code, expected, "{method} {path} {value}");
+  assert_eq!(code, expected);
   value
 }
 

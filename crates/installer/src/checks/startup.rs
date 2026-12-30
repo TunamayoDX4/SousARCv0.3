@@ -507,6 +507,7 @@ fn check_loopback(
 mod tests {
   use super::*;
   use crate::checks::tests::{AUTHORITY, CONTENT, TestFailure};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[cfg(unix)]
   #[test]

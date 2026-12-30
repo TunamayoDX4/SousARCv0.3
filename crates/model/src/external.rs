@@ -159,9 +159,9 @@ fn bearer_dispatch_accepts_only_spaces_between_scheme_and_token()
     ["sarc_oauth_test", "sarc_mcp_test", "sarc_pat_test"]
   {
     for scheme in ["Bearer ", "bEaReR  ", "BEARER    "] {
-      assert_eq!(
-        bearer_token(&format!("{scheme}{token}")),
-        Some(token)
+      assert!(
+        bearer_token(&format!("{scheme}{token}"))
+          == Some(token)
       );
     }
   }
@@ -173,6 +173,6 @@ fn bearer_dispatch_accepts_only_spaces_between_scheme_and_token()
     "Bearer \tabc",
     "Bearer abc def",
   ] {
-    assert_eq!(bearer_token(value), None);
+    assert!(bearer_token(value).is_none());
   }
 }

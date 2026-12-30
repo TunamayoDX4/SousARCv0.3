@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn distances<'a>(
   page: &'a Value,
@@ -152,11 +153,7 @@ async fn normalized_hops_bind_cursors_and_validate_the_configured_limit()
       &format!("relations?relation=hierarchy&hops={hops}"),
     )
     .await;
-    assert_eq!(
-      response.status(),
-      StatusCode::BAD_REQUEST,
-      "{hops}"
-    );
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
   }
   let mut batch = Batch::default();
   advance(&mut batch, Namespace::Global);

@@ -3,6 +3,7 @@ use sousarc_ssdf::{
   Document,
   resolution::{Issue, Purpose, Resolver, Source},
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::sync::Arc;
 use uuid::Uuid;
 
@@ -150,11 +151,8 @@ fn stale_or_unavailable_lookup_key_never_becomes_a_miss() {
       assert_eq!(failure.issue, issue);
       assert!(view.sources.iter().all(|s| s.document != INPUT));
       let md = view.markdown(&json!({})).unwrap();
-      assert!(md.contains(issue.message()), "{md}");
-      assert!(
-        !md.contains("Leader") && !md.contains("未登録"),
-        "{md}"
-      );
+      assert!(md.contains(issue.message()));
+      assert!(!md.contains("Leader") && !md.contains("未登録"));
       let hits = view.searchable_nodes();
       assert_eq!(hits.len(), 1);
       assert_eq!(hits[0].text, "一覧");
@@ -202,8 +200,7 @@ fn aggregate_cycle_keeps_independent_row_results() {
   let view = read(row, &data, Purpose::Full).finish().unwrap();
   let md = view.markdown(&json!({})).unwrap();
   assert!(
-    md.contains(Issue::Cycle.message()) && md.contains(">30<"),
-    "{md}"
+    md.contains(Issue::Cycle.message()) && md.contains(">30<")
   );
   for key in ["totalCell0A", "meanValue0A"] {
     assert!(view.formula_failures.iter().any(
@@ -279,8 +276,7 @@ fn quoted_range_keeps_its_style_between_host_words() {
     for html in rendered_paragraphs(block.clone(), &data) {
       assert!(
         html.contains(&format!("年齢は<{tag}"))
-          && html.contains(&format!(">「24」</{tag}>です。")),
-        "{html}"
+          && html.contains(&format!(">「24」</{tag}>です。"))
       );
     }
   }
@@ -295,10 +291,7 @@ fn adjacent_struck_cells_have_no_literal_delimiters() {
   second["key"] = json!("inline0000A");
   let block = json!({"type":"paragraph","key":"line000000A","children":[first, second]});
   for html in rendered_paragraphs(block, &data) {
-    assert!(
-      html.contains("<p><s>24</s><s>24</s></p>"),
-      "{html}"
-    );
+    assert!(html.contains("<p><s>24</s><s>24</s></p>"));
   }
 }
 
@@ -314,10 +307,9 @@ fn annotated_color_does_not_hide_the_host_text_boundary() {
     {"type":"text","key":"right00000A","text":"です。"}
   ]});
   let [md, annotated] = rendered_paragraphs(block, &data);
-  assert!(md.contains("<strong>「24」</strong>"), "{md}");
+  assert!(md.contains("<strong>「24」</strong>"));
   assert!(
     annotated.contains("年齢は<strong>「24」〔文字 ")
-      && annotated.contains("〕</strong>です。"),
-    "{annotated}"
+      && annotated.contains("〕</strong>です。")
   );
 }

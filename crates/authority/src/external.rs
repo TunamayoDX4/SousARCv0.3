@@ -364,9 +364,9 @@ mod tests {
               format!(r#"{challenge}, error="invalid_token""#)
             }
           };
-          assert_eq!(
-            reply.headers()[header::WWW_AUTHENTICATE],
-            expected
+          assert!(
+            reply.headers()[header::WWW_AUTHENTICATE]
+              == expected
           );
         }
         let req = Request::get(&uri)
@@ -388,9 +388,9 @@ mod tests {
         AccessFailure::InsufficientScope,
       );
       assert_eq!(denied.status(), 403);
-      assert_eq!(
-        denied.headers()[header::WWW_AUTHENTICATE],
-        format!(r#"{mcp}, error="insufficient_scope""#)
+      assert!(
+        denied.headers()[header::WWW_AUTHENTICATE]
+          == format!(r#"{mcp}, error="insufficient_scope""#)
       );
     }
   }

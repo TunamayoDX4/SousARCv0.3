@@ -16,4 +16,5 @@ regex = "1"
 nix.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"

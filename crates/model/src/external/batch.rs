@@ -121,12 +121,12 @@ mod tests {
       ("source", Resolution::Source),
       ("resolved", Resolution::Resolved),
     ] {
-      assert_eq!(
+      assert!(
         Resolution::deserialize(StrDeserializer::<Error>::new(
           text
         ))
-        .unwrap(),
-        expected
+        .unwrap()
+          == expected
       );
     }
   }

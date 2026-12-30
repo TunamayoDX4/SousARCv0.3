@@ -273,6 +273,7 @@ mod linux {
   mod tests {
     use super::*;
     use crate::checks::tests::TestFailure;
+    use sousarc_test_assertions::assert_eq_redacted as assert_eq;
     use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]

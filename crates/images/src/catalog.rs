@@ -576,7 +576,7 @@ mod tests {
       .usage(owner, &mut Batch::default())
       .await
       .unwrap();
-    assert_eq!((usage.reserved, usage.used), (0, 5));
+    assert!((usage.reserved, usage.used) == (0, 5));
     for name in
       [job.path(), request(owner, token), id(owner, &job.id)]
     {

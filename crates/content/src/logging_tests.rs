@@ -2,6 +2,10 @@ use sousarc_logging::{
   EmitFailure, Level, Logger, LoggingSettings, Prepared,
   Service, Sink,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
@@ -504,7 +508,7 @@ async fn local_rejections_and_static_responses_do_not_send() {
       );
     }
     let reply = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(reply.status().as_u16(), status, "{path}");
+    assert_eq!(reply.status().as_u16(), status);
     assert_eq!(
       reply.headers().contains_key(REQUEST_HEADER),
       id

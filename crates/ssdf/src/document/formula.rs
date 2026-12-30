@@ -1644,6 +1644,7 @@ fn number(stack: &mut Vec<Value<'_>>) -> f64 {
 mod tests {
   use super::*;
   use serde_json::json;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn preview_can_replace_an_ordinary_cell_without_mutating_the_draft()

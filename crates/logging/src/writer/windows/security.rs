@@ -253,7 +253,7 @@ fn a_different_sid_cannot_own_the_directory() {
   let mut other = User([0; WORDS]);
   let mut len = SECURITY_MAX_SID_SIZE;
   // SAFETY: the buffer fits a well-known SID and is aligned.
-  assert_ne!(
+  assert!(
     unsafe {
       CreateWellKnownSid(
         WinWorldSid,
@@ -261,8 +261,7 @@ fn a_different_sid_cannot_own_the_directory() {
         other.0.as_mut_ptr().cast(),
         &mut len,
       )
-    },
-    0
+    } != 0
   );
   assert!(check_owner(&dir.file, true, &other).is_err());
   assert!(check(&dir.file, true).unwrap());

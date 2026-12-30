@@ -289,13 +289,12 @@ fn recheck_uses_the_top_level_id_after_a_nested_ref() {
   let refs = serde_json::to_string(&[link]).unwrap();
   encoded.insert_str(1, &format!("\"refs\":{refs},"));
   let line = encoded.as_bytes();
-  assert_eq!(
-    original(file, line).unwrap().log_event_id,
-    row.log_event_id
+  assert!(
+    original(file, line).unwrap().log_event_id
+      == row.log_event_id
   );
-  assert_eq!(
-    search.verify_copy(file, line),
-    Err(Code::AuditIntegrity)
+  assert!(
+    search.verify_copy(file, line) == Err(Code::AuditIntegrity)
   );
 }
 

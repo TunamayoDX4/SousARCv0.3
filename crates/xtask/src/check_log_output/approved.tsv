@@ -650,6 +650,8 @@ emergency-notice	crates/startup/src/panic.rs		fn emergency_notice ()	std :: io :
 emergency-notice	crates/startup/src/panic.rs		fn emergency_notice ()	std :: io :: stderr () . write_all (b"SousARC PANIC\n")
 emergency-notice	crates/startup/src/panic.rs		fn install_panic_hook ()	panic :: set_hook (Box :: new (| _ | { if ! CATCHING_STARTUP . try_with (Cell :: get) . unwrap_or (false) { emergency_notice () ; } }))
 emergency-notice	crates/startup/src/panic.rs	tests	fn panic_notice_is_fixed_and_caught_startup_is_reported_once ()	error . report ("private-program")
+macro-definition	crates/test-assertions/src/lib.rs		-	sha256:090b6bc21cddbaa489f8535d5d6933ce4ed5512d5eebbbea5418b9e672415e2d
+macro-definition	crates/test-assertions/src/lib.rs		-	sha256:cf094aef745712ebf0bf10360481fc4b01f6f881099a8fe3a34b099ce1b1630e
 typed-tls-event	crates/transport/src/accept.rs		fn accept_failure (logger : & Logger , error : & io :: Error)	event (& ctx , Level :: Error , Stage :: Unknown) . outcome (Outcome :: Failure) . code (Code :: ConnectFailed) . emit ()
 fixture-io	crates/transport/src/accept/tests.rs		async fn both_listeners_preserve_the_observed_peer_and_id_on_keep_alive ()	stream . write_all (b"GET / HTTP/1.1\r\nHost: private.test\r\n\r\nGET / HTTP/1.1\r\nHost: private.test\r\nConnection: close\r\n\r\n")
 preflight-ready	crates/webauthn/examples/preflight.rs		fn ready (address : LabAddress) -> std :: io :: Result < () >	expect (clippy :: disallowed_methods , reason = "Fixed readiness message with the bound loopback port")

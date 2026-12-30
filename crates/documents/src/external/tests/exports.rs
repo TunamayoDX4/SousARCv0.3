@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::{Group, OrderRecord};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
@@ -68,8 +69,7 @@ async fn assert_resolution_requires_strings(f: &Fixture) {
         )
         .await
         .status(),
-        StatusCode::BAD_REQUEST,
-        "resolution: {resolution}"
+        StatusCode::BAD_REQUEST
       );
     }
     for resolution in ["source", "resolved"] {

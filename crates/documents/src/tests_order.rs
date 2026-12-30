@@ -4,6 +4,10 @@ use crate::catalog::{Catalog, WorkingEntry, WorkingVersion};
 use sousarc_model::{
   CreatePage, Placement, ReorderEntries, SaveReceipt,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 pub(super) fn member(
   kind: Kind,

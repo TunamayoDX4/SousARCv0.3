@@ -9,6 +9,10 @@ use sousarc_model::{MovePage, MovePageReceipt, PagePlacement};
 use sousarc_search::{
   SearchDocument, SearchRequest, SearchResponse, VECTOR_MODEL,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[path = "tests_search_resolved.rs"]
@@ -1040,20 +1044,20 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
     )
     .await;
     let nodes = result["node_hits"].as_array().unwrap();
-    assert_eq!(nodes.len(), 1, "{query}");
-    assert_eq!(nodes[0]["node_handle"], *key, "{query}");
-    assert_eq!(nodes[0]["snippet"], snippet, "{query}");
+    assert_eq!(nodes.len(), 1);
+    assert_eq!(nodes[0]["node_handle"], *key);
+    assert_eq!(nodes[0]["snippet"], snippet);
     assert_eq!(result["hits"][0]["anchor"], root["anchor"]);
     let compat =
       search(&legacy_app, &f.owner, query, Some(&f.workshop))
         .await;
-    assert_eq!(compat.len(), 1, "{query}");
+    assert_eq!(compat.len(), 1);
     assert_eq!(
       compat[0].anchor.as_deref(),
       root["anchor"].as_str()
     );
-    assert_eq!(compat[0].field, "body", "{query}");
-    assert_eq!(compat[0].snippet, "要点 参照", "{query}");
+    assert_eq!(compat[0].field, "body");
+    assert_eq!(compat[0].snippet, "要点 参照");
   }
   for query in ["交換札野原", "交換札夜の月"] {
     let request = json!({"query": query, "fields": ["body"], "methods": {"exact": 1.0}});
@@ -1061,13 +1065,12 @@ async fn external_search_returns_exact_nodes_and_keeps_the_legacy_representative
       external_post_search(&app, Some(&access), request).await,
     )
     .await;
-    assert_eq!(result["hits"], json!([]), "{query}");
-    assert_eq!(result["node_hits"], json!([]), "{query}");
+    assert_eq!(result["hits"], json!([]));
+    assert_eq!(result["node_hits"], json!([]));
     assert!(
       search(&legacy_app, &f.owner, query, Some(&f.workshop))
         .await
-        .is_empty(),
-      "{query}"
+        .is_empty()
     );
   }
   let table_result: Value = json_response(
@@ -1370,8 +1373,7 @@ async fn external_scoped_search_uses_visible_page_branches_and_authorizes_root()
         .iter()
         .map(|hit| &hit.entry.key)
         .collect::<Vec<_>>(),
-      expected.iter().map(|row| &row.key).collect::<Vec<_>>(),
-      "{suffix}"
+      expected.iter().map(|row| &row.key).collect::<Vec<_>>()
     );
     assert!(!result.incomplete);
   }
@@ -1403,8 +1405,7 @@ async fn external_scoped_search_uses_visible_page_branches_and_authorizes_root()
       )
       .await
       .status(),
-      StatusCode::BAD_REQUEST,
-      "{suffix}"
+      StatusCode::BAD_REQUEST
     );
   }
 }

@@ -19,6 +19,7 @@ uuid.workspace = true
 zstd = "0.13"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 rmp-serde.workspace = true
 sousarc-fjall = { path = "../fjall" }
 tempfile = "3"
