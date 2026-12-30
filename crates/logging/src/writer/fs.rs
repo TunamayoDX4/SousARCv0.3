@@ -60,7 +60,7 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
   })
 }
 
-pub(crate) struct Directory(File);
+pub(crate) struct Directory(pub(in crate::writer) File);
 
 impl Directory {
   pub fn open(path: &Path) -> Result<Self> {

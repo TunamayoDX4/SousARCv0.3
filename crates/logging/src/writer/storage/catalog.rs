@@ -9,12 +9,12 @@ use crate::LoggingSettings;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashSet, io::Write};
 
-const STATE: &str = "segments.json";
+pub(in crate::writer) const STATE: &str = "segments.json";
 const TEMP: &str = "segments.tmp";
 const LIMIT: u64 = 64 * 1024 * 1024;
 const DAY_MS: i64 = 86_400_000;
 
-pub(super) fn days(
+pub(in crate::writer) fn days(
   settings: LoggingSettings,
   dest: Destination,
 ) -> u32 {
@@ -39,7 +39,10 @@ pub(super) fn day(time: Timestamp) -> i32 {
     + i32::from(d.day())
 }
 
-fn deadline(time: Timestamp, days: u32) -> Result<Timestamp> {
+pub(in crate::writer) fn deadline(
+  time: Timestamp,
+  days: u32,
+) -> Result<Timestamp> {
   let ms = time
     .millis()
     .checked_add(i64::from(days) * DAY_MS)
@@ -49,7 +52,7 @@ fn deadline(time: Timestamp, days: u32) -> Result<Timestamp> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct Segment {
+pub(in crate::writer) struct Segment {
   pub dest: Destination,
   pub id: Identity,
   pub generation: u64,
@@ -60,7 +63,7 @@ pub(super) struct Segment {
   pub length: u64,
   pub damaged: bool,
   pub removing: bool,
-  keep_days: u32,
+  pub(in crate::writer) keep_days: u32,
 }
 
 impl Segment {
@@ -91,14 +94,14 @@ impl Segment {
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct State {
+pub(in crate::writer) struct State {
   version: u8,
   service: Service,
   log: Identity,
   pub high: Timestamp,
   pub incomplete: bool,
   pub operational_cap_mib: u32,
-  next: u64,
+  pub(in crate::writer) next: u64,
   cursors: Vec<Cursor>,
   pub entries: Vec<Segment>,
   #[serde(skip)]

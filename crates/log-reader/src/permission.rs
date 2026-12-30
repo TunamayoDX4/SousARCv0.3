@@ -11,6 +11,7 @@ use std::{
   collections::BTreeSet,
   fs::File,
   io::Read,
+  os::fd::OwnedFd,
   os::unix::fs::MetadataExt,
   path::{Path, PathBuf},
   sync::Arc,
@@ -201,12 +202,29 @@ impl Permission {
   /// Call immediately before using a result. Do not reuse a stale
   /// grant if this returns None.
   pub fn current(&self) -> Option<Grant> {
+    self.checked().cloned()
+  }
+
+  /// 同じ許可に対する反復検査。入力元や項目の複製を省く。
+  pub fn checked(&self) -> Option<&Grant> {
     let s = &self.0;
     let (_, stamp) = permission(&s.root)?;
     if s.stamp != stamp {
       return None;
     }
     s.grant.verify(Some(&s.grant)).ok()?;
-    Some(s.grant.clone())
+    Some(&s.grant)
+  }
+
+  /// 受渡し側で許可と同じ実体を起点にする。取得後も
+  /// 公開直前の current による再確認が必要。
+  pub fn directory(&self) -> Option<OwnedFd> {
+    let dir = files::root(&self.0.root).ok()?;
+    let stat = fstat(&dir).ok()?;
+    if self.0.stamp.directory != (stat.st_dev, stat.st_ino) {
+      return None;
+    }
+    self.checked()?;
+    Some(dir)
   }
 }

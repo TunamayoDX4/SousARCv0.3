@@ -153,6 +153,16 @@ impl Grant {
     self.sources.iter().flat_map(Source::targets)
   }
 
+  /// 受渡しで原本の照合候補を選ぶ期間。開始を含み、終了は含まない。
+  pub fn period(&self) -> &Range<Timestamp> {
+    &self.period
+  }
+
+  /// 許可が失効する最初の時刻。
+  pub fn expires(&self) -> Timestamp {
+    self.expires
+  }
+
   pub(crate) fn validate(&self) -> Result<(), Error> {
     if self.period.is_empty() || self.sources.is_empty() {
       return Err(Error::Denied);

@@ -19,7 +19,7 @@ use std::{
 };
 use time::{Date, macros::format_description};
 
-mod catalog;
+pub(super) mod catalog;
 use catalog::{State, day, days};
 
 const MIB: u64 = 1024 * 1024;
