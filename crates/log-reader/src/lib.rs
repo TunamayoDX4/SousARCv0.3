@@ -52,7 +52,7 @@
 //! その後に各区画の実体と終端を固定する。返された行だけを、
 //! 許可した受渡先へ同名で配置する。本人照会や再配送には使用しない。
 
-#![deny(unsafe_op_in_unsafe_fn)]
+#![forbid(unsafe_code)]
 
 mod access;
 mod extract;

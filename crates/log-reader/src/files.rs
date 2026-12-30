@@ -5,9 +5,8 @@ use nix::{
   sys::stat::{Mode, SFlag, fstat},
 };
 use std::{
-  ffi::CStr,
   fs::File,
-  os::fd::{AsRawFd, OwnedFd},
+  os::fd::OwnedFd,
   os::unix::fs::MetadataExt,
   path::{Component, Path},
   time::SystemTime,
@@ -190,49 +189,19 @@ pub(crate) fn open_log(
   Ok((file, info))
 }
 
-// nix の fs 機能だけで利用できる openat と、Linux の FD 基準の
-// ディレクトリ列挙を組み合わせる。再びパスをたどらない。
-struct Directory(*mut libc::DIR);
-
-impl Drop for Directory {
-  fn drop(&mut self) {
-    // SAFETY: 成功した fdopendir が所有するストリームを一度だけ閉じる。
-    unsafe {
-      libc::closedir(self.0);
-    }
-  }
-}
-
 pub(crate) fn generations(
   dir: &OwnedFd,
   file: LogFile,
   mut check: impl FnMut() -> Result<(), Error>,
 ) -> Result<Vec<Generation>, Error> {
-  let fd = openat(dir, ".", DIRECTORY, Mode::empty())
-    .map_err(|_| Error::Incomplete)?;
-  // SAFETY: fd は開いたディレクトリ。成功時のみ所有権を DIR へ移す。
-  let ptr = unsafe { libc::fdopendir(fd.as_raw_fd()) };
-  if ptr.is_null() {
-    return Err(Error::Incomplete);
-  }
-  std::mem::forget(fd);
-  let stream = Directory(ptr);
+  let mut entries =
+    nix::dir::Dir::openat(dir, ".", DIRECTORY, Mode::empty())
+      .map_err(|_| Error::Incomplete)?;
   let mut result = Vec::new();
-  loop {
+  for entry in entries.iter() {
     check()?;
-    Errno::clear();
-    // SAFETY: ストリームはこの関数でのみ使用し、次の readdir の前に名前を消費する。
-    let entry = unsafe { libc::readdir(stream.0) };
-    if entry.is_null() {
-      if Errno::last_raw() != 0 {
-        return Err(Error::Incomplete);
-      }
-      break;
-    }
-    // SAFETY: readdir が返した d_name は NUL 終端。ポインタを保持しない。
-    let name =
-      unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) };
-    if let Ok(name) = name.to_str()
+    let entry = entry.map_err(|_| Error::Incomplete)?;
+    if let Ok(name) = entry.file_name().to_str()
       && let Some(generation @ Generation::Dated { .. }) =
         Generation::parse(file, name)
     {

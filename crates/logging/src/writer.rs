@@ -1,5 +1,5 @@
 //! 役割ごとに一つの書込スレッドを起動する。
-//! Linux の `/proc/self/fd` で固定したディレクトリを列挙し、
+//! Linux で開いたディレクトリ FD を固定して列挙し、
 //! ファイル操作は親 FD からの相対名で行う。配置検査済みの
 //! `Layout::log()` と `Layout::data()` を渡す。
 //! ログの設定検証に成功してから `open` を呼ぶ。
@@ -80,7 +80,7 @@ mod health;
 pub use health::Status;
 
 #[cfg(target_os = "linux")]
-mod fs;
+pub(crate) mod fs;
 #[cfg(target_os = "linux")]
 mod maintenance;
 #[cfg(target_os = "linux")]
@@ -120,7 +120,7 @@ impl Destination {
 
 #[cfg(target_os = "linux")]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum Failure {
+pub(crate) enum Failure {
   Io,
   Invalid,
   Capacity,

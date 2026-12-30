@@ -11,7 +11,6 @@ use serde::{Deserialize, Serialize};
 use std::{
   fs::File,
   io::Read,
-  os::fd::AsRawFd,
   path::{Component, Path},
 };
 
@@ -29,12 +28,12 @@ const PRIVATE: Mode = Mode::from_bits_truncate(0o600);
   Clone, Copy, Eq, PartialEq, Hash, Serialize, Deserialize,
 )]
 #[serde(deny_unknown_fields)]
-pub(super) struct Identity {
+pub(crate) struct Identity {
   dev: u64,
   inode: u64,
 }
 
-pub(super) struct Entry {
+pub(crate) struct Entry {
   pub id: Identity,
   pub len: u64,
 }
@@ -61,7 +60,7 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
   })
 }
 
-pub(super) struct Directory(File);
+pub(crate) struct Directory(File);
 
 impl Directory {
   pub fn open(path: &Path) -> Result<Self> {
@@ -90,7 +89,18 @@ impl Directory {
     Ok(check(stat::fstat(&self.0)?, true)?.id)
   }
 
+  fn check_name(name: &str) -> Result<()> {
+    if name.is_empty()
+      || name.contains('/')
+      || matches!(name, "." | "..")
+    {
+      return Err(Failure::Invalid);
+    }
+    Ok(())
+  }
+
   pub fn child(&self, name: &str) -> Result<Self> {
+    Self::check_name(name)?;
     self.id()?;
     match stat::mkdirat(
       &self.0,
@@ -101,6 +111,12 @@ impl Directory {
       Err(Errno::EEXIST) => (),
       Err(_) => return Err(Failure::Io),
     }
+    self.existing(name)
+  }
+
+  pub fn existing(&self, name: &str) -> Result<Self> {
+    self.id()?;
+    Self::check_name(name)?;
     let dir = Self(
       fcntl::openat(&self.0, name, DIRECTORY, Mode::empty())?
         .into(),
@@ -147,13 +163,21 @@ impl Directory {
 
   pub fn names(&self) -> Result<Vec<String>> {
     self.id()?;
-    // Enumerate the pinned FD, never the original layout path.
-    // File operations still use openat/fstatat on that FD.
-    let path = format!("/proc/self/fd/{}", self.0.as_raw_fd());
+    let mut entries = nix::dir::Dir::openat(
+      &self.0,
+      ".",
+      DIRECTORY,
+      Mode::empty(),
+    )?;
     let mut names = Vec::new();
-    for item in std::fs::read_dir(path)? {
-      if let Ok(name) = item?.file_name().into_string() {
-        names.push(name);
+    for entry in entries.iter() {
+      let entry = entry?;
+      let name = entry
+        .file_name()
+        .to_str()
+        .map_err(|_| Failure::Invalid)?;
+      if !matches!(name, "." | "..") {
+        names.push(name.to_owned());
       }
     }
     Ok(names)
@@ -161,12 +185,7 @@ impl Directory {
 
   pub fn entry(&self, name: &str) -> Result<Option<Entry>> {
     self.id()?;
-    if name.is_empty()
-      || name.contains('/')
-      || matches!(name, "." | "..")
-    {
-      return Err(Failure::Invalid);
-    }
+    Self::check_name(name)?;
     match stat::fstatat(
       &self.0,
       name,
@@ -245,6 +264,8 @@ impl Directory {
   }
 
   pub fn rename(&self, from: &str, to: &str) -> Result<()> {
+    self.entry(from)?.ok_or(Failure::Io)?;
+    Self::check_name(to)?;
     fcntl::renameat2(
       &self.0,
       from,
@@ -260,12 +281,14 @@ impl Directory {
     from: &str,
     to: &str,
   ) -> Result<()> {
+    self.entry(from)?.ok_or(Failure::Io)?;
     self.entry(to)?;
     fcntl::renameat(&self.0, from, &self.0, to)?;
     self.sync()
   }
 
   pub fn remove(&self, name: &str) -> Result<()> {
+    self.entry(name)?.ok_or(Failure::Io)?;
     unistd::unlinkat(
       &self.0,
       name,

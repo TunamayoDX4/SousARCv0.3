@@ -51,53 +51,42 @@ impl Secret {
   }
 }
 
-pub(super) struct FileKeys(std::path::PathBuf);
+#[cfg(target_os = "linux")]
+pub(super) struct FileKeys {
+  data: std::path::PathBuf,
+  // Preserve identity (including across rename/replacement) after
+  // acquisition. Re-open separately for each short-lived exclusive lock.
+  pinned: std::sync::OnceLock<crate::writer::fs::Directory>,
+}
+
+#[cfg(not(target_os = "linux"))]
+pub(super) struct FileKeys;
 
 impl FileKeys {
   pub(super) fn new(data: &Path) -> Self {
-    Self(data.join("log-keys"))
+    #[cfg(target_os = "linux")]
+    return Self {
+      data: data.to_owned(),
+      pinned: std::sync::OnceLock::new(),
+    };
+    #[cfg(not(target_os = "linux"))]
+    {
+      let _ = data;
+      Self
+    }
   }
 }
 
-#[cfg(unix)]
+#[cfg(target_os = "linux")]
 mod file {
   use super::*;
-  use nix::fcntl::{Flock, FlockArg};
-  use std::{
-    fs::{self, File, OpenOptions},
-    io::{Read, Write},
-    os::unix::fs::{
-      DirBuilderExt, MetadataExt, OpenOptionsExt,
-    },
-  };
+  use crate::writer::{Failure, fs::Directory};
+  use std::io::{Read, Write};
 
-  impl KeyStoreLock for Flock<File> {}
+  impl KeyStoreLock for Directory {}
 
-  fn check(file: &File, dir: bool) -> Result<()> {
-    let m =
-      file.metadata().map_err(|_| Code::AuditKeyFailed)?;
-    let mode = if dir { 0o700 } else { 0o600 };
-    if m.uid() != nix::unistd::geteuid().as_raw()
-      || m.mode() & 0o7777 != mode
-      || if dir {
-        !m.is_dir()
-      } else {
-        !m.is_file() || m.nlink() != 1
-      }
-    {
-      return Err(Code::AuditKeyFailed);
-    }
-    Ok(())
-  }
-
-  fn directory(path: &Path) -> Result<File> {
-    let file = OpenOptions::new()
-      .read(true)
-      .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-      .open(path)
-      .map_err(|_| Code::AuditKeyFailed)?;
-    check(&file, true)?;
-    Ok(file)
+  fn unavailable(_: Failure) -> Code {
+    Code::AuditKeyFailed
   }
 
   fn name(slot: KeySlot) -> String {
@@ -109,70 +98,64 @@ mod file {
     }
   }
 
-  fn file(path: &Path, create: bool) -> Result<File> {
-    let f = OpenOptions::new()
-      .read(true)
-      .write(create)
-      .create_new(create)
-      .mode(0o600)
-      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
-      .open(path)
-      .map_err(|_| Code::AuditKeyFailed)?;
-    check(&f, false)?;
-    Ok(f)
-  }
-
   fn checksum(slot: KeySlot, bytes: &[u8; 32]) -> blake3::Hash {
     blake3::keyed_hash(bytes, name(slot).as_bytes())
+  }
+
+  impl FileKeys {
+    fn directory(&self) -> Result<&Directory> {
+      let pinned =
+        self.pinned.get().ok_or(Code::AuditKeyFailed)?;
+      let current = Directory::open(&self.data)
+        .and_then(|data| data.existing("log-keys"))
+        .map_err(unavailable)?;
+      if current.id().map_err(unavailable)?
+        != pinned.id().map_err(unavailable)?
+      {
+        return Err(Code::AuditKeyFailed);
+      }
+      Ok(pinned)
+    }
   }
 
   #[async_trait::async_trait]
   impl KeyStore for FileKeys {
     async fn lock(&self) -> Result<Box<dyn KeyStoreLock>> {
-      let parent =
-        self.0.parent().ok_or(Code::AuditKeyFailed)?;
-      let data = OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
-        .open(parent)
-        .map_err(|_| Code::AuditKeyFailed)?;
-      let meta =
-        data.metadata().map_err(|_| Code::AuditKeyFailed)?;
-      if meta.uid() != nix::unistd::geteuid().as_raw()
-        || meta.mode() & 0o022 != 0
+      let data =
+        Directory::open(&self.data).map_err(unavailable)?;
+      if self.pinned.get().is_none() {
+        let dir =
+          data.child("log-keys").map_err(unavailable)?;
+        let _ = self.pinned.set(dir);
+      }
+      let lock =
+        data.existing("log-keys").map_err(unavailable)?;
+      if !lock.try_lock().map_err(unavailable)? {
+        return Err(Code::AuditUnavailable);
+      }
+      if lock.id().map_err(unavailable)?
+        != self.directory()?.id().map_err(unavailable)?
       {
         return Err(Code::AuditKeyFailed);
       }
-      match fs::DirBuilder::new().mode(0o700).create(&self.0) {
-        Ok(()) => {
-          data.sync_all().map_err(|_| Code::AuditKeyFailed)?
-        }
-        Err(e)
-          if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(_) => return Err(Code::AuditKeyFailed),
-      }
-      let dir = directory(&self.0)?;
-      let lock =
-        Flock::lock(dir, FlockArg::LockExclusiveNonblock)
-          .map_err(|_| Code::AuditUnavailable)?;
       Ok(Box::new(lock))
     }
 
     async fn slots(&self) -> Result<Vec<KeySlot>> {
-      directory(&self.0)?;
+      let dir = self.directory()?;
       let mut slots = Vec::new();
-      for e in fs::read_dir(&self.0)
-        .map_err(|_| Code::AuditKeyFailed)?
-      {
-        let entry = e.map_err(|_| Code::AuditKeyFailed)?;
-        let filename = entry.file_name();
-        let name =
-          filename.to_str().ok_or(Code::AuditKeyFailed)?;
-        if name.starts_with("isolated-") {
+      for filename in dir.names().map_err(unavailable)? {
+        // Reject links and unexpected modes, including abandoned keys.
+        dir
+          .entry(&filename)
+          .map_err(unavailable)?
+          .ok_or(Code::AuditKeyFailed)?;
+        if filename.starts_with("isolated-") {
           continue;
         }
-        let (kind, id) =
-          name.split_once('-').ok_or(Code::AuditKeyFailed)?;
+        let (kind, id) = filename
+          .split_once('-')
+          .ok_or(Code::AuditKeyFailed)?;
         let id =
           id.parse().map_err(|_| Code::AuditKeyFailed)?;
         slots.push(match kind {
@@ -189,8 +172,10 @@ mod file {
       slot: KeySlot,
       out: &mut [u8; 32],
     ) -> Result<()> {
-      directory(&self.0)?;
-      let mut f = file(&self.0.join(name(slot)), false)?;
+      let mut f = self
+        .directory()?
+        .read(&name(slot))
+        .map_err(unavailable)?;
       if f.metadata().map_err(|_| Code::AuditKeyFailed)?.len()
         != 64
       {
@@ -211,42 +196,38 @@ mod file {
       slot: KeySlot,
       key: &[u8; 32],
     ) -> Result<()> {
-      let dir = directory(&self.0)?;
-      let mut file = file(&self.0.join(name(slot)), true)?;
+      let dir = self.directory()?;
+      let mut file =
+        dir.create(&name(slot)).map_err(unavailable)?;
       file
         .write_all(key)
         .and_then(|_| {
           file.write_all(checksum(slot, key).as_bytes())
         })
         .and_then(|_| file.sync_all())
-        .and_then(|_| dir.sync_all())
-        .map_err(|_| Code::AuditKeyFailed)
+        .map_err(|_| Code::AuditKeyFailed)?;
+      dir.sync().map_err(unavailable)
     }
 
     async fn quarantine(&self, slot: KeySlot) -> Result<()> {
-      let dir = directory(&self.0)?;
-      let source = self.0.join(name(slot));
-      file(&source, false)?;
-      let target =
-        self.0.join(format!("isolated-{}", name(slot)));
-      fs::hard_link(&source, &target)
-        .and_then(|_| fs::remove_file(&source))
-        .and_then(|_| dir.sync_all())
-        .map_err(|_| Code::AuditKeyFailed)
+      let dir = self.directory()?;
+      let name = name(slot);
+      dir.read(&name).map_err(unavailable)?;
+      dir
+        .rename(&name, &format!("isolated-{name}"))
+        .map_err(unavailable)
     }
 
     async fn discard(&self, slot: KeySlot) -> Result<()> {
-      let dir = directory(&self.0)?;
-      let path = self.0.join(name(slot));
-      file(&path, false)?;
-      fs::remove_file(&path)
-        .and_then(|_| dir.sync_all())
-        .map_err(|_| Code::AuditKeyFailed)
+      let dir = self.directory()?;
+      let name = name(slot);
+      dir.read(&name).map_err(unavailable)?;
+      dir.remove(&name).map_err(unavailable)
     }
   }
 }
 
-#[cfg(not(unix))]
+#[cfg(not(target_os = "linux"))]
 #[async_trait::async_trait]
 impl KeyStore for FileKeys {
   async fn lock(&self) -> Result<Box<dyn KeyStoreLock>> {

@@ -11,7 +11,7 @@ mod keys;
 mod lookup;
 mod mapping;
 mod outbox;
-#[cfg(all(test, unix))]
+#[cfg(all(test, target_os = "linux"))]
 mod tests;
 
 pub use delivery::Delivery;

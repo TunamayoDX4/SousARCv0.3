@@ -4184,7 +4184,6 @@ name = "sousarc-log-reader"
 version = "0.3.0"
 dependencies = [
  "blake3",
- "libc",
  "nix",
  "regex",
  "serde",

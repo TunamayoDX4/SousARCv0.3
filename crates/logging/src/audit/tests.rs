@@ -1162,3 +1162,34 @@ async fn rate_and_byte_limits() {
     Ok(Commit::AppliedWithGap)
   );
 }
+
+#[tokio::test]
+async fn replaced_key_directory_or_ancestor_is_never_followed()
+{
+  use std::os::unix::fs::{PermissionsExt, symlink};
+  let f = Fixture::new().await;
+  let data = f.dir.path();
+  let path = data.join("log-keys");
+  let pin = data.join("moved");
+  std::fs::rename(&path, &pin).unwrap();
+  std::fs::create_dir(&path).unwrap();
+  std::fs::set_permissions(
+    &path,
+    std::fs::Permissions::from_mode(0o700),
+  )
+  .unwrap();
+  assert_eq!(
+    f.commit(grant()).await,
+    Err(Code::AuditKeyFailed)
+  );
+  assert!(f.handle.rotate(Reason::Scheduled).await.is_err());
+  assert!(std::fs::read_dir(&path).unwrap().next().is_none());
+  std::fs::remove_dir(&path).unwrap();
+  std::fs::rename(&pin, &path).unwrap();
+  let tmp = tempfile::tempdir().unwrap();
+  let alias = tmp.path().join("alias");
+  symlink(data.parent().unwrap(), &alias).unwrap();
+  let keys =
+    keys::FileKeys::new(&alias.join(data.file_name().unwrap()));
+  assert!(keys.lock().await.is_err());
+}
