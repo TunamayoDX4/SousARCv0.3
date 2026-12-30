@@ -387,7 +387,7 @@ async fn only_a_complete_session_response_renews_the_lease() {
   let (error, _) = f
     .request("images", "tools/call", params, json!(id))
     .await;
-  assert_eq!(error["result"]["isError"], true);
+  assert!(error["result"]["isError"] == true);
   assert!(
     error["result"]["content"][0]["text"]
       .as_str()
@@ -442,10 +442,10 @@ async fn base64_budget_includes_the_restored_unsigned_id_and_wrapper()
     f.state.size.store(size + 1, SeqCst);
     let error = f.images(method, params).await;
     let message = if method == "resources/read" {
-      assert_eq!(error["error"]["code"], -32603);
+      assert!(error["error"]["code"] == -32603);
       &error["error"]["message"]
     } else {
-      assert_eq!(error["result"]["isError"], true);
+      assert!(error["result"]["isError"] == true);
       &error["result"]["content"][0]["text"]
     };
     assert!(message.as_str().unwrap().contains("vision"));

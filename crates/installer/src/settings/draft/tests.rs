@@ -284,36 +284,38 @@ fn completes_defaults_but_requires_explicit_missing_inputs() {
   assert!(draft.review().is_err());
   confirm(&mut draft, "storage.driver");
   let output = review_doc(&draft);
-  assert_eq!(
-    output["authority"]["max_document_bytes"].as_integer(),
-    Some(sousarc_transport::default_document_limit() as i64)
+  assert!(
+    output["authority"]["max_document_bytes"].as_integer()
+      == Some(
+        sousarc_transport::default_document_limit() as i64
+      )
   );
-  assert_eq!(
-    output["authority"]["max_relation_hops"].as_integer(),
-    Some(
-      sousarc_model::external::default_max_relation_hops().get()
-        as i64
-    )
+  assert!(
+    output["authority"]["max_relation_hops"].as_integer()
+      == Some(
+        sousarc_model::external::default_max_relation_hops()
+          .get() as i64
+      )
   );
-  assert_eq!(
-    output["authority"]["session_idle_seconds"].as_integer(),
-    Some(86400)
+  assert!(
+    output["authority"]["session_idle_seconds"].as_integer()
+      == Some(86400)
   );
-  assert_eq!(
-    output["images"]["active_storage"].as_str(),
-    Some("local")
+  assert!(
+    output["images"]["active_storage"].as_str()
+      == Some("local")
   );
-  assert_eq!(
-    output["images"]["storages"]["local"]["kind"].as_str(),
-    Some("filesystem")
+  assert!(
+    output["images"]["storages"]["local"]["kind"].as_str()
+      == Some("filesystem")
   );
-  assert_eq!(
-    output["images"]["max_upload_bytes"].as_integer(),
-    Some(33554432)
+  assert!(
+    output["images"]["max_upload_bytes"].as_integer()
+      == Some(33554432)
   );
-  assert_eq!(
-    output["auth"]["email_delivery_enabled"].as_bool(),
-    Some(false)
+  assert!(
+    output["auth"]["email_delivery_enabled"].as_bool()
+      == Some(false)
   );
   assert_eq!(
     output["auth"]["api_verifier"]["enabled"]
@@ -690,9 +692,8 @@ fn database_mail_and_dictionary_optional_fields() {
   set(&mut draft, "auth.email_delivery_enabled", "false")
     .unwrap();
   let output = review_doc(&draft);
-  assert_eq!(
-    output["auth"]["smtp_host"].as_str(),
-    Some("localhost")
+  assert!(
+    output["auth"]["smtp_host"].as_str() == Some("localhost")
   );
   assert!(output["auth"].get("smtp_password_env").is_none());
 }
@@ -850,9 +851,8 @@ fn unknown_keys_are_deleted_only_in_strict_sections() {
   for key in
     ["authority.future", "auth.future", "storage.future"]
   {
-    assert_eq!(
-      Path::new(key).text(&output),
-      Some("private value")
+    assert!(
+      Path::new(key).text(&output) == Some("private value")
     );
   }
   for key in [
@@ -931,11 +931,10 @@ fn edits_inline_tables_and_quoted_storage_names_without_flattening()
   assert!(text.contains("# preserve local"));
   assert!(text.contains("# preserve archive"));
   let output = review_doc(&draft);
-  assert_eq!(
-    storage.child("region").text(&output),
-    Some("new-region")
+  assert!(
+    storage.child("region").text(&output) == Some("new-region")
   );
-  assert_eq!(storage.child("prefix").text(&output), Some(""));
+  assert!(storage.child("prefix").text(&output) == Some(""));
   assert!(
     storage.child("root").get(&output).unwrap().is_none()
   );

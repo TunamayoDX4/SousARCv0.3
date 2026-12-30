@@ -1491,9 +1491,9 @@ async fn navigation_checks_authority_shape_before_updating_handle_leases()
     Some((StatusCode::PAYLOAD_TOO_LARGE, error.clone()));
   let rest = f.get("grant1", &format!("{base}?{links}")).await;
   assert_eq!(rest.status(), StatusCode::PAYLOAD_TOO_LARGE);
-  assert_eq!(
-    serde_json::from_slice::<Value>(&data(rest).await).unwrap(),
-    error
+  assert!(
+    serde_json::from_slice::<Value>(&data(rest).await).unwrap()
+      == error
   );
   let mcp = f.tool(
     "list_document_relations",
@@ -2212,11 +2212,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
     let mut arguments = arguments;
     arguments["handle"] = json!(id);
     let reply = invoke(&grant, name, arguments.clone()).await;
-    assert_eq!(
-      reply.err().map(|e| e.0),
-      Some(-32602),
-      "{name}: {arguments}"
-    );
+    assert!(reply.err().map(|e| e.0) == Some(-32602));
   }
   assert_eq!(f.a.reads.load(SeqCst), 0);
   let stale = format!(
@@ -2371,7 +2367,7 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     stale.extensions().get::<PendingSessionRead>().is_none()
   );
   let invalid = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","occurrence":1})).await;
-  assert_eq!(invalid.err().map(|e| e.0), Some(-32602));
+  assert!(invalid.err().map(|e| e.0) == Some(-32602));
   let reply = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"0"})).await.ok().unwrap();
   let read =
     reply.extensions().get::<PendingRead>().unwrap().clone();

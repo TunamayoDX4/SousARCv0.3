@@ -111,7 +111,7 @@ fn public_dispatch_receives_only_the_underlying_format() {
     ))
     .err()
     .unwrap();
-    assert_eq!(err.0, -32602);
+    assert!(err.0 == -32602);
   }
 }
 
@@ -143,9 +143,9 @@ fn invalid_argument_combinations_are_rpc_errors() {
       json!({"handle":"AAAAAAAAAAA","heading":null}),
     ),
   ] {
-    assert_eq!(
-      schema::validate(&tool(name, args)).err().unwrap().0,
-      -32602
+    assert!(
+      schema::validate(&tool(name, args)).err().unwrap().0
+        == -32602
     );
   }
   assert!(
@@ -287,7 +287,7 @@ async fn domain_failures_and_encoded_output_limit_are_tool_errors()
     .await
     .ok()
     .unwrap();
-  assert_eq!(error["isError"], true);
+  assert!(error["isError"] == true);
   assert!(
     error["content"][0]["text"]
       .as_str()
@@ -483,9 +483,9 @@ fn annotated_inputs_are_exclusive_to_body_reads() {
       json!({"format":"annotated","images":"all"}),
     ),
   ] {
-    assert_eq!(
-      schema::validate(&tool(name, args)).err().unwrap().0,
-      -32602
+    assert!(
+      schema::validate(&tool(name, args)).err().unwrap().0
+        == -32602
     );
   }
 }
@@ -554,7 +554,7 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
       .await
       .ok()
       .unwrap();
-  assert_eq!(error["isError"], true);
+  assert!(error["isError"] == true);
   assert!(
     error["content"][0]["text"]
       .as_str()

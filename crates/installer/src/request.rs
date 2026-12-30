@@ -77,9 +77,11 @@ mod tests {
     assert!(default.selected(Resource::Content));
     assert!(default.selected(Resource::Wasm));
     assert!(!default.selected(Resource::Tests));
-    assert_eq!(
-      default.output(Path::new("workspace")),
-      Path::new("workspace/target/xtask/artifacts/release")
+    assert!(
+      default.output(Path::new("workspace"))
+        == Path::new(
+          "workspace/target/xtask/artifacts/release"
+        )
     );
 
     let multiple = BuildArgs {
@@ -91,9 +93,9 @@ mod tests {
     assert!(multiple.selected(Resource::Tests));
     assert!(!multiple.selected(Resource::Authority));
     assert!(!multiple.selected(Resource::Wasm));
-    assert_eq!(
-      multiple.output(Path::new("workspace")),
-      Path::new("workspace/target/xtask/artifacts/debug")
+    assert!(
+      multiple.output(Path::new("workspace"))
+        == Path::new("workspace/target/xtask/artifacts/debug")
     );
 
     let all = BuildArgs {

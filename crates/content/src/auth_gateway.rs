@@ -239,7 +239,7 @@ mod tests {
     }
     let error =
       TlsError::AlertReceived(Alert::CertificateRequired);
-    assert_eq!(classify(&error, true).code, Code::TlsRejected);
+    assert!(classify(&error, true).code == Code::TlsRejected);
   }
 
   #[tokio::test]

@@ -11,9 +11,9 @@ fn invalid_worker_threads_reports_a_safe_repair_once() {
   if env::var_os(CHILD).is_some() {
     let error =
       sousarc_transport::startup_runtime().unwrap_err();
-    assert_eq!(
-      error.report("sousarc-content-server"),
-      ExitCode::FAILURE
+    assert!(
+      error.report("sousarc-content-server")
+        == ExitCode::FAILURE
     );
     process::exit(1);
   }

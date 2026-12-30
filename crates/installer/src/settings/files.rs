@@ -408,9 +408,8 @@ mod tests {
       bail!("simulated publication failure")
     })
     .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "simulated publication failure"
+    assert!(
+      error.to_string() == "simulated publication failure"
     );
     for file in &initial.files {
       assert_eq!(
