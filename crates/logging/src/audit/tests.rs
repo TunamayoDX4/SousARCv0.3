@@ -1,0 +1,1164 @@
+use super::*;
+use sousarc_store::{Store, deadline_expired};
+use std::{
+  collections::BTreeMap,
+  sync::atomic::{AtomicBool, AtomicUsize, Ordering::SeqCst},
+};
+use tempfile::TempDir;
+
+#[derive(Default)]
+struct Db {
+  rows: Mutex<BTreeMap<String, Vec<u8>>>,
+  lose: AtomicBool,
+  fail: AtomicBool,
+  conflicts: AtomicUsize,
+  lose_ack: AtomicBool,
+  stop_ack: AtomicBool,
+  stop_commit: AtomicBool,
+  entered: Notify,
+  resume: Notify,
+  attempts: Mutex<Vec<(LogEventId, Option<u64>)>>,
+}
+
+#[async_trait::async_trait]
+impl Store for Db {
+  async fn get(
+    &self,
+    key: &str,
+  ) -> anyhow::Result<Option<Vec<u8>>> {
+    anyhow::ensure!(
+      !self.fail.load(SeqCst),
+      "synthetic_private_db_error"
+    );
+    Ok(self.rows.lock().unwrap().get(key).cloned())
+  }
+
+  async fn scan(
+    &self,
+    prefix: &str,
+  ) -> anyhow::Result<Vec<sousarc_store::Record>> {
+    anyhow::ensure!(
+      !self.fail.load(SeqCst),
+      "synthetic_private_db_error"
+    );
+    Ok(
+      self
+        .rows
+        .lock()
+        .unwrap()
+        .iter()
+        .filter(|(k, _)| k.starts_with(prefix))
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect(),
+    )
+  }
+
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    deadline: Option<u64>,
+  ) -> anyhow::Result<bool> {
+    anyhow::ensure!(
+      !self.fail.load(SeqCst),
+      "synthetic_private_db_error"
+    );
+    if self.stop_ack.load(SeqCst)
+      && batch.writes.iter().any(|(k, v)| {
+        k.starts_with("logging/authority/v1/pending/")
+          && v.is_none()
+      })
+    {
+      self.entered.notify_one();
+      std::future::pending::<()>().await;
+    }
+    if batch
+      .writes
+      .iter()
+      .any(|(key, _)| key.starts_with("auth/"))
+      && self.stop_commit.swap(false, SeqCst)
+    {
+      self.entered.notify_one();
+      self.resume.notified().await;
+    }
+    let mut rows = self.rows.lock().unwrap();
+    if deadline_expired(deadline)
+      || batch
+        .checks
+        .iter()
+        .any(|(k, v)| rows.get(k) != v.as_ref())
+    {
+      return Ok(false);
+    }
+    let mut business = false;
+    let mut ack = false;
+    let mut id = None;
+    for (k, v) in &batch.writes {
+      business |= k.starts_with("auth/");
+      if k.starts_with("logging/authority/v1/pending/") {
+        ack |= v.is_none();
+        id =
+          k.rsplit_once('/').and_then(|(_, s)| s.parse().ok());
+      }
+    }
+    if business && let Some(id) = id {
+      self.attempts.lock().unwrap().push((id, deadline));
+      if self.conflicts.load(SeqCst) > 0 {
+        self.conflicts.fetch_sub(1, SeqCst);
+        return Ok(false);
+      }
+    }
+    for (k, v) in batch.writes {
+      if let Some(v) = v {
+        rows.insert(k, v);
+      } else {
+        rows.remove(&k);
+      }
+    }
+    anyhow::ensure!(
+      !(business && self.lose.swap(false, SeqCst)),
+      "synthetic_private_db_error"
+    );
+    anyhow::ensure!(
+      !(ack && self.lose_ack.swap(false, SeqCst)),
+      "synthetic_private_db_error"
+    );
+    Ok(true)
+  }
+}
+
+#[derive(Default)]
+struct Capture {
+  observed: Mutex<Vec<Prepared>>,
+  delivered: Mutex<Vec<Prepared>>,
+  fail: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Sink for Capture {
+  fn try_submit(
+    &self,
+    item: Prepared,
+  ) -> std::result::Result<(), EmitFailure> {
+    self.observed.lock().unwrap().push(item);
+    Ok(())
+  }
+
+  async fn deliver(
+    &self,
+    item: Prepared,
+  ) -> std::result::Result<(), EmitFailure> {
+    self.delivered.lock().unwrap().push(item);
+    if self.fail.load(SeqCst) {
+      Err(EmitFailure::Io)
+    } else {
+      Ok(())
+    }
+  }
+}
+
+#[async_trait::async_trait]
+impl Archive for Capture {
+  async fn read(
+    &self,
+    _: DestinationId,
+    _: u64,
+    _: Timestamp,
+    _: Timestamp,
+    visit: &mut Visit<'_>,
+  ) -> Result<()> {
+    for item in self.delivered.lock().unwrap().iter() {
+      visit(item.record().file_name(), item.full())?;
+    }
+    Ok(())
+  }
+}
+
+struct Allow(AtomicUsize);
+
+#[async_trait::async_trait]
+impl Authorizer for Allow {
+  async fn permits(&self, _: &Lookup<'_>) -> bool {
+    self.0.fetch_add(1, SeqCst) < 100
+  }
+}
+
+struct Fixture {
+  dir: TempDir,
+  db: Arc<Db>,
+  capture: Arc<Capture>,
+  handle: AuditHandle,
+  ctx: LogContext,
+}
+
+impl Fixture {
+  async fn new() -> Self {
+    Self::with_limits(Limits::default()).await
+  }
+  async fn with_limits(limits: Limits) -> Self {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::set_permissions(
+      dir.path(),
+      std::fs::Permissions::from_mode(0o700),
+    )
+    .unwrap();
+    let db = Arc::new(Db::default());
+    let capture = Arc::new(Capture::default());
+    let logger = Logger::new(
+      Service::Authority,
+      LoggingSettings::for_service(Service::Authority),
+      capture.clone(),
+    )
+    .unwrap();
+    let ctx = logger.root().unwrap();
+    let handle = AuditHandle::open_with(
+      db.clone(),
+      logger,
+      Arc::new(keys::FileKeys::new(dir.path())),
+      None,
+      limits,
+    )
+    .await
+    .unwrap();
+    assert!(handle.destination().is_some());
+    Self {
+      dir,
+      db,
+      capture,
+      handle,
+      ctx,
+    }
+  }
+
+  async fn reopen(&self) -> AuditHandle {
+    AuditHandle::open(
+      self.db.clone(),
+      self.ctx.logger().clone(),
+      self.dir.path(),
+    )
+    .await
+    .unwrap()
+  }
+
+  async fn commit(&self, change: Change<'_>) -> Result<Commit> {
+    self
+      .handle
+      .commit(&self.ctx, business(), None, change)
+      .await
+  }
+
+  async fn pending(&self) -> Vec<Prepared> {
+    self
+      .handle
+      .snapshot(
+        self.handle.destination().unwrap(),
+        &mut Batch::default(),
+      )
+      .await
+      .unwrap()
+  }
+
+  fn set(&self, at: Timestamp) {
+    self.handle.0.clock.store(at.millis(), SeqCst);
+  }
+
+  async fn advance(&self, ms: i64) -> Timestamp {
+    let at = Timestamp::from_millis(
+      self.handle.now().unwrap().millis() + ms,
+    )
+    .unwrap();
+    self.set(at);
+    at
+  }
+}
+
+fn business() -> Batch {
+  Batch {
+    checks: vec![("auth/key".into(), None)],
+    writes: vec![("auth/value".into(), Some(vec![1]))],
+  }
+}
+
+fn user() -> VerifiedUser {
+  VerifiedUser::new(
+    Uuid::parse_str("018f0000-0000-7000-8000-000000000001")
+      .unwrap(),
+  )
+  .unwrap()
+}
+
+fn grant() -> Change<'static> {
+  Change::Grant(Operation::LoginFinish, user())
+}
+
+fn revoke() -> Change<'static> {
+  Change::Revoke(Operation::Logout, Some(user()))
+}
+
+fn request(from: Timestamp, to: Timestamp) -> Lookup<'static> {
+  Lookup {
+    approval: Approval {
+      operator: Uuid::from_u128(66),
+      id: Uuid::now_v7(),
+      expires_at: seconds(to).unwrap() + DAY * 365,
+      purpose: Purpose::AccessRequest,
+    },
+    subject: Subject {
+      identity: Identity {
+        user: user(),
+        login: "SyntheticLogin",
+        since: from,
+      },
+      at: from,
+      until: None,
+    },
+    from,
+    to,
+    operations: &[
+      Operation::LoginFinish,
+      Operation::AccountIdChange,
+      Operation::AccountDelete,
+    ],
+  }
+}
+
+#[test]
+fn uuid_vectors() {
+  let upper = VerifiedUser::new(
+    Uuid::parse_str("018F0000-0000-7000-8000-000000000001")
+      .unwrap(),
+  )
+  .unwrap();
+  assert!(user() == upper);
+  assert!(VerifiedUser::new(Uuid::nil()).is_err());
+  assert!(Uuid::parse_str("definitely-not-a-uuid").is_err());
+  for (start, expected) in [
+    (
+      0,
+      "1d9019a7c46b8b6a9a1692c0fdd96bc61c2c3642a41bcc4336b171d0923acc41",
+    ),
+    (
+      1,
+      "156da9d7c482f958b1e3673e21cb37c35bf8726543cb52edcbb841b3df8bde56",
+    ),
+  ] {
+    let key = keys::Secret(zeroize::Zeroizing::new(
+      std::array::from_fn(|i| i as u8 + start),
+    ));
+    assert!(key.actor(upper).unwrap().as_str() == expected);
+  }
+}
+
+#[tokio::test]
+async fn business_conditions_and_unknown() {
+  let f = Fixture::new().await;
+  let ctx = &f.ctx;
+  let mut batch = business();
+  batch.checks[0].1 = Some(vec![1]);
+  assert_eq!(
+    f.handle.commit(ctx, batch, None, grant()).await,
+    Ok(Commit::NotApplied)
+  );
+  assert_eq!(
+    f.handle.commit(ctx, business(), Some(1), grant()).await,
+    Ok(Commit::NotApplied)
+  );
+  assert_eq!(f.pending().await.len(), 1);
+  f.db.attempts.lock().unwrap().clear();
+  f.db.conflicts.store(2, SeqCst);
+  let deadline =
+    seconds(f.handle.now().unwrap()).unwrap() + 1000;
+  let result = f
+    .handle
+    .commit(ctx, business(), Some(deadline), grant())
+    .await
+    .unwrap();
+  let Commit::Applied(reference) = result else {
+    panic!("commit")
+  };
+  let attempts = f.db.attempts.lock().unwrap().clone();
+  assert_eq!(
+    attempts,
+    vec![(reference.id(), Some(deadline)); 3]
+  );
+  assert_eq!(f.pending().await.len(), 2);
+  f.db.lose.store(true, SeqCst);
+  assert_eq!(f.commit(grant()).await, Ok(Commit::Unknown));
+  let pending = f.pending().await;
+  assert_eq!(pending.len(), 3);
+  let observed = f.capture.observed.lock().unwrap();
+  assert_eq!(observed.len(), 1);
+  let unknown = observed[0].record();
+  assert_eq!(unknown.code, Some(Code::DbResultUnknown));
+  assert_eq!(unknown.outcome, Some(Outcome::Unknown));
+  assert!(unknown.actor_hash.is_none());
+  assert!(!pending.iter().any(|item| item.event_ref().id() == unknown.log_event_id));
+  assert!(observed[0].summary().is_some());
+}
+
+#[tokio::test]
+async fn fail_closed_and_revoke_priority() {
+  let f = Fixture::with_limits(Limits {
+    normal_rows: 1,
+    reserve_rows: 1,
+    ..Limits::default()
+  })
+  .await;
+  assert_eq!(f.commit(grant()).await, Err(Code::AuditBacklog));
+  assert!(f.db.get("auth/value").await.unwrap().is_none());
+  assert!(matches!(
+    f.commit(revoke()).await,
+    Ok(Commit::Applied(_))
+  ));
+  assert_eq!(
+    f.commit(revoke()).await,
+    Ok(Commit::AppliedWithGap)
+  );
+  assert_eq!(
+    f.db
+      .scan("logging/authority/v1/gap/")
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
+  assert_eq!(f.pending().await.len(), 2);
+  f.db.fail.store(true, SeqCst);
+  assert_eq!(f.commit(revoke()).await, Ok(Commit::Unknown));
+  assert_eq!(f.commit(grant()).await, Err(Code::DbUnavailable));
+  f.db.fail.store(false, SeqCst);
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    2
+  );
+  f.db.conflicts.store(3, SeqCst);
+  assert_eq!(
+    f.commit(grant()).await,
+    Err(Code::AuditUnavailable)
+  );
+  f.db.conflicts.store(1, SeqCst);
+  assert_eq!(
+    f.commit(revoke()).await,
+    Ok(Commit::AppliedWithGap)
+  );
+}
+
+#[tokio::test]
+async fn lost_key_and_restart() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let id = state.current().unwrap().id;
+  let dir = f.dir.path().join("log-keys");
+  let path = dir.join(format!("actor-{}", id.as_str()));
+  std::fs::remove_file(&path).unwrap();
+  let again = f.reopen().await;
+  assert_eq!(
+    again.destination().unwrap().as_str(),
+    f.handle.destination().unwrap().as_str()
+  );
+  assert!(
+    again
+      .commit(&f.ctx, business(), None, grant())
+      .await
+      .is_err()
+  );
+  assert!(matches!(
+    again.commit(&f.ctx, business(), None, revoke()).await,
+    Ok(Commit::Applied(_))
+  ));
+  assert!(!path.exists());
+  let rows = again
+    .snapshot(
+      again.destination().unwrap(),
+      &mut Batch::default(),
+    )
+    .await
+    .unwrap();
+  assert!(rows.iter().all(|r| r.record().actor_hash.is_none()));
+  assert_eq!(
+    f.db
+      .scan("logging/authority/v1/gap/")
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
+  assert!(f.commit(grant()).await.is_err());
+  std::fs::remove_file(
+    dir.join(format!("mapping-{}", state.mapping.as_str())),
+  )
+  .unwrap();
+  let degraded = f.reopen().await;
+  assert!(degraded.destination().is_none());
+  assert_eq!(
+    degraded
+      .commit(&f.ctx, business(), None, revoke())
+      .await,
+    Ok(Commit::AppliedWithGap)
+  );
+}
+
+#[tokio::test]
+async fn sync_ack_replay_and_corruption() {
+  let f = Fixture::new().await;
+  f.capture.fail.store(true, SeqCst);
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap_err(),
+    Code::LogIo
+  );
+  assert_eq!(f.pending().await.len(), 1);
+  f.capture.fail.store(false, SeqCst);
+  let h = f.reopen().await;
+  assert_eq!(h.deliver_once().await.unwrap().delivered, 1);
+  let delivered = f.capture.delivered.lock().unwrap().clone();
+  assert_eq!(delivered[0].full(), delivered[1].full());
+  assert_eq!(delivered[0].record().event, Event::KeyRotation);
+  for _ in 0..2 {
+    assert!(matches!(
+      h.commit(&f.ctx, business(), None, grant())
+        .await
+        .unwrap(),
+      Commit::Applied(_)
+    ));
+  }
+  let (path, _) = f
+    .db
+    .scan(&outbox::prefix(h.destination().unwrap()))
+    .await
+    .unwrap()
+    .remove(0);
+  f.db
+    .rows
+    .lock()
+    .unwrap()
+    .insert(path, b"synthetic_private_corruption".to_vec());
+  let report = h.deliver_once().await.unwrap();
+  assert_eq!((report.delivered, report.isolated), (1, 1));
+  assert_eq!(
+    f.db
+      .scan("logging/authority/v1/isolated/")
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
+  assert_eq!(h.deliver_once().await.unwrap().delivered, 0);
+}
+
+#[tokio::test]
+async fn rotation_expiry_and_clock() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let old = state.current().unwrap();
+  let at =
+    Timestamp::from_millis(old.expires as i64 * 1000 - 1)
+      .unwrap();
+  f.set(at);
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let (_, deadline) = f.db.attempts.lock().unwrap()[0];
+  assert_eq!(deadline, Some(old.expires));
+  f.advance(1).await;
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let (rotated, _) = f.handle.state().await.unwrap();
+  assert_eq!(rotated.generations.len(), 2);
+  assert_ne!(rotated.current().unwrap().id, old.id);
+  f.set(at);
+  assert!(f.commit(grant()).await.is_err());
+  f.advance(1).await;
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    4
+  );
+  f.advance(1).await;
+  assert!(f.handle.rotate(Reason::Manual).await.is_ok());
+  f.advance(1).await;
+  assert!(f.handle.rotate(Reason::Emergency).await.is_ok());
+  let (state, _) = f.handle.state().await.unwrap();
+  assert!(state.generations[2].revoked);
+}
+
+#[tokio::test]
+async fn lookup_permissions_and_delivery_race() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let from = state.current().unwrap().start;
+  let to = f.advance(1).await;
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let query = request(from, to);
+  let auth = Allow(AtomicUsize::new(0));
+  struct Race<'a>(&'a Fixture);
+  #[async_trait::async_trait]
+  impl Archive for Race<'_> {
+    async fn read(
+      &self,
+      site: DestinationId,
+      owner: u64,
+      from: Timestamp,
+      to: Timestamp,
+      visit: &mut Visit<'_>,
+    ) -> Result<()> {
+      self.0.handle.deliver_once().await?;
+      self.0.capture.read(site, owner, from, to, visit).await
+    }
+  }
+  let mut pages = Vec::new();
+  let result = f
+    .handle
+    .lookup(&f.ctx, &query, &auth, &Race(&f), |rows| {
+      pages.extend_from_slice(rows);
+      Ok(())
+    })
+    .await;
+  assert_eq!(result, Ok(LookupResult::Found));
+  assert_eq!(pages.len(), 1);
+  assert!(
+    pages[0].key_id.is_none()
+      && pages[0].actor_hash.is_none()
+      && pages[0].refs.is_none()
+  );
+  let rows = f.capture.delivered.lock().unwrap().clone();
+  assert!(
+    rows
+      .iter()
+      .any(|r| r.record().event == Event::AuditLookup
+        && r.record().stage == Some(Stage::Start))
+  );
+  let stop = f.pending().await.remove(0);
+  assert_eq!(stop.record().stage, Some(Stage::Stop));
+  assert_eq!(stop.record().count, Some(1));
+  assert!(stop.record().actor_hash.is_none());
+  assert_eq!(
+    f.handle
+      .lookup(&f.ctx, &query, &auth, &Race(&f), |_| panic!(
+        "replay"
+      ))
+      .await,
+    Err(Code::AuditLookupDenied)
+  );
+  let denied = Allow(AtomicUsize::new(97));
+  assert_eq!(
+    f.handle
+      .lookup(
+        &f.ctx,
+        &request(from, to),
+        &denied,
+        &Race(&f),
+        |_| panic!("revoked")
+      )
+      .await,
+    Err(Code::AuditLookupDenied)
+  );
+}
+
+#[tokio::test]
+async fn encrypted_rename_deletion_and_retention() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let from = state.current().unwrap().start;
+  let identity = Identity {
+    user: user(),
+    since: from,
+    login: "SyntheticLogin",
+  };
+  f.set(from);
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let changed = f.advance(5).await;
+  assert!(matches!(
+    f.commit(Change::Rename(identity, "NewLogin")).await,
+    Ok(Commit::Applied(_))
+  ));
+  let deleted = f.advance(30 * 86_400_000 - 5).await;
+  let new = Identity {
+    user: user(),
+    login: "NewLogin",
+    since: changed,
+  };
+  assert!(matches!(
+    f.commit(Change::Delete(new)).await,
+    Ok(Commit::Applied(_))
+  ));
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    5
+  );
+  let protected = f
+    .db
+    .scan("logging/authority/v1/mapping/")
+    .await
+    .unwrap();
+  assert_eq!(protected.len(), 2);
+  for (path, bytes) in protected {
+    assert!(!path.contains("Login"));
+    assert!(!bytes.windows(5).any(|w| w == b"Login"));
+    assert!(
+      !bytes.windows(16).any(|w| w == user().0.as_bytes())
+    );
+  }
+  f.advance(180 * 86_400_000 - 1).await;
+  let mut query = request(from, deleted);
+  query.subject.until = Some(changed);
+  let (state, _) = f.handle.state().await.unwrap();
+  assert!(
+    f.handle
+      .validate_identity(&state, &query)
+      .await
+      .unwrap()
+      .is_some()
+  );
+  let auth = Allow(AtomicUsize::new(0));
+  let mut count = 0;
+  let result = f
+    .handle
+    .lookup(&f.ctx, &query, &auth, &*f.capture, |rows| {
+      count += rows.len();
+      Ok(())
+    })
+    .await;
+  assert_eq!(result, Ok(LookupResult::Found));
+  assert_eq!(count, 3);
+  f.advance(1).await;
+  query.approval.id = Uuid::now_v7();
+  assert_eq!(
+    f.handle
+      .lookup(&f.ctx, &query, &auth, &*f.capture, |_| panic!(
+        "expired"
+      ))
+      .await,
+    Ok(LookupResult::Outside)
+  );
+  f.advance(1).await;
+  f.handle.maintain().await.unwrap();
+  assert!(
+    f.db
+      .scan("logging/authority/v1/mapping/")
+      .await
+      .unwrap()
+      .is_empty()
+  );
+}
+
+#[tokio::test]
+async fn stopped_after_sync_and_lost_ack() {
+  let f = Fixture::new().await;
+  f.db.stop_ack.store(true, SeqCst);
+  tokio::select! {
+    result = f.handle.deliver_once() => panic!("delivery finished: {result:?}"),
+    _ = f.db.entered.notified() => {}
+  }
+  f.db.stop_ack.store(false, SeqCst);
+  assert_eq!(f.pending().await.len(), 1);
+  f.db.lose_ack.store(true, SeqCst);
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap_err(),
+    Code::DbResultUnknown
+  );
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    0
+  );
+  let delivered = f.capture.delivered.lock().unwrap();
+  assert_eq!(delivered.len(), 2);
+  assert_eq!(delivered[0].full(), delivered[1].full());
+}
+
+#[tokio::test]
+async fn key_permissions_and_emergency_stop() {
+  use std::os::unix::fs::PermissionsExt;
+  let f = Fixture::new().await;
+  let dir = f.dir.path().join("log-keys");
+  let path = dir.join("orphan");
+  std::fs::set_permissions(
+    &dir,
+    std::fs::Permissions::from_mode(0o755),
+  )
+  .unwrap();
+  assert_eq!(
+    f.commit(grant()).await,
+    Err(Code::AuditKeyFailed)
+  );
+  assert!(f.handle.rotate(Reason::Emergency).await.is_err());
+  std::fs::set_permissions(
+    &dir,
+    std::fs::Permissions::from_mode(0o700),
+  )
+  .unwrap();
+  assert!(f.commit(grant()).await.is_err());
+  assert!(matches!(
+    f.commit(revoke()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let (state, _) = f.handle.state().await.unwrap();
+  assert!(state.current().unwrap().revoked);
+  let id = state.current().unwrap().id;
+  let active = dir.join(format!("actor-{}", id.as_str()));
+  std::fs::hard_link(&active, &path).unwrap();
+  assert!(f.handle.key(KeySlot::Actor(id)).await.is_err());
+  std::fs::remove_file(&path).unwrap();
+  std::fs::remove_file(&active).unwrap();
+  std::os::unix::fs::symlink("missing", &active).unwrap();
+  assert!(f.handle.key(KeySlot::Actor(id)).await.is_err());
+}
+
+#[tokio::test]
+async fn expired_backlog_prevents_grants() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let start = state.current().unwrap().start;
+  f.set(
+    Timestamp::from_millis(start.millis() + 211 * 86_400_000)
+      .unwrap(),
+  );
+  assert!(f.commit(grant()).await.is_err());
+  assert_eq!(
+    f.commit(revoke()).await,
+    Ok(Commit::AppliedWithGap)
+  );
+  let report = f.handle.deliver_once().await.unwrap();
+  assert_eq!(report.expired, 1);
+  assert!(f.capture.delivered.lock().unwrap().is_empty());
+  assert_eq!(
+    f.db
+      .scan("logging/authority/v1/expired/")
+      .await
+      .unwrap()
+      .len(),
+    1
+  );
+  assert!(f.handle.check_gaps(start, start).await.is_err());
+  assert!(matches!(
+    f.commit(grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+}
+
+#[tokio::test]
+async fn reused_login_conflict_and_tampering() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let from = state.current().unwrap().start;
+  let old = Identity {
+    user: user(),
+    login: "SyntheticLogin",
+    since: from,
+  };
+  f.set(from);
+  let deleted = f.advance(1).await;
+  assert!(matches!(
+    f.commit(Change::Delete(old)).await,
+    Ok(Commit::Applied(_))
+  ));
+  let new = VerifiedUser::new(Uuid::from_u128(42)).unwrap();
+  let registered = f.advance(1).await;
+  assert!(matches!(
+    f.commit(Change::Register(new, old.login)).await,
+    Ok(Commit::Applied(_))
+  ));
+  let (state, _) = f.handle.state().await.unwrap();
+  let mut query = request(from, deleted);
+  query.subject.until = Some(deleted);
+  query.subject.identity.user = new;
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Err(Code::AuditLookupDenied)
+  );
+  query.subject.identity.user = user();
+  query.subject.at = registered;
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Err(Code::AuditLookupDenied)
+  );
+  query.subject.at = from;
+  query.subject.identity.login = "syntheticlogin";
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Err(Code::AuditExpired)
+  );
+  query.subject.identity.login = old.login;
+  let (path, mut raw) = f
+    .db
+    .scan("logging/authority/v1/mapping/")
+    .await
+    .unwrap()
+    .remove(0);
+  raw[17] ^= 1;
+  f.db.rows.lock().unwrap().insert(path, raw);
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Err(Code::AuditIntegrity)
+  );
+}
+
+#[tokio::test]
+async fn page_recheck_and_missing_destination() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let from = state.current().unwrap().start;
+  for _ in 0..101 {
+    assert!(matches!(
+      f.commit(grant()).await,
+      Ok(Commit::Applied(_))
+    ));
+  }
+  let to = f.advance(1).await;
+  let mut pages = Vec::new();
+  let auth = Allow(AtomicUsize::new(0));
+  let result = f
+    .handle
+    .lookup(
+      &f.ctx,
+      &request(from, to),
+      &auth,
+      &*f.capture,
+      |page| {
+        pages.push(page.len());
+        auth.0.store(100, SeqCst);
+        Ok(())
+      },
+    )
+    .await;
+  assert_eq!(result, Err(Code::AuditLookupDenied));
+  assert_eq!(pages, vec![100]);
+  let auth = Allow(AtomicUsize::new(0));
+  struct Missing;
+  #[async_trait::async_trait]
+  impl Archive for Missing {
+    async fn read(
+      &self,
+      _: DestinationId,
+      _: u64,
+      _: Timestamp,
+      _: Timestamp,
+      _: &mut Visit<'_>,
+    ) -> Result<()> {
+      Err(Code::LogIo)
+    }
+  }
+  assert_eq!(
+    f.handle
+      .lookup(
+        &f.ctx,
+        &request(from, to),
+        &auth,
+        &Missing,
+        |_| panic!("missing")
+      )
+      .await,
+    Ok(LookupResult::Incomplete)
+  );
+}
+
+#[tokio::test]
+async fn shared_key_store_and_delivery_owner() {
+  let f = Fixture::new().await;
+  let site = DestinationId::generate().unwrap();
+  let other = AuditHandle::open_with(
+    f.db.clone(),
+    f.ctx.logger().clone(),
+    Arc::new(keys::FileKeys::new(f.dir.path())),
+    Some(site),
+    Limits::default(),
+  )
+  .await
+  .unwrap();
+  let (state, _) = other.state().await.unwrap();
+  assert_eq!(state.sites.len(), 2);
+  assert_eq!(state.generations.len(), 1);
+  let from = state.current().unwrap().start;
+  assert!(matches!(
+    other.commit(&f.ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let query = request(from, other.now().unwrap());
+  let auth = Allow(AtomicUsize::new(0));
+  assert_eq!(
+    f.handle
+      .lookup(&f.ctx, &query, &auth, &*f.capture, |rows| {
+        assert_eq!(rows.len(), 1);
+        Ok(())
+      })
+      .await,
+    Ok(LookupResult::Found)
+  );
+  assert_eq!(other.deliver_once().await.unwrap().delivered, 1);
+  assert_eq!(
+    f.handle.deliver_once().await.unwrap().delivered,
+    3
+  );
+}
+
+#[tokio::test]
+async fn rotate_between_reserving_and_committing() {
+  let f = Fixture::new().await;
+  f.db.stop_commit.store(true, SeqCst);
+  let mut business = business();
+  business.writes[0].1 = Some(vec![42]);
+  let request = f.handle.commit(
+    &f.ctx,
+    business,
+    None,
+    Change::Grant(Operation::OauthConsent, user()),
+  );
+  tokio::pin!(request);
+  tokio::select! {
+    _ = f.db.entered.notified() => {}
+    _ = &mut request => panic!("unexpected early commit"),
+  }
+  assert!(f.db.get("auth/value").await.unwrap().is_none());
+  let current = f.handle.rotate(Reason::Manual).await.unwrap();
+  f.db.resume.notify_one();
+  let Commit::Applied(id) = request.await.unwrap() else {
+    panic!("commit")
+  };
+  let rows = f.pending().await;
+  let row = rows
+    .iter()
+    .find(|r| r.event_ref() == id)
+    .unwrap()
+    .record();
+  assert_eq!(row.key_id, Some(current));
+  assert_eq!(
+    f.db.get("auth/value").await.unwrap(),
+    Some(vec![42])
+  );
+  assert_eq!(rows.len(), 3);
+}
+
+#[tokio::test]
+async fn authority_boundary_and_redaction() {
+  let f = Fixture::new().await;
+  let content = Logger::new(
+    Service::Content,
+    LoggingSettings::for_service(Service::Content),
+    f.capture.clone(),
+  )
+  .unwrap();
+  assert!(
+    AuditHandle::open(f.db.clone(), content, f.dir.path())
+      .await
+      .is_err()
+  );
+  assert!(
+    f.commit(Change::Revoke(Operation::PatIssue, None))
+      .await
+      .is_err()
+  );
+  assert!(
+    f.commit(Change::Grant(Operation::AccessCheck, user()))
+      .await
+      .is_err()
+  );
+  assert!(
+    f.commit(Change::Revoke(
+      Operation::OauthReuse,
+      Some(user())
+    ))
+    .await
+    .is_err()
+  );
+  let ctx = f.ctx.clone().restrict();
+  assert!(
+    f.handle
+      .commit(&ctx, business(), None, grant())
+      .await
+      .is_err()
+  );
+  let mut batch = business();
+  batch.writes[0].0 = STATE.into();
+  assert!(
+    f.handle
+      .commit(&f.ctx, batch, None, grant())
+      .await
+      .is_err()
+  );
+  assert!(matches!(
+    f.commit(Change::Token(Operation::OauthRefresh)).await,
+    Ok(Commit::Applied(_))
+  ));
+  assert!(matches!(
+    f.commit(Change::Revoke(Operation::OauthReuse, None))
+      .await,
+    Ok(Commit::Applied(_))
+  ));
+  let rows = f.pending().await;
+  assert_eq!(rows.len(), 3);
+  for r in rows {
+    assert!(r.record().actor_hash.is_none());
+    assert!(
+      !r.full().windows(16).any(|w| w == user().0.as_bytes())
+    );
+    assert!(
+      !r.full().windows(14).any(|w| w == b"SyntheticLogin")
+    );
+  }
+}
+
+#[tokio::test]
+async fn rate_and_byte_limits() {
+  let f = Fixture::new().await;
+  let from = f
+    .handle
+    .state()
+    .await
+    .unwrap()
+    .0
+    .current()
+    .unwrap()
+    .start;
+  let auth = Allow(AtomicUsize::new(0));
+  for _ in 0..5 {
+    let result = f
+      .handle
+      .lookup(
+        &f.ctx,
+        &request(from, from),
+        &auth,
+        &*f.capture,
+        |_| panic!("empty"),
+      )
+      .await;
+    assert_eq!(result, Ok(LookupResult::Empty));
+  }
+  assert_eq!(
+    f.handle
+      .lookup(
+        &f.ctx,
+        &request(from, from),
+        &auth,
+        &*f.capture,
+        |_| panic!("rate")
+      )
+      .await,
+    Err(Code::RateLimited)
+  );
+  let f = Fixture::new().await;
+  let size = f
+    .db
+    .scan(&outbox::prefix(f.handle.destination().unwrap()))
+    .await
+    .unwrap()[0]
+    .1
+    .len();
+  let f = Fixture::with_limits(Limits {
+    normal_bytes: size as u64,
+    reserve_bytes: 1,
+    ..Limits::default()
+  })
+  .await;
+  assert_eq!(f.commit(grant()).await, Err(Code::AuditBacklog));
+  assert_eq!(
+    f.commit(revoke()).await,
+    Ok(Commit::AppliedWithGap)
+  );
+}

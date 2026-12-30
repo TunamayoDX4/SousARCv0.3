@@ -1,0 +1,759 @@
+use super::*;
+use std::collections::HashSet;
+use zeroize::Zeroizing;
+
+#[derive(Clone, Copy, Eq, PartialEq, Hash)]
+pub enum KeySlot {
+  Actor(KeyId),
+  Mapping(KeyId),
+}
+
+/// 配備内で共通の排他。落ちた発行元のロックは自動解放する。
+pub trait KeyStoreLock: Send + Sync {}
+
+/// 保護領域の差替え境界。実装はキーのバイト列を出力せず、
+/// 新規作成・隔離・削除を永続化してから成功を返す。
+#[async_trait::async_trait]
+pub trait KeyStore: Send + Sync {
+  async fn lock(&self) -> Result<Box<dyn KeyStoreLock>>;
+  async fn slots(&self) -> Result<Vec<KeySlot>>;
+  async fn load(
+    &self,
+    slot: KeySlot,
+    out: &mut [u8; 32],
+  ) -> Result<()>;
+  async fn create(
+    &self,
+    slot: KeySlot,
+    key: &[u8; 32],
+  ) -> Result<()>;
+  async fn quarantine(&self, slot: KeySlot) -> Result<()>;
+  async fn discard(&self, slot: KeySlot) -> Result<()>;
+}
+
+pub(super) struct Secret(pub(super) Zeroizing<[u8; 32]>);
+
+impl Secret {
+  fn generate() -> Result<Self> {
+    let mut key = Zeroizing::new([0; 32]);
+    getrandom::fill(&mut *key).map_err(|_| Code::RngFailure)?;
+    Ok(Self(key))
+  }
+
+  pub(super) fn actor(
+    &self,
+    user: VerifiedUser,
+  ) -> Result<ActorHash> {
+    blake3::keyed_hash(&self.0, user.0.as_bytes())
+      .to_hex()
+      .parse()
+      .map_err(|_| Code::AuditIntegrity)
+  }
+}
+
+pub(super) struct FileKeys(std::path::PathBuf);
+
+impl FileKeys {
+  pub(super) fn new(data: &Path) -> Self {
+    Self(data.join("log-keys"))
+  }
+}
+
+#[cfg(unix)]
+mod file {
+  use super::*;
+  use nix::fcntl::{Flock, FlockArg};
+  use std::{
+    fs::{self, File, OpenOptions},
+    io::{Read, Write},
+    os::unix::fs::{
+      DirBuilderExt, MetadataExt, OpenOptionsExt,
+    },
+  };
+
+  impl KeyStoreLock for Flock<File> {}
+
+  fn check(file: &File, dir: bool) -> Result<()> {
+    let m =
+      file.metadata().map_err(|_| Code::AuditKeyFailed)?;
+    let mode = if dir { 0o700 } else { 0o600 };
+    if m.uid() != nix::unistd::geteuid().as_raw()
+      || m.mode() & 0o7777 != mode
+      || if dir {
+        !m.is_dir()
+      } else {
+        !m.is_file() || m.nlink() != 1
+      }
+    {
+      return Err(Code::AuditKeyFailed);
+    }
+    Ok(())
+  }
+
+  fn directory(path: &Path) -> Result<File> {
+    let file = OpenOptions::new()
+      .read(true)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+      .open(path)
+      .map_err(|_| Code::AuditKeyFailed)?;
+    check(&file, true)?;
+    Ok(file)
+  }
+
+  fn name(slot: KeySlot) -> String {
+    match slot {
+      KeySlot::Actor(id) => format!("actor-{}", id.as_str()),
+      KeySlot::Mapping(id) => {
+        format!("mapping-{}", id.as_str())
+      }
+    }
+  }
+
+  fn file(path: &Path, create: bool) -> Result<File> {
+    let f = OpenOptions::new()
+      .read(true)
+      .write(create)
+      .create_new(create)
+      .mode(0o600)
+      .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)
+      .open(path)
+      .map_err(|_| Code::AuditKeyFailed)?;
+    check(&f, false)?;
+    Ok(f)
+  }
+
+  fn checksum(slot: KeySlot, bytes: &[u8; 32]) -> blake3::Hash {
+    blake3::keyed_hash(bytes, name(slot).as_bytes())
+  }
+
+  #[async_trait::async_trait]
+  impl KeyStore for FileKeys {
+    async fn lock(&self) -> Result<Box<dyn KeyStoreLock>> {
+      let parent =
+        self.0.parent().ok_or(Code::AuditKeyFailed)?;
+      let data = OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_DIRECTORY)
+        .open(parent)
+        .map_err(|_| Code::AuditKeyFailed)?;
+      let meta =
+        data.metadata().map_err(|_| Code::AuditKeyFailed)?;
+      if meta.uid() != nix::unistd::geteuid().as_raw()
+        || meta.mode() & 0o022 != 0
+      {
+        return Err(Code::AuditKeyFailed);
+      }
+      match fs::DirBuilder::new().mode(0o700).create(&self.0) {
+        Ok(()) => {
+          data.sync_all().map_err(|_| Code::AuditKeyFailed)?
+        }
+        Err(e)
+          if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(_) => return Err(Code::AuditKeyFailed),
+      }
+      let dir = directory(&self.0)?;
+      let lock =
+        Flock::lock(dir, FlockArg::LockExclusiveNonblock)
+          .map_err(|_| Code::AuditUnavailable)?;
+      Ok(Box::new(lock))
+    }
+
+    async fn slots(&self) -> Result<Vec<KeySlot>> {
+      directory(&self.0)?;
+      let mut slots = Vec::new();
+      for e in fs::read_dir(&self.0)
+        .map_err(|_| Code::AuditKeyFailed)?
+      {
+        let entry = e.map_err(|_| Code::AuditKeyFailed)?;
+        let filename = entry.file_name();
+        let name =
+          filename.to_str().ok_or(Code::AuditKeyFailed)?;
+        if name.starts_with("isolated-") {
+          continue;
+        }
+        let (kind, id) =
+          name.split_once('-').ok_or(Code::AuditKeyFailed)?;
+        let id =
+          id.parse().map_err(|_| Code::AuditKeyFailed)?;
+        slots.push(match kind {
+          "actor" => KeySlot::Actor(id),
+          "mapping" => KeySlot::Mapping(id),
+          _ => return Err(Code::AuditKeyFailed),
+        });
+      }
+      Ok(slots)
+    }
+
+    async fn load(
+      &self,
+      slot: KeySlot,
+      out: &mut [u8; 32],
+    ) -> Result<()> {
+      directory(&self.0)?;
+      let mut f = file(&self.0.join(name(slot)), false)?;
+      if f.metadata().map_err(|_| Code::AuditKeyFailed)?.len()
+        != 64
+      {
+        return Err(Code::AuditKeyFailed);
+      }
+      let mut digest = [0u8; 32];
+      f.read_exact(out)
+        .and_then(|_| f.read_exact(&mut digest))
+        .map_err(|_| Code::AuditKeyFailed)?;
+      if checksum(slot, out) != digest {
+        return Err(Code::AuditKeyFailed);
+      }
+      Ok(())
+    }
+
+    async fn create(
+      &self,
+      slot: KeySlot,
+      key: &[u8; 32],
+    ) -> Result<()> {
+      let dir = directory(&self.0)?;
+      let mut file = file(&self.0.join(name(slot)), true)?;
+      file
+        .write_all(key)
+        .and_then(|_| {
+          file.write_all(checksum(slot, key).as_bytes())
+        })
+        .and_then(|_| file.sync_all())
+        .and_then(|_| dir.sync_all())
+        .map_err(|_| Code::AuditKeyFailed)
+    }
+
+    async fn quarantine(&self, slot: KeySlot) -> Result<()> {
+      let dir = directory(&self.0)?;
+      let source = self.0.join(name(slot));
+      file(&source, false)?;
+      let target =
+        self.0.join(format!("isolated-{}", name(slot)));
+      fs::hard_link(&source, &target)
+        .and_then(|_| fs::remove_file(&source))
+        .and_then(|_| dir.sync_all())
+        .map_err(|_| Code::AuditKeyFailed)
+    }
+
+    async fn discard(&self, slot: KeySlot) -> Result<()> {
+      let dir = directory(&self.0)?;
+      let path = self.0.join(name(slot));
+      file(&path, false)?;
+      fs::remove_file(&path)
+        .and_then(|_| dir.sync_all())
+        .map_err(|_| Code::AuditKeyFailed)
+    }
+  }
+}
+
+#[cfg(not(unix))]
+#[async_trait::async_trait]
+impl KeyStore for FileKeys {
+  async fn lock(&self) -> Result<Box<dyn KeyStoreLock>> {
+    Err(Code::AuditKeyFailed)
+  }
+  async fn slots(&self) -> Result<Vec<KeySlot>> {
+    Err(Code::AuditKeyFailed)
+  }
+  async fn load(
+    &self,
+    _: KeySlot,
+    _: &mut [u8; 32],
+  ) -> Result<()> {
+    Err(Code::AuditKeyFailed)
+  }
+  async fn create(
+    &self,
+    _: KeySlot,
+    _: &[u8; 32],
+  ) -> Result<()> {
+    Err(Code::AuditKeyFailed)
+  }
+  async fn quarantine(&self, _: KeySlot) -> Result<()> {
+    Err(Code::AuditKeyFailed)
+  }
+  async fn discard(&self, _: KeySlot) -> Result<()> {
+    Err(Code::AuditKeyFailed)
+  }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct Generation {
+  pub id: KeyId,
+  pub start: Timestamp,
+  pub expires: u64,
+  pub end: Option<Timestamp>,
+  pub discard_after: u64,
+  pub revoked: bool,
+  pub discarded: bool,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct State {
+  pub version: u8,
+  pub mapping: KeyId,
+  pub generations: Vec<Generation>,
+  pub sites: HashMap<DestinationId, u64>,
+  pub local: Option<DestinationId>,
+  pub retention: u64,
+  pub stamp: Timestamp,
+  pub snapshot_until: Option<Timestamp>,
+  pub mapping_revision: u64,
+  pub mapping_count: u64,
+}
+
+impl State {
+  pub fn current(&self) -> Result<&Generation> {
+    self.generations.last().ok_or(Code::AuditIntegrity)
+  }
+
+  pub fn validate(&self) -> Result<()> {
+    if self.version != 1
+      || self.sites.is_empty()
+      || self.retention < DAY
+      || self.retention > DAY * 3650
+      || self
+        .local
+        .is_some_and(|id| !self.sites.contains_key(&id))
+      || self.current()?.end.is_some()
+      || self.current()?.discarded
+      || self.current()?.start > self.stamp
+    {
+      return Err(Code::AuditIntegrity);
+    }
+    let mut used = HashSet::new();
+    for (i, g) in self.generations.iter().enumerate() {
+      if !used.insert(g.id)
+        || g.id == self.mapping
+        || g.end != self.generations.get(i + 1).map(|n| n.start)
+        || g.end.is_some_and(|end| end < g.start)
+        || g.expires <= seconds(g.start)?
+        || g.discard_after < g.expires
+      {
+        return Err(Code::AuditIntegrity);
+      }
+    }
+    Ok(())
+  }
+}
+
+impl AuditHandle {
+  pub(super) async fn key(
+    &self,
+    slot: KeySlot,
+  ) -> Result<Secret> {
+    let mut key = Secret(Zeroizing::new([0; 32]));
+    self.0.keys.load(slot, &mut key.0).await?;
+    Ok(key)
+  }
+
+  pub(super) async fn state(&self) -> Result<(State, Vec<u8>)> {
+    let raw =
+      self.get(STATE).await?.ok_or(Code::AuditUnavailable)?;
+    let state: State = decode(&raw)?;
+    state.validate()?;
+    if state
+      .sites
+      .get(&self.0.destination.ok_or(Code::AuditUnavailable)?)
+      != Some(&self.0.owner)
+      || state.retention < self.0.retention
+      || state.stamp > self.now()?
+    {
+      return Err(Code::AuditUnavailable);
+    }
+    Ok((state, raw))
+  }
+
+  fn generation(
+    &self,
+    id: KeyId,
+    start: Timestamp,
+    retention: u64,
+  ) -> Result<Generation> {
+    let expires = seconds(start)?
+      + u64::from(self.0.policy.key_rotation_days) * DAY;
+    Ok(Generation {
+      id,
+      start,
+      expires,
+      end: None,
+      discard_after: expires + retention,
+      revoked: false,
+      discarded: false,
+    })
+  }
+
+  async fn prepare_key(&self, state: &State) -> Result<KeyId> {
+    for _ in 0..RETRIES {
+      let id: KeyId =
+        random_id::<8, _>().map_err(|e| e.code())?;
+      if id != state.mapping
+        && !state.generations.iter().any(|g| g.id == id)
+      {
+        self
+          .0
+          .keys
+          .create(KeySlot::Actor(id), &Secret::generate()?.0)
+          .await?;
+        return Ok(id);
+      }
+    }
+    Err(Code::RngFailure)
+  }
+
+  pub(super) async fn start(
+    &self,
+  ) -> Result<(DestinationId, u64)> {
+    let _lock = self.0.keys.lock().await?;
+    let raw = self.get(STATE).await?;
+    let slots = self.0.keys.slots().await?;
+    let at = self.now()?;
+    let mut batch = Batch::default();
+    let mut state = if let Some(raw) = raw {
+      let mut state: State = decode(&raw)?;
+      state.validate()?;
+      if at < state.stamp {
+        return Err(Code::AuditIntegrity);
+      }
+      compare(&mut batch, STATE, &raw);
+      self.key(KeySlot::Mapping(state.mapping)).await?;
+      for slot in slots {
+        match slot {
+          KeySlot::Mapping(id) if id == state.mapping => {}
+          KeySlot::Actor(id)
+            if state
+              .generations
+              .iter()
+              .any(|g| g.id == id && !g.discarded) => {}
+          _ => self.0.keys.quarantine(slot).await?,
+        }
+      }
+      let retention = state.retention.max(self.0.retention);
+      for g in &mut state.generations {
+        if !g.discarded {
+          g.discard_after =
+            g.discard_after.max(g.expires + retention);
+        }
+      }
+      state.retention = retention;
+      state
+    } else {
+      if !slots.is_empty()
+        || !self
+          .0
+          .store
+          .scan_limited(PREFIX, 1)
+          .await
+          .map_err(|_| Code::DbUnavailable)?
+          .is_empty()
+      {
+        return Err(Code::AuditKeyFailed);
+      }
+      let mapping =
+        random_id::<8, _>().map_err(|e| e.code())?;
+      self
+        .0
+        .keys
+        .create(
+          KeySlot::Mapping(mapping),
+          &Secret::generate()?.0,
+        )
+        .await?;
+      let mut state = State {
+        version: 1,
+        mapping,
+        generations: Vec::new(),
+        sites: HashMap::new(),
+        local: None,
+        retention: self.0.retention,
+        stamp: at,
+        snapshot_until: None,
+        mapping_revision: 0,
+        mapping_count: 0,
+      };
+      let id = self.prepare_key(&state).await?;
+      state.generations.push(self.generation(
+        id,
+        at,
+        state.retention,
+      )?);
+      batch.checks.push((STATE.into(), None));
+      state
+    };
+    let site = match self.0.destination.or(state.local) {
+      Some(site) => site,
+      None => {
+        let site = DestinationId::generate()?;
+        state.local = Some(site);
+        site
+      }
+    };
+    let owner = state
+      .sites
+      .get(&site)
+      .copied()
+      .unwrap_or(0)
+      .checked_add(1)
+      .ok_or(Code::AuditIntegrity)?;
+    state.sites.insert(site, owner);
+    state.stamp = at;
+    self.claim(&mut batch, site, owner, at).await?;
+    if batch
+      .checks
+      .iter()
+      .any(|(k, v)| k == STATE && v.is_none())
+    {
+      let item = self.rotation_record(
+        Reason::Initial,
+        None,
+        Some(state.current()?.id),
+        at,
+      )?;
+      self
+        .reserve_for(
+          &mut batch,
+          &item,
+          false,
+          site,
+          owner,
+          state.retention,
+        )
+        .await?;
+    }
+    batch.writes.push((STATE.into(), Some(encode(&state)?)));
+    if !self.apply(batch, None).await? {
+      return Err(Code::AuditUnavailable);
+    }
+    Ok((site, owner))
+  }
+
+  fn rotation_record(
+    &self,
+    reason: Reason,
+    old: Option<KeyId>,
+    new: Option<KeyId>,
+    at: Timestamp,
+  ) -> Result<Prepared> {
+    let ctx = self.0.logger.root().map_err(|e| e.code())?;
+    let mut wrapper = ctx.event(
+      Event::KeyRotation,
+      if new.is_some() {
+        Level::Info
+      } else {
+        Level::Error
+      },
+    );
+    wrapper = if new.is_some() {
+      wrapper.outcome(Outcome::Success)
+    } else {
+      wrapper
+        .outcome(Outcome::Failure)
+        .code(Code::AuditKeyFailed)
+    };
+    let mut row = wrapper.build().map_err(|e| e.code())?;
+    row.timestamp = at;
+    row.reason = Some(reason);
+    row.previous_key_id = old;
+    row.next_key_id = new;
+    Prepared::from_record(row).map_err(|e| e.code())
+  }
+
+  pub(super) async fn active(
+    &self,
+  ) -> Result<(State, Vec<u8>, Secret)> {
+    let (mut state, mut raw) = self.state().await?;
+    let g = state.current()?;
+    if g.revoked {
+      return Err(Code::AuditKeyFailed);
+    }
+    let now = seconds(self.now()?)?;
+    if now >= g.expires
+      || now
+        >= seconds(g.start)?
+          + u64::from(self.0.policy.key_rotation_days) * DAY
+    {
+      self.rotate(Reason::Scheduled).await?;
+      (state, raw) = self.state().await?;
+    }
+    let g = state.current()?;
+    if g.revoked || seconds(self.now()?)? >= g.expires {
+      return Err(Code::AuditKeyFailed);
+    }
+    self.key(KeySlot::Mapping(state.mapping)).await?;
+    let key = self.key(KeySlot::Actor(g.id)).await?;
+    Ok((state, raw, key))
+  }
+
+  /// 管理側が鍵管理権限を確認してから呼ぶ。緊急交代では
+  /// 新鍵の準備前に旧世代を停止し、失敗しても再開しない。
+  pub async fn rotate(&self, reason: Reason) -> Result<KeyId> {
+    if reason == Reason::Initial {
+      return Err(Code::AuditIntegrity);
+    }
+    let (state, _) = self.state().await?;
+    let old = state.current()?.id;
+    let result = async {
+      if reason == Reason::Emergency {
+        self.suspend(old).await?;
+      }
+      self.rotate_inner(reason, old).await
+    }
+    .await;
+    if let Err(code) = result {
+      self.notice(code);
+      if code != Code::DbResultUnknown
+        && let Ok(at) = self.now()
+        && let Ok(item) =
+          self.rotation_record(reason, Some(old), None, at)
+        && self.store_event(&item).await.is_err()
+      {
+        self.notice(Code::AuditKeyFailed);
+      }
+    }
+    result
+  }
+
+  async fn suspend(&self, old: KeyId) -> Result<()> {
+    for _ in 0..RETRIES {
+      let (mut state, raw) = self.state().await?;
+      if state.current()?.id != old {
+        return Err(Code::AuditUnavailable);
+      }
+      if state.current()?.revoked {
+        return Ok(());
+      }
+      state
+        .generations
+        .last_mut()
+        .ok_or(Code::AuditIntegrity)?
+        .revoked = true;
+      state.stamp = self.now()?;
+      let mut batch = Batch::default();
+      compare(&mut batch, STATE, &raw);
+      batch.writes.push((STATE.into(), Some(encode(&state)?)));
+      if self.apply(batch, None).await? {
+        return Ok(());
+      }
+    }
+    Err(Code::AuditUnavailable)
+  }
+
+  async fn rotate_inner(
+    &self,
+    reason: Reason,
+    old: KeyId,
+  ) -> Result<KeyId> {
+    let _lock = self.0.keys.lock().await?;
+    let (mut state, raw) = self.state().await?;
+    let at = self.now()?;
+    let current = state.current()?;
+    if current.id != old {
+      return if reason == Reason::Scheduled {
+        Ok(current.id)
+      } else {
+        Err(Code::AuditUnavailable)
+      };
+    }
+    if reason == Reason::Scheduled
+      && seconds(at)? < current.expires
+      && seconds(at)?
+        < seconds(current.start)?
+          + u64::from(self.0.policy.key_rotation_days) * DAY
+    {
+      return Ok(old);
+    }
+    if reason != Reason::Emergency {
+      if current.revoked {
+        return Err(Code::AuditKeyFailed);
+      }
+      self.key(KeySlot::Actor(old)).await?;
+    }
+    self.key(KeySlot::Mapping(state.mapping)).await?;
+    let id = self.prepare_key(&state).await?;
+    let mut batch = Batch::default();
+    compare(&mut batch, STATE, &raw);
+    let mut latest = state.current()?.start;
+    for (site, owner) in &state.sites {
+      latest = latest.max(
+        self.check_queue(&mut batch, *site, *owner).await?,
+      );
+    }
+    let mut at = self.now()?;
+    if at == latest {
+      tokio::time::sleep(std::time::Duration::from_millis(1))
+        .await;
+      at = self.now()?;
+    }
+    if at <= latest || at < state.stamp {
+      return Err(Code::AuditIntegrity);
+    }
+    state
+      .generations
+      .last_mut()
+      .ok_or(Code::AuditIntegrity)?
+      .end = Some(at);
+    state.generations.push(self.generation(
+      id,
+      at,
+      state.retention,
+    )?);
+    state.stamp = at;
+    let item =
+      self.rotation_record(reason, Some(old), Some(id), at)?;
+    self.reserve(&mut batch, &item, false).await?;
+    batch.writes.push((STATE.into(), Some(encode(&state)?)));
+    if !self
+      .apply(batch, Some(state.current()?.expires))
+      .await?
+    {
+      return Err(Code::AuditUnavailable);
+    }
+    self.0.wake.notify_one();
+    Ok(id)
+  }
+
+  /// バックアップの復元可能期間を照合した管理側だけが呼ぶ。
+  /// restore_before は復元対象から除外済みの上限。
+  pub async fn discard_retired(
+    &self,
+    restore_before: Timestamp,
+  ) -> Result<usize> {
+    let _lock = self.0.keys.lock().await?;
+    let (mut state, raw) = self.state().await?;
+    let now = self.now()?;
+    let mut remove = Vec::new();
+    for g in &mut state.generations {
+      if !g.discarded
+        && g.end.is_some_and(|end| end <= restore_before)
+        && seconds(now)? >= g.discard_after
+      {
+        remove.push(g.id);
+        g.discarded = true;
+      }
+    }
+    if remove.is_empty() {
+      return Ok(0);
+    }
+    let mut batch = Batch::default();
+    compare(&mut batch, STATE, &raw);
+    for site in state.sites.keys() {
+      let rows = self.snapshot(*site, &mut batch).await?;
+      if rows.iter().any(|r| {
+        r.record().key_id.is_some_and(|id| remove.contains(&id))
+      }) {
+        return Err(Code::AuditBacklog);
+      }
+    }
+    state.stamp = now;
+    batch.writes.push((STATE.into(), Some(encode(&state)?)));
+    if !self.apply(batch, None).await? {
+      return Err(Code::AuditUnavailable);
+    }
+    for id in &remove {
+      self.0.keys.discard(KeySlot::Actor(*id)).await?;
+    }
+    Ok(remove.len())
+  }
+}
