@@ -1,6 +1,8 @@
 #![cfg(all(target_os = "linux", feature = "log-view"))]
 
-use sousarc_log_reader::{Mode, Permission, Query, Reader};
+use sousarc_log_reader::{
+  MAX_BYTES, MAX_EVENTS, Mode, Permission, Query, Reader, Stop,
+};
 use sousarc_logging::{
   writer::{Writer, transfer::serve_view},
   *,
@@ -146,6 +148,16 @@ async fn wait_for(
   })
   .await
   .unwrap()
+}
+
+async fn published(
+  path: &Path,
+  job: &mut JoinHandle<Result<(), Code>>,
+) -> Vec<u8> {
+  tokio::select! {
+    _ = job => panic!("publisher stopped before publication"),
+    bytes = wait_for(path, |b| !b.is_empty()) => bytes,
+  }
 }
 
 fn example(index: usize) -> Record {
@@ -412,6 +424,133 @@ async fn time_fields_references_and_partial_tail_are_filtered()
 }
 
 #[tokio::test]
+async fn published_events_resume_beyond_the_reader_window() {
+  let layout = Layout::new(Service::Content);
+  layout.writer().shutdown(STOP).await.unwrap();
+  layout.grant(&layout.policy(false, &["application.log"]));
+  let mut row = example(2);
+  row.refs = None;
+  let mut bytes = Vec::new();
+  for n in 1..=MAX_EVENTS + 1 {
+    row.log_event_id = format!("{n:032x}").parse().unwrap();
+    bytes.extend(row.to_line().unwrap());
+  }
+  let mut file = OpenOptions::new()
+    .append(true)
+    .open(layout.log.join(row.file_name()))
+    .unwrap();
+  append_bytes(&mut file, bytes.clone());
+  let mut job = layout.start();
+  let path = layout.published().join(row.file_name());
+  assert!(published(&path, &mut job).await == bytes);
+  let permit = Permission::open(&layout.view).unwrap();
+  let mut reader = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Snapshot,
+  )
+  .unwrap();
+  let first = reader.scan().unwrap();
+  assert_eq!(
+    (first.stop, first.matches),
+    (Stop::Events, MAX_EVENTS)
+  );
+  assert_eq!(first.cursor.unwrap().line, MAX_EVENTS as u64 + 1);
+  let last = reader.resume().unwrap();
+  assert_eq!((last.stop, last.matches), (Stop::Complete, 1));
+  assert_eq!(
+    reader.page(0, 1).unwrap().rows[0].record.log_event_id,
+    row.log_event_id
+  );
+  layout.revoke(job).await;
+}
+
+#[tokio::test]
+async fn large_history_is_checked_before_narrow_publication() {
+  let layout = Layout::new(Service::Authority);
+  layout.writer().shutdown(STOP).await.unwrap();
+  let mut visible = example(11);
+  visible.timestamp =
+    Timestamp::from_millis(visible.timestamp.millis() - 1000)
+      .unwrap();
+  let mut old = visible.clone();
+  old.timestamp =
+    Timestamp::from_millis(visible.timestamp.millis() - 1)
+      .unwrap();
+  let name = visible.file_name();
+  let mut file = OpenOptions::new()
+    .append(true)
+    .open(layout.log.join(name))
+    .unwrap();
+  // Valid, maximum-length records. The first copy is outside
+  // the grant and precedes the candidate that conflicts with it.
+  let mut padded = vec![b' '; MAX_LINE];
+  let segment = (layout.settings.segment_mib as usize) << 20;
+  for n in 0..segment / MAX_LINE {
+    if n != 0 {
+      old.log_event_id = format!("{n:032x}").parse().unwrap();
+    }
+    let line = old.to_line().unwrap();
+    padded[MAX_LINE - line.len()..].copy_from_slice(&line);
+    append_bytes(&mut file, padded.clone());
+  }
+  assert_eq!(file.metadata().unwrap().len(), segment as u64);
+  drop(file);
+  // Let the writer close and rename the full segment. Its next
+  // event is outside the narrow interval, in the new fixed file.
+  let writer = layout.writer();
+  writer
+    .logger()
+    .root()
+    .unwrap()
+    .event(Event::AccountOperation, Level::Info)
+    .operation(Operation::AccountProfile)
+    .outcome(Outcome::Success)
+    .observe()
+    .await
+    .unwrap();
+  writer.shutdown(STOP).await.unwrap();
+  assert!(
+    fs::metadata(layout.log.join(name)).unwrap().len()
+      < segment as u64
+  );
+  let mut hidden = visible.clone();
+  hidden.log_event_id =
+    "1234567890abcdef1234567890abcdef".parse().unwrap();
+  let mut summary = hidden.summary().unwrap();
+  summary.code = Some(Code::InternalError);
+  append(&layout, &summary);
+  let mut valid = visible.clone();
+  valid.log_event_id =
+    "11223344556677881122334455667788".parse().unwrap();
+  for row in [&visible, &hidden, &valid] {
+    append(&layout, row);
+  }
+  let mut policy = layout.policy(true, &[name]);
+  policy["start"] = serde_json::json!(visible.timestamp);
+  policy["end"] = serde_json::json!(
+    Timestamp::from_millis(visible.timestamp.millis() + 1)
+      .unwrap()
+  );
+  layout.grant(&policy);
+  let mut job = layout.start();
+  let path = layout.published().join(name);
+  let expected =
+    valid.clone().without_actor().to_line().unwrap();
+  assert!(published(&path, &mut job).await == expected);
+  assert!(!layout.published().join("error.log").exists());
+  // A conflicting copy first seen during follow withdraws the ID.
+  valid.actor_hash = Some("0".repeat(64).parse().unwrap());
+  append(&layout, &valid);
+  wait_for(&path, |b| b.is_empty()).await;
+  layout.revoke(job).await;
+  policy["start"] = serde_json::json!(old.timestamp);
+  layout.grant(&policy);
+  assert_eq!(layout.rejected().await, Code::LogCapacity);
+  assert!(!layout.view.join("var").exists());
+}
+
+#[tokio::test]
 async fn rejects_unauthorized_files_untrusted_paths_and_capacity()
  {
   let layout = Layout::new(Service::Authority);
@@ -453,9 +592,11 @@ async fn rejects_unauthorized_files_untrusted_paths_and_capacity()
   let file =
     OpenOptions::new().write(true).open(&target).unwrap();
   file.set_len(64 << 20).unwrap();
+  assert_eq!(layout.rejected().await, Code::LogInvalid);
+  file.set_len(MAX_BYTES + 1).unwrap();
   assert_eq!(layout.rejected().await, Code::LogCapacity);
   assert!(!layout.view.join("var").exists());
-  assert_eq!(file.metadata().unwrap().len(), 64 << 20);
+  assert_eq!(file.metadata().unwrap().len(), MAX_BYTES + 1);
 }
 
 #[tokio::test]

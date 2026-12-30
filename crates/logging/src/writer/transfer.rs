@@ -145,7 +145,9 @@ fn run(
       output.check()?;
       if let Some(export) = source.refresh(&session)? {
         let conflict = !export.integrity.conflicts.is_empty();
-        output.publish(&session, export, || source.verify())?;
+        output.publish(&session, export, || {
+          source.verify(&session)
+        })?;
         if conflict && !integrity_reported {
           crate::diagnose(
             crate::LogWrapperDiagnostic::new(

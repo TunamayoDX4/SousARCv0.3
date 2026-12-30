@@ -158,6 +158,42 @@ fn management_export_preserves_projection_and_drops_inaccessible_links()
 }
 
 #[test]
+fn export_checks_links_and_collisions_across_reader_windows() {
+  let mut row = examples()[2].clone();
+  let mut bytes = Vec::new();
+  for n in 1..=MAX_EVENTS + 1 {
+    row.log_event_id = format!("{n:032x}").parse().unwrap();
+    bytes.push(row.to_line().unwrap());
+  }
+  let mut first = Record::from_line(&bytes[0]).unwrap();
+  first.refs.as_mut().unwrap()[0].log_event_id =
+    row.log_event_id;
+  bytes[0] = first.to_line().unwrap();
+  let mut wrong = row.summary().unwrap();
+  wrong.code = Some(Code::InternalError);
+  let summary = wrong.to_line().unwrap();
+  let mut input: Vec<_> =
+    bytes.iter().map(|line| original(&row, line)).collect();
+  let policy = grant(
+    Service::Content,
+    [LogFile::Category(Category::Application)],
+  );
+  let export =
+    extract(&input, || Some(policy.clone())).unwrap();
+  assert_eq!(export.lines.len(), MAX_EVENTS + 1);
+  assert!(export.lines[0].line == bytes[0]);
+  input.push(original(&wrong, &summary));
+  let export =
+    extract(&input, || Some(policy.clone())).unwrap();
+  assert_eq!(export.lines.len(), MAX_EVENTS);
+  assert!(
+    export.integrity.conflicts.contains(&row.log_event_id)
+  );
+  first.refs = None;
+  assert!(export.lines[0].line == first.to_line().unwrap());
+}
+
+#[test]
 fn rejects_bad_originals_restricted_headers_and_midway_revocation()
  {
   let rows = examples();

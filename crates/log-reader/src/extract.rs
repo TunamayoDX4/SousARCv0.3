@@ -2,7 +2,9 @@ use crate::{
   Error, Grant, MAX_BYTES, MAX_EVENTS, MAX_LINES, MAX_MEMORY,
   Target, group::Group, search::visible,
 };
-use sousarc_log_schema::{LogEventId, Record};
+use sousarc_log_schema::{
+  Invalid, LogEventId, MAX_LINE, Record,
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 /// 管理側だけが渡す原本の1行。末尾 LF を含む。
@@ -10,6 +12,12 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Original<'a> {
   pub target: Target,
   pub line: &'a [u8],
+}
+
+/// 原本の再読検査用。空白、LF、未完の末尾もそのまま照合する。
+/// 複写間の照合には復号した全項目を使う。
+pub fn original_fingerprint(bytes: &[u8]) -> [u8; 32] {
+  *blake3::hash(bytes).as_bytes()
 }
 
 impl Original<'_> {
@@ -37,6 +45,14 @@ pub fn reconcile_originals(
   rows: &[Original<'_>],
   authorized: impl Fn() -> bool,
 ) -> Result<Integrity, Error> {
+  reconcile(rows, authorized, MAX_EVENTS)
+}
+
+fn reconcile(
+  rows: &[Original<'_>],
+  authorized: impl Fn() -> bool,
+  event_limit: usize,
+) -> Result<Integrity, Error> {
   let mut groups = BTreeMap::<LogEventId, Group>::new();
   let mut bytes = 0;
   if rows.len() as u64 > MAX_LINES {
@@ -52,7 +68,7 @@ pub fn reconcile_originals(
     }
     let row = input.decode()?;
     groups.entry(row.log_event_id).or_default().add(&row)?;
-    if groups.len() > MAX_EVENTS {
+    if groups.len() > event_limit {
       return Err(Error::Limit);
     }
   }
@@ -80,8 +96,34 @@ pub struct Export {
   pub lines: Vec<Extracted>,
 }
 
+/// 公開候補の全コピーに対する作業量の見積り。
+/// 原本を確保する前と、抽出を開始する前に同じ制限を使う。
+#[derive(Default)]
+pub struct ExportBudget {
+  memory: usize,
+  lines: u64,
+}
+
+impl ExportBudget {
+  pub fn reserve(&mut self, len: usize) -> Result<(), Error> {
+    if len > MAX_LINE {
+      return Err(Error::Invalid(Invalid::Size));
+    }
+    // 原本、再エンコードした出力、行と ID の索引を見積もる。
+    let memory = self.memory + 2 * len + 256;
+    if memory > MAX_MEMORY || self.lines >= MAX_LINES {
+      return Err(Error::Limit);
+    }
+    self.memory = memory;
+    self.lines += 1;
+    Ok(())
+  }
+}
+
 /// 受渡し用 JSONL をメモリに作る。管理者が取得済みの原本を
 /// 表示許可より先に全項目で照合し、受渡先の許可を各段階で再確認する。
+/// 公開候補の全コピーに [ExportBudget] を適用する。閲覧時の
+/// 保持件数 [MAX_EVENTS] を超えても、公開単位全体で照合する。
 /// 権限外・衝突・欠落の参照は除去する。許可項目だけで v1 を
 /// 構成できない場合は全体を拒否する。書込と公開は呼出側の責任。
 ///
@@ -100,12 +142,18 @@ pub fn extract(
   let grant = authorize().ok_or(Error::Denied)?;
   grant.validate()?;
   let check = || grant.verify(authorize().as_ref());
-  let verified = reconcile_originals(rows, || check().is_ok())?;
+  // Only inspect lengths here. Reconciliation checks permission
+  // before decoding each line, including the first.
+  let mut budget = ExportBudget::default();
+  for input in rows {
+    budget.reserve(input.line.len())?;
+  }
+  let verified =
+    reconcile(rows, || check().is_ok(), MAX_LINES as usize)?;
   let allowed: BTreeSet<_> = grant.targets().collect();
   let mut integrity = Integrity::default();
   let mut visible_ids = BTreeSet::new();
   let mut retained = Vec::new();
-  let mut memory = 0;
   for input in rows {
     check()?;
     if !allowed.contains(&input.target) {
@@ -124,11 +172,6 @@ pub fn extract(
       integrity.incomplete.insert(id);
     }
     visible_ids.insert(id);
-    memory +=
-      input.line.len() + 2 * size_of::<Extracted>() + 64;
-    if memory > MAX_MEMORY {
-      return Err(Error::Limit);
-    }
     retained.push(input);
   }
   let mut lines = Vec::with_capacity(retained.len());

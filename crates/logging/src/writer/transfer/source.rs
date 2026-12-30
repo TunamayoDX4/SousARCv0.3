@@ -339,6 +339,7 @@ impl Source {
       }
       let (export, until) = rows::export(
         session,
+        &self.log,
         &self.blocks,
         now,
         &mut self.candidates,
@@ -363,7 +364,7 @@ impl Source {
     Err(Code::LogRotation)
   }
 
-  pub fn verify(&self) -> Result<()> {
+  fn check_snapshot(&self) -> Result<()> {
     self.check_paths()?;
     let now =
       Timestamp::now().map_err(|_| Code::LogRotation)?;
@@ -378,9 +379,16 @@ impl Source {
     {
       return Err(Code::LogRotation);
     }
-    for block in self.blocks.values() {
-      block.verify(&self.log)?;
-    }
     Ok(())
+  }
+
+  pub fn verify(&self, session: &Session) -> Result<()> {
+    self.check_snapshot()?;
+    for block in self.blocks.values() {
+      block.verify(&self.log, session)?;
+    }
+    // A growing file can require a full prefix check. Recheck
+    // the catalog and retention deadline after that work.
+    self.check_snapshot()
   }
 }
