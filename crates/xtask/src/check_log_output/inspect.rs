@@ -61,20 +61,13 @@ impl Guard<'_> {
     self.imports.resolve(&name(path))
   }
 
-  fn approved(
-    &self,
-    reason: &str,
-    call: &impl ToTokens,
-  ) -> bool {
-    matches!(reason, OUTPUT | WRITE)
-      && self.signature.as_ref().is_some_and(|sig| {
-        approval::permits(
-          self.path,
-          &self.module.join("::"),
-          sig,
-          call,
-        )
-      })
+  fn approved(&self, call: &impl ToTokens) -> bool {
+    approval::permits(
+      self.path,
+      &self.module.join("::"),
+      self.signature.as_ref(),
+      call,
+    )
   }
 
   fn function(
@@ -82,8 +75,12 @@ impl Guard<'_> {
     sig: &Signature,
     block: &syn::Block,
     public: bool,
+    attrs: &[syn::Attribute],
   ) {
     let previous = self.signature.replace(sig.clone());
+    for attr in attrs {
+      self.visit_attribute(attr);
+    }
     let bindings = std::mem::replace(
       &mut self.bindings,
       Bindings::new(sig, block, &self.imports),
@@ -97,6 +94,8 @@ impl Guard<'_> {
     if public
       && (self.wrapper_impl
         || sig.ident == "emit"
+        || (sig.ident == "observe" && sig.receiver().is_none())
+        || sig.ident == "diagnose"
         || sig.ident == "emit_diagnostic")
     {
       self.signature(sig);
@@ -109,11 +108,20 @@ impl Guard<'_> {
 
   fn signature(&mut self, sig: &Signature) {
     let expected = match sig.ident.to_string().as_str() {
-      "emit" => Some("LogWrapper"),
+      "emit" | "observe" => Some("LogWrapper"),
+      "diagnose" => Some("LogWrapperDiagnostic"),
       "emit_diagnostic" => Some("LogWrapperDiagnostic"),
       _ => None,
     };
     if let Some(expected) = expected {
+      if self.wrapper_impl
+        && self.module.last().is_some_and(|m| m == expected)
+        && sig.inputs.len() == 1
+        && sig.receiver().is_some_and(|r| r.reference.is_none())
+        && sig.generics.params.is_empty()
+      {
+        return;
+      }
       let mut args =
         sig.inputs.iter().filter_map(|arg| match arg {
           FnArg::Typed(arg) => Some(&arg.ty),
@@ -134,38 +142,29 @@ impl Guard<'_> {
           return true;
         };
         let name = self.resolve(&ty.path);
+        if name == "u32"
+          && sig.ident == "count"
+          && self
+            .module
+            .last()
+            .is_some_and(|m| m == "LogWrapperDiagnostic")
+          && self.path
+            == Path::new("crates/logging/src/diagnostic.rs")
+        {
+          return false;
+        }
         ty.path
           .segments
           .iter()
           .any(|part| !part.arguments.is_empty())
-          || matches!(
+          || !matches!(
             leaf(&name),
-            "str"
-              | "String"
-              | "Value"
-              | "Error"
-              | "Arguments"
-              | "Uuid"
-              | "UUID"
-              | "Vec"
-              | "HashMap"
-              | "BTreeMap"
-              | "Map"
-              | "Serialize"
-              | "Display"
-              | "Debug"
-              | "u8"
-              | "u16"
-              | "u32"
-              | "u64"
-              | "u128"
-              | "usize"
-              | "i8"
-              | "i16"
-              | "i32"
-              | "i64"
-              | "i128"
-              | "isize"
+            "Category"
+              | "Service"
+              | "Code"
+              | "Relation"
+              | "EventRef"
+              | "RefSet"
           )
       })
     {
@@ -217,16 +216,14 @@ impl Guard<'_> {
           Err(_) => self.reject(list.span(), GENERATION),
         },
         "allow" | "expect"
-          if list
-            .tokens
-            .to_string()
-            .contains("disallowed_")
-            || list
-              .tokens
-              .to_string()
-              .contains("clippy :: all") =>
+          if {
+            let tokens = list.tokens.to_string();
+            (tokens.contains("disallowed_")
+              || tokens.contains("clippy :: all"))
+              && !self.approved(meta)
+          } =>
         {
-          self.reject(list.span(), ATTRIBUTE);
+          self.reject(list.span(), ATTRIBUTE)
         }
         _ => {}
       }
@@ -270,22 +267,32 @@ impl Guard<'_> {
     let method = leaf(path);
     if matches!(
       method,
-      "emit"
-        | "emit_diagnostic"
-        | "log_event"
-        | "report"
-        | "warn"
+      "emit" | "emit_diagnostic" | "log_event" | "diagnose"
     ) {
       let expected = match method {
         "emit" | "log_event" => Kind::Wrapper,
         _ => Kind::Diagnostic,
       };
+      if method == "emit"
+        && self.wrapper_impl
+        && args.len() == 1
+        && expression_path(&args[0]).as_deref() == Some("self")
+      {
+        return;
+      }
       if args.len() != 1
         || matches!(args[0], Expr::Reference(_))
         || self.bindings.get(&args[0]) != expected
         || (path.contains("::")
-          && !path.starts_with("sousarc_logging::"))
+          && !path.starts_with("sousarc_logging::")
+          && !path.starts_with("crate::"))
       {
+        self.reject(span, EMIT);
+      }
+    } else if matches!(method, "report" | "warn")
+      && !args.is_empty()
+    {
+      if !self.approved(call) {
         self.reject(span, EMIT);
       }
     } else if method == "parse"
@@ -296,6 +303,7 @@ impl Guard<'_> {
     } else if matches!(path, "fs::write" | "std::fs::write")
       && args.first().is_some_and(rust_destination)
       && self.bindings.get(&args[0]) != Kind::Temporary
+      && !self.approved(call)
     {
       self.reject(span, GENERATION);
     } else if matches!(path, "fs::write" | "std::fs::write")
@@ -305,7 +313,7 @@ impl Guard<'_> {
     {
       // 試験用の一時ディレクトリ内の固定相対パスだけを認める。
     } else if let Some(reason) = sink(path)
-      && !self.approved(reason, call)
+      && !self.approved(call)
     {
       self.reject(span, reason);
     }
@@ -326,7 +334,7 @@ impl Guard<'_> {
             )
           })
         });
-      if !internal && !self.approved(reason, mac) {
+      if !internal && !self.approved(mac) {
         self.reject(mac.path.span(), reason);
       }
     }
@@ -342,7 +350,7 @@ impl Guard<'_> {
           | "debug_assert_eq"
           | "debug_assert_ne"
           | "expect"
-      ) && args.iter().any(replays_output)
+      ) && assertion_replays(leaf(&path), &args)
       {
         self.reject(mac.path.span(), ASSERTION);
       }
@@ -401,27 +409,52 @@ fn instrument(meta: &Meta) -> bool {
         if matches!(&lit.lit, syn::Lit::Str(value) if value.value() == "sousarc::scope"))))
 }
 
-fn replays_output(expr: &Expr) -> bool {
-  expr
-    .to_token_stream()
-    .into_iter()
-    .any(|token| match token {
-      TokenTree::Ident(id) => matches!(
-        id.to_string().as_str(),
-        "stdout"
-          | "stderr"
-          | "backtrace"
-          | "output"
-          | "error"
-          | "err"
-      ),
-      TokenTree::Literal(lit) => {
-        ["{stdout", "{stderr", "{error", "{err", "{output"]
-          .iter()
-          .any(|key| lit.to_string().contains(key))
+fn assertion_replays(
+  name: &str,
+  args: &Punctuated<Expr, Token![,]>,
+) -> bool {
+  // assert!(condition) prints the source expression, not its runtime operands.
+  // Equality/inequality assertions also print both operands with Debug.
+  let skip =
+    usize::from(matches!(name, "assert" | "debug_assert"));
+  args.iter().enumerate().skip(skip).any(|(index, arg)| {
+    if index < 2 && matches!(name, "assert_eq" | "assert_ne" | "debug_assert_eq" | "debug_assert_ne") {
+      match arg {
+        Expr::MethodCall(c) if matches!(c.method.to_string().as_str(),
+          "len" | "is_empty" | "count" | "contains" | "success" | "is_ok" | "is_err" |
+          "is_some" | "is_none" | "status" | "code" | "starts_with" | "ends_with") => return false,
+        Expr::Field(f) if matches!(&f.member,syn::Member::Named(n) if n=="status") => return false,
+        _ => (),
       }
-      _ => false,
-    })
+    }
+    replay_tokens(arg.to_token_stream())
+  })
+}
+
+fn replay_tokens(stream: TokenStream) -> bool {
+  stream.into_iter().any(|token| match token {
+    TokenTree::Group(g) => replay_tokens(g.stream()),
+    TokenTree::Ident(id) => matches!(
+      id.to_string().as_str(),
+      "stdout"
+        | "stderr"
+        | "backtrace"
+        | "output"
+        | "error"
+        | "err"
+    ),
+    TokenTree::Literal(lit) => [
+      "{stdout",
+      "{stderr",
+      "{error",
+      "{err",
+      "{output",
+      "{backtrace",
+    ]
+    .iter()
+    .any(|key| lit.to_string().contains(key)),
+    _ => false,
+  })
 }
 
 impl<'ast> Visit<'ast> for Guard<'_> {
@@ -432,13 +465,11 @@ impl<'ast> Visit<'ast> for Guard<'_> {
   }
 
   fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
-    for attr in &item.attrs {
-      self.visit_attribute(attr);
-    }
     self.function(
       &item.sig,
       &item.block,
       matches!(item.vis, Visibility::Public(_)),
+      &item.attrs,
     );
   }
 
@@ -446,13 +477,11 @@ impl<'ast> Visit<'ast> for Guard<'_> {
     &mut self,
     item: &'ast syn::ImplItemFn,
   ) {
-    for attr in &item.attrs {
-      self.visit_attribute(attr);
-    }
     self.function(
       &item.sig,
       &item.block,
       matches!(item.vis, Visibility::Public(_)),
+      &item.attrs,
     );
   }
 
@@ -490,12 +519,15 @@ impl<'ast> Visit<'ast> for Guard<'_> {
       self.reject(item.ident.span(), API);
     }
     if wrapper(&item.ident.to_string()) {
+      if !item.fields.is_empty() && !self.approved(&item.fields)
+      {
+        self.reject(item.ident.span(), API);
+      }
       for attr in &item.attrs {
-        if attr
-          .meta
-          .to_token_stream()
-          .to_string()
-          .contains("Deserialize")
+        let tokens = attr.meta.to_token_stream().to_string();
+        if ["Deserialize", "Debug", "Serialize"]
+          .iter()
+          .any(|key| tokens.contains(key))
         {
           self.reject(attr.span(), API);
         }
@@ -513,7 +545,14 @@ impl<'ast> Visit<'ast> for Guard<'_> {
   }
 
   fn visit_item_use(&mut self, item: &'ast syn::ItemUse) {
-    if !matches!(item.vis, Visibility::Inherited) {
+    if !matches!(item.vis, Visibility::Inherited)
+      && !(item
+        .tree
+        .to_token_stream()
+        .to_string()
+        .contains('*')
+        && self.approved(&item.tree))
+    {
       self.visit_use_tree(&item.tree);
     }
     for attr in &item.attrs {
@@ -539,6 +578,16 @@ impl<'ast> Visit<'ast> for Guard<'_> {
     self.reject(item.span(), GENERATION);
   }
 
+  fn visit_item_macro(&mut self, item: &'ast syn::ItemMacro) {
+    if item.mac.path.is_ident("macro_rules") {
+      if !self.approved(item) {
+        self.reject(item.span(), GENERATION);
+      }
+      return;
+    }
+    visit::visit_item_macro(self, item);
+  }
+
   fn visit_macro(&mut self, mac: &'ast Macro) {
     self.check_macro(mac);
   }
@@ -548,12 +597,27 @@ impl<'ast> Visit<'ast> for Guard<'_> {
       && self.bindings.get(&call.func) != Kind::Callback
     {
       let path = self.imports.resolve(&path);
-      self.check_call(
-        &path,
-        &call.args,
-        call.func.span(),
-        call,
-      );
+      if leaf(&path) == "observe" {
+        let delegated = self.wrapper_impl
+          && call.args.len() == 1
+          && expression_path(&call.args[0]).as_deref()
+            == Some("self");
+        if !delegated
+          && (call.args.len() != 1
+            || matches!(call.args[0], Expr::Reference(_))
+            || self.bindings.get(&call.args[0])
+              != Kind::Wrapper)
+        {
+          self.reject(call.func.span(), EMIT);
+        }
+      } else {
+        self.check_call(
+          &path,
+          &call.args,
+          call.func.span(),
+          call,
+        );
+      }
     } else {
       self.visit_expr(&call.func);
     }
@@ -582,9 +646,13 @@ impl<'ast> Visit<'ast> for Guard<'_> {
       "write_str" | "write_fmt" | "write_char" if matches!(self.bindings.get(&call.receiver), Kind::Formatter | Kind::String) => {}
       "spawn" if call.args.is_empty() && !closed_streams(&call.receiver) => self.reject(call.method.span(), PROCESS),
       "status" if self.bindings.command(&call.receiver) && !closed_streams(&call.receiver) => self.reject(call.method.span(), PROCESS),
-      "emit" if call.args.len() > 1 && matches!(call.receiver.as_ref(), Expr::Path(p) if p.path.is_ident("self")) => {}
+      "emit" | "observe" if call.args.is_empty() => {
+        if self.bindings.get(&call.receiver)!=Kind::Wrapper && !self.approved(call) {
+          self.reject(call.method.span(), EMIT);
+        }
+      }
+      "write" if call.args.is_empty() => {}
       "with_default" if call.args.len() == 2 && !matches!(call.args[1], Expr::Closure(_)) => {}
-      "warn" | "report" if call.args.len() != 1 => {}
       _ => self.check_call(&method, &call.args, call.method.span(), call),
     }
     visit::visit_expr_method_call(self, call);
@@ -601,7 +669,9 @@ impl<'ast> Visit<'ast> for Guard<'_> {
   }
 
   fn visit_expr_struct(&mut self, expr: &'ast syn::ExprStruct) {
-    if wrapper(leaf(&self.resolve(&expr.path))) {
+    if wrapper(leaf(&self.resolve(&expr.path)))
+      && !self.approved(expr)
+    {
       self.reject(expr.span(), API);
     }
     visit::visit_expr_struct(self, expr);

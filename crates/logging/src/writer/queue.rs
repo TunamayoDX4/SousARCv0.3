@@ -284,7 +284,7 @@ impl Queue {
       .saturating_add(status.observation_timeouts);
     drop(status);
     if total > *last {
-      health.report(
+      health.notice(
         None,
         Code::LogQueueFull,
         (total - *last).min(u32::MAX as u64) as u32,

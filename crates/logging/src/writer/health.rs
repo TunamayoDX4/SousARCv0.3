@@ -87,7 +87,7 @@ impl Health {
     }
   }
 
-  pub fn report(
+  pub fn notice(
     &mut self,
     dest: Option<Destination>,
     code: Code,
@@ -147,9 +147,9 @@ impl Health {
           state.sync_failures.saturating_add(1);
       }
     }
-    self.report(Some(dest), failure.code(), 1);
+    self.notice(Some(dest), failure.code(), 1);
     if lost {
-      self.report(Some(dest), Code::LogDropped, 1);
+      self.notice(Some(dest), Code::LogDropped, 1);
     }
   }
 
@@ -180,13 +180,13 @@ mod tests {
     let mut health =
       Health::new(Service::Content, Default::default());
     let key = Issue(None, Code::LogQueueFull);
-    health.report(None, key.1, 1);
+    health.notice(None, key.1, 1);
     let first = health.issues[&key].last;
-    health.report(None, key.1, 4);
+    health.notice(None, key.1, 4);
     assert_eq!(first, health.issues[&key].last);
     health.issues.get_mut(&key).unwrap().last -=
       Duration::from_secs(60);
-    health.report(None, key.1, 1);
+    health.notice(None, key.1, 1);
     assert_eq!(health.issues[&key].count, 6);
     assert!(health.issues[&key].last >= first);
     health.recovered(None, key.1);

@@ -399,6 +399,7 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
       "tracing-output",
       "fn f(){ tracing_subscriber::fmt().init(); }",
     ),
+    ("tracing-output", "fn f(){ span.record_all(&raw); }"),
     ("tracing-output", "fn f(){ log::set_logger(&logger); }"),
     ("unsafe-instrument", "#[tracing::instrument] fn f(){}"),
     (
@@ -495,6 +496,28 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
       "untyped-output",
       "use sousarc_logging::{emit as send, LogWrapper}; fn f(value: String){ send(value); }",
     ),
+    ("untyped-output", "fn f(){ raw.emit(); }"),
+    ("untyped-output", "fn f(){ raw.observe(); }"),
+    (
+      "untyped-output",
+      "fn f(){ sousarc_logging::observe(error); }",
+    ),
+    (
+      "untyped-output",
+      "fn f(){ sousarc_logging::diagnose(error); }",
+    ),
+    (
+      "unsafe-wrapper-api",
+      "pub struct LogWrapper { value: String }",
+    ),
+    (
+      "unsafe-wrapper-api",
+      "#[derive(Debug)] pub struct LogWrapper;",
+    ),
+    (
+      "unsafe-wrapper-api",
+      "impl LogWrapper {pub fn user(self, v: User){}}",
+    ),
     ("unsafe-wrapper-api", "pub fn emit(value: User) {}"),
     (
       "unsafe-wrapper-api",
@@ -536,6 +559,18 @@ fn prohibited_mutations_fail_at_the_definition_without_replaying_source()
       "fn f(){ let mut command = Command::new(\"child\"); command.status(); }",
     ),
     ("panic-hook", "fn f(){ std::panic::take_hook(); }"),
+    (
+      "diagnostic-replay",
+      r#"fn f(){ assert!(!error.is_empty(), "{error}"); }"#,
+    ),
+    (
+      "diagnostic-replay",
+      r#"fn f(){ assert!(ok, "{}", String::from_utf8_lossy(&result.stderr)); }"#,
+    ),
+    (
+      "unsafe-instrument",
+      r#"#[tracing::instrument(skip_all, target="sousarc::scope",fields(x=?value))] fn f(){}"#,
+    ),
     (
       "diagnostic-replay",
       "fn f(){ assert_eq!(output.stderr, b\"SECRET\"); }",

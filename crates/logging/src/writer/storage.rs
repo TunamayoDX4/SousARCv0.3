@@ -210,7 +210,7 @@ impl Backend {
     };
     disk.recover(at, &mut health)?;
     if let Err(e) = disk.collect(&mut health) {
-      health.report(None, e.code(), 1);
+      health.notice(None, e.code(), 1);
     }
     Ok(Self {
       health,
@@ -225,7 +225,7 @@ impl Backend {
       let result = disk.maintain(stopping, &mut self.health);
       if let Err(e) = result {
         self.failed = true;
-        self.health.report(None, e.code(), 1);
+        self.health.notice(None, e.code(), 1);
       }
     }
   }
@@ -319,7 +319,7 @@ impl Disk {
   fn clock(&mut self, at: Timestamp, health: &mut Health) {
     if at < self.state.high {
       self.state.incomplete = true;
-      health.report(None, Code::LogRotation, 1);
+      health.notice(None, Code::LogRotation, 1);
     }
     self.prune_due |= day(self.state.high) != day(at);
     self.state.high = self.state.high.max(at);
@@ -386,7 +386,7 @@ impl Disk {
         days(self.settings, dest),
       )?;
       if damaged {
-        health.report(Some(dest), Code::LogInvalid, 1);
+        health.notice(Some(dest), Code::LogInvalid, 1);
       }
       if s.closed.is_none() {
         self.files.insert(dest, self.log.append(&name)?);
@@ -431,7 +431,7 @@ impl Disk {
           .ok_or(Failure::Capacity)?;
       }
       if damaged {
-        health.report(Some(dest), Code::LogInvalid, 1);
+        health.notice(Some(dest), Code::LogInvalid, 1);
       }
     }
     self.save()?;
@@ -444,7 +444,7 @@ impl Disk {
       maintenance::usage(&self.spool_dir.locked()?, false)?
         .bytes;
     if let Err(e) = self.prune(at, health) {
-      health.report(None, e.code(), 1);
+      health.notice(None, e.code(), 1);
     }
     self.publish(health);
     Ok(())
@@ -574,12 +574,12 @@ impl Disk {
     status.retention_blocked = self.state.incomplete;
     drop(status);
     if warning {
-      health.report(None, Code::LogCapacity, 1);
+      health.notice(None, Code::LogCapacity, 1);
     } else {
       health.recovered(None, Code::LogCapacity);
     }
     if self.state.incomplete {
-      health.report(None, Code::AuditIntegrity, 1);
+      health.notice(None, Code::AuditIntegrity, 1);
     }
   }
 
@@ -653,7 +653,7 @@ impl Disk {
     status.early_removals =
       status.early_removals.saturating_add(1);
     drop(status);
-    health.report(Some(dest), Code::LogDropped, 1);
+    health.notice(Some(dest), Code::LogDropped, 1);
     Ok(())
   }
 
@@ -675,7 +675,7 @@ impl Disk {
       // operational eviction. A different lane's failure must
       // not veto an otherwise healthy destination.
       if let Err(e) = self.prune(at, health) {
-        health.report(None, e.code(), 1);
+        health.notice(None, e.code(), 1);
       }
     }
     while self.used(audit).saturating_add(size)
@@ -752,7 +752,7 @@ impl Disk {
     let pending = maintenance::usage(&dir, true)?;
     self.spool_bytes = pending.bytes;
     if pending.damaged > 0 {
-      health.report(None, Code::LogInvalid, pending.damaged);
+      health.notice(None, Code::LogInvalid, pending.damaged);
     }
     drop(dir);
     let mut failed = false;
@@ -761,7 +761,7 @@ impl Disk {
         Ok(item) => item,
         Err(Failure::Invalid) => {
           file.finish(&self.spool_dir.locked()?, false)?;
-          health.report(None, Code::LogInvalid, 1);
+          health.notice(None, Code::LogInvalid, 1);
           continue;
         }
         Err(_) => {

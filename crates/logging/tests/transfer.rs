@@ -10,7 +10,7 @@ use std::{
   io::Write,
   os::unix::fs::{MetadataExt, PermissionsExt, symlink},
   path::{Path, PathBuf},
-  process::Command,
+  process::{Command, Stdio},
   time::Duration,
 };
 use tempfile::TempDir;
@@ -578,12 +578,15 @@ async fn signal_withdraws_the_live_view() {
   layout.writer().shutdown(STOP).await.unwrap();
   layout.grant(&layout.policy(false, &["application.log"]));
   for signal in ["-TERM", "-INT", "-HUP"] {
-    let mut child =
-      Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "signal_withdraws_the_live_view"])
-        .env("SOUSARC_TRANSFER_CHILD", layout.root.path())
-        .spawn()
-        .unwrap();
+    let child = Command::new(std::env::current_exe().unwrap())
+      .args(["--exact", "signal_withdraws_the_live_view"])
+      .env_clear()
+      .env("SOUSARC_TRANSFER_CHILD", layout.root.path())
+      .stdin(Stdio::null())
+      .stdout(Stdio::null())
+      .stderr(Stdio::piped())
+      .spawn()
+      .unwrap();
     wait_for(
       &layout.published().join("application.log"),
       |_| true,
@@ -593,11 +596,13 @@ async fn signal_withdraws_the_live_view() {
     assert!(
       Command::new("kill")
         .args([signal, &pid])
-        .status()
+        .output()
         .unwrap()
+        .status
         .success()
     );
-    assert!(child.wait().unwrap().success());
+    let reply = child.wait_with_output().unwrap();
+    assert!(reply.status.success() && reply.stderr.is_empty());
     assert!(!layout.view.join("var").exists());
     assert!(layout.view.join("grant.json").exists());
   }

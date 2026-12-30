@@ -128,6 +128,51 @@ impl Bindings {
 
   pub fn get(&self, expr: &Expr) -> Kind {
     match expr {
+      Expr::Paren(x) => self.get(&x.expr),
+      Expr::Group(x) => self.get(&x.expr),
+      Expr::MethodCall(call)
+        if call.method == "event" && call.args.len() == 2 =>
+      {
+        Kind::Wrapper
+      }
+      Expr::MethodCall(call)
+        if matches!(
+          call.method.to_string().as_str(),
+          "service"
+            | "category"
+            | "stage"
+            | "code"
+            | "outcome"
+            | "operation"
+            | "connection"
+            | "driver"
+            | "method"
+            | "route"
+            | "status"
+            | "duration"
+            | "count"
+            | "attempt"
+            | "reference"
+            | "refs"
+        ) =>
+      {
+        match self.get(&call.receiver) {
+          k @ (Kind::Wrapper | Kind::Diagnostic) => k,
+          _ => Kind::Unknown,
+        }
+      }
+      Expr::Call(call)
+        if expression_path(&call.func).is_some_and(|p| {
+          matches!(
+            p.as_str(),
+            "LogWrapperDiagnostic::new"
+              | "sousarc_logging::LogWrapperDiagnostic::new"
+              | "crate::LogWrapperDiagnostic::new"
+          )
+        }) =>
+      {
+        Kind::Diagnostic
+      }
       Expr::Reference(reference) => self.get(&reference.expr),
       Expr::Path(path) => self
         .names
@@ -232,8 +277,13 @@ impl<'ast> Visit<'ast> for Bindings {
           Kind::String
         }
         Some(Expr::Closure(_)) => Kind::Callback,
-        Some(expr) if self.get(expr) == Kind::Temporary => {
-          Kind::Temporary
+        Some(expr)
+          if matches!(
+            self.get(expr),
+            Kind::Temporary | Kind::Wrapper | Kind::Diagnostic
+          ) =>
+        {
+          self.get(expr)
         }
         Some(expr) if self.command(expr) => Kind::Command,
         Some(Expr::Call(call))

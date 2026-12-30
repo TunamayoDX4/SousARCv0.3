@@ -1,6 +1,6 @@
 # CI で -D clippy::disallowed_macros -D clippy::disallowed_methods を指定する。
 # write!/writeln! の宛先と instrument 属性は check-log-output で検査する。
-# instrument が span! に展開されるため、直接の span! も構文検査で拒否する。
+# instrument が span! と record_all に展開されるため、両方とも直接利用は構文検査で拒否する。
 disallowed-macros = [
   "std::print",
   "std::println",
@@ -36,6 +36,7 @@ disallowed-methods = [
   { path = "clap::Parser::parse_from", allow-invalid = true },
   { path = "clap::Error::exit", allow-invalid = true },
   { path = "clap::Error::print", allow-invalid = true },
+  { path = "tracing::Span::record", allow-invalid = true },
   { path = "tracing::subscriber::with_default", allow-invalid = true },
   { path = "tracing::subscriber::set_default", allow-invalid = true },
   { path = "tracing_subscriber::fmt::init", allow-invalid = true },
