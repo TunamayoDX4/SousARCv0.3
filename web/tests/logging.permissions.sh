@@ -97,6 +97,7 @@ for role in authority content; do
   install -m0440 -o"$uid" -g28282 "$req/$role-view" "$view/grant.json"
   source_dir=/srv/qa/var/log/sousarc/$role
   tree=$view/var/log/sousarc/$role
+  stage=$view/var/log/sousarc/.$role
   if "${viewer[@]}" test -r "$source_dir/application.log"; then exit 1; fi
   "${service[@]}" "/srv/qa/usr/bin/sousarc-$role-server" --sousarc-root-dir /srv/qa \
     view-logs --view-root "$view" >/tmp/out 2>/tmp/err &
@@ -107,13 +108,17 @@ for role in authority content; do
     sleep .1
   done
   test -s "$tree/application.log"
-  for f in "$source_dir"/*.log; do
+  test -s "$tree/.view.json"
+  test "$(stat -c %s "$tree/.view.json")" -le 8192
+  test "$(stat -c %u:%a "$stage")" = "$uid:700"
+  if "${viewer[@]}" test -x "$stage"; then exit 1; fi
+  for f in "$source_dir"/*.log "$tree/.view.json"; do
     dst=$tree/${f##*/}
     test "$(stat -c %u:%g:%a "$dst")" = "$uid:28282:440"
     "${viewer[@]}" test -r "$dst"
     if "${viewer[@]}" test -w "$dst"; then exit 1; fi
   done
-  absent "$req/private" "$tree"/*.log
+  absent "$req/private" "$tree"/*.log "$tree/.view.json"
   grep -q 'account[.]profile' "$tree/user_important_ops.log"
   if grep -Eq '"(actor_hash|key_id)"' "$tree"/*.log; then exit 1; fi
   : > /tmp/screen
@@ -134,5 +139,6 @@ for role in authority content; do
   fi
   test ! -s /tmp/out
   test ! -e "$tree"
+  test ! -e "$stage"
 done
 echo 'logging permissions passed'

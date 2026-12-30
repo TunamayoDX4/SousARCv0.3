@@ -10,7 +10,7 @@ use nix::{
   },
   unistd::{Gid, UnlinkatFlags, fchown, geteuid, unlinkat},
 };
-use sousarc_log_reader::{Export, Manifest};
+use sousarc_log_reader::{Export, Manifest, Target};
 use std::{fs::File, io::Write};
 
 const DIR: OFlag = OFlag::O_DIRECTORY
@@ -135,6 +135,13 @@ struct Area {
   removed: bool,
 }
 
+// Keep the filename tied to its authorized payload. The publisher
+// cannot be used to write an arbitrary path or byte stream.
+enum ViewFile<'a> {
+  Rows(Target, &'a Export),
+  Metadata(&'a Manifest),
+}
+
 impl Area {
   fn create(parent: &File, name: &'static str) -> Result<Self> {
     let parent = parent.try_clone().map_err(|_| Code::LogIo)?;
@@ -166,12 +173,7 @@ impl Area {
       self.write_file(
         session,
         rights,
-        target.file.name(),
-        export
-          .lines
-          .iter()
-          .filter(|row| row.target == target)
-          .map(|row| row.line.as_slice()),
+        ViewFile::Rows(target, &export),
       )?;
     }
     let manifest = Manifest::prepare(
@@ -183,25 +185,26 @@ impl Area {
       previous,
     )
     .map_err(|_| Code::LogIo)?;
-    let bytes = manifest.encode().map_err(|_| Code::LogIo)?;
     self.write_file(
       session,
       rights,
-      Manifest::NAME,
-      [bytes.as_slice()],
+      ViewFile::Metadata(&manifest),
     )?;
     self.manifest = Some(manifest);
     Ok(())
   }
 
-  fn write_file<'a>(
+  fn write_file(
     &mut self,
     session: &Session,
     rights: &Rights,
-    name: &'static str,
-    lines: impl IntoIterator<Item = &'a [u8]>,
+    source: ViewFile<'_>,
   ) -> Result<()> {
     session.check()?;
+    let name = match source {
+      ViewFile::Rows(target, _) => target.file.name(),
+      ViewFile::Metadata(_) => Manifest::NAME,
+    };
     let fd = openat(
       &self.dir,
       name,
@@ -221,9 +224,20 @@ impl Area {
     {
       return Err(Code::LogIo);
     }
-    for line in lines {
-      session.check()?;
-      file.write_all(line).map_err(|_| Code::LogIo)?;
+    match source {
+      ViewFile::Rows(target, export) => {
+        for row in
+          export.lines.iter().filter(|row| row.target == target)
+        {
+          session.check()?;
+          file.write_all(&row.line).map_err(|_| Code::LogIo)?;
+        }
+      }
+      ViewFile::Metadata(manifest) => {
+        let bytes =
+          manifest.encode().map_err(|_| Code::LogIo)?;
+        file.write_all(&bytes).map_err(|_| Code::LogIo)?;
+      }
     }
     rights.set(&file, rights.file)?;
     let after = fstat(&file).map_err(|_| Code::LogIo)?;
