@@ -72,6 +72,22 @@ pub struct BuildInfo {
   pub paths: Paths,
 }
 
+pub(crate) struct PublicBuildInfo<'a>(&'a [u8]);
+
+impl<'a> PublicBuildInfo<'a> {
+  pub(crate) fn checked(
+    embedded: &'a str,
+    role: Role,
+  ) -> Result<Self> {
+    BuildInfo::check_public(embedded.as_bytes(), role)?;
+    Ok(Self(embedded.as_bytes()))
+  }
+
+  pub(crate) fn bytes(&self) -> &[u8] {
+    self.0
+  }
+}
+
 impl BuildInfo {
   pub const NATIVE_TARGET: &'static str =
     include_str!(concat!(env!("OUT_DIR"), "/target"));

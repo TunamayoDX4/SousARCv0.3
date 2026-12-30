@@ -1,5 +1,6 @@
 mod archive;
 mod build;
+mod check_log_output;
 mod compile;
 mod delivery;
 #[cfg(target_os = "linux")]
@@ -77,6 +78,8 @@ enum Task {
   },
   /// Run the Rust, WASM and Node SSDF round-trip checks.
   TestWasm,
+  /// Reject unreviewed Rust diagnostic and logging output.
+  CheckLogOutput,
   /// Verify the deployed public document API over HTTPS.
   VerifyExternalApi(verify_external_api::Options),
 }
@@ -272,7 +275,8 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
     );
   }
   let _lock = match task {
-    Task::GenConfig { .. }
+    Task::CheckLogOutput
+    | Task::GenConfig { .. }
     | Task::VerifyExternalApi(_)
     | Task::Preview {
       action: PreviewAction::Status,
@@ -327,6 +331,7 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
       delivery::prepare(root, out, *target, *release)
     }
     Task::TestWasm => build::test_wasm(root),
+    Task::CheckLogOutput => check_log_output::check(root),
     Task::VerifyExternalApi(options) => {
       verify_external_api::run(options)
     }

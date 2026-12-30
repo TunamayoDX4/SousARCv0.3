@@ -29,7 +29,7 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 ## 受け渡しの補足
 
 - K09 は文書ダウンロードと画像原本のポーリング・中断を観測するため、両クレートから既存の `futures-util` に直接依存する。旧版の文書イベントを置換したコミットを取り込むときに `sousarc-documents` の `tracing` 直接依存を外す。資源本体の取得と HTTP 転送はそれぞれが観測した終端を記録する。
-- K12・K13 はサーバーで使う完成済みの Router を `sousarc_transport::observation::wrap(app, logger.clone(), mount)` で囲む。Authority の mount は空文字列、Content は末尾の / を含まない公開パス。K01 の受入成功後の Connection 拡張を信頼起点にする。wrap がヘッダーの処理、復旧2経路の唯一の行、要求文脈、応答・入出力本文を担当する。業務の成否は含めない。内側で公開要求の直接の原因を得たら `observation::caused_by(event_ref)`。同じ要求内で `observation::causes()` の結果を監査の refs に渡せる。正常な HTTP 応答は DEBUG、通常の本文終了は TRACE とし、4xx は INFO、429 は WARN、5xx は ERROR。生の値や転送先の応答内容を記録しない。
+- K12・K13 はサーバーで使う完成済みの Router を `sousarc_transport::observation::wrap(app, logger.clone(), mount)` で囲む。Authority の mount は空文字列、Content は末尾の / を含まない公開パス。K01 で mTLS 受入後に作る TlsPeer::is_verified_content だけを信頼起点にする。Connection は接続の識別に使う。正常な TCP と HTTP 到達は TRACE、通常切断と公開 TLS 成功は DEBUG、相互 TLS 成功は INFO。wrap がヘッダーの処理、復旧2経路の唯一の行、要求文脈、応答・入出力本文を担当する。業務の成否は含めない。内側で公開要求の直接の原因を得たら `observation::caused_by(event_ref)`。同じ要求内で `observation::causes()` の結果を監査の refs に渡せる。正常な HTTP 応答は DEBUG、通常の本文終了は TRACE とし、4xx は INFO、429 は WARN、5xx は ERROR。生の値や転送先の応答内容を記録しない。
 - K00 が K10 のうち移行処理とスクリプトを担当した。SMTP 試験の合成メールの保存には専用の所有者ディレクトリ（0700）を作る。K06 は Web E2E の maildir を明示的に 0700 で作る。起動待ちは従来どおりループバックへの接続で確認する。
 
 ## 読取、受渡しとサーバーの接続
@@ -39,3 +39,5 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 - 形式は `{"version":1,"revision":1,"audit":false,"expires":"2027-01-01T00:00:00.000Z","start":"2026-12-20T00:00:00.000Z","end":"2026-12-31T00:00:00.000Z","inputs":[{"service":"content","files":["application.log","conn_authority.log","error.log"]}],"fields":"all"}`。時刻は実際の許可に合わせる。開始を含み終了と失効は含まない。Authority の入力番号は1、Content は2。両方を同じ配備の範囲で同時に指定できる。`fields` は仮名・鍵世代を除く全表示項目を表す `"all"` または追加許可する任意項目の名前の配列。必須見出しは残す。付与内容の変更時には版を進め、閲覧し直す。
 - K00 が管理側の共通処理と受渡しを実装する。抽出時点ごとに各ファイルの通常行と世代をまとめて照合し `var/log/sousarc/<service>/` に同じ分類の固定名で配置する。管理情報の日付逆行やファイル順を UI に露出させない。別途の追従入力で世代の作成順を提供できない場合は Reader の未確認表示を維持し、再照合上限に達したら再走査する。
 - K07 の `sousarc_fjall::open_observed(path, &logger).await` と `sousarc_postgres::open_observed(url, &logger).await` は `storage::Opened { store, shutdown, event }` を返す。監査専用の DB 入出力を `storage::internal(future)` で包む。確定結果不明時に `storage::DbFailure` を無視して成功を再発行しない。
+
+- K10 のうちビルド情報の公開制約と模擬コンパイラーの出力調整を K00 で実装済み。K10 は子プロセスの環境とストリーム、ビルドエラーの扱いを引き継ぐ。

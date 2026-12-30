@@ -1,3 +1,4 @@
+use crate::info::PublicBuildInfo;
 use crate::{
   BuildInfo, Layout, Mode, Role, ServerArgs, absolute_root,
   check_path, signature,
@@ -13,6 +14,12 @@ use std::{
   io::{self, Write},
   path::{Component, Path, PathBuf},
 };
+
+fn publish(info: PublicBuildInfo<'_>) -> io::Result<()> {
+  let mut output = io::stdout().lock();
+  output.write_all(info.bytes())?;
+  output.flush()
+}
 
 impl ServerArgs {
   /// Call once, before spawning threads or opening the application's DB.
@@ -37,17 +44,15 @@ impl ServerArgs {
       )
     })?;
     if self.build_info {
-      let mut output = io::stdout().lock();
-      output
-        .write_all(embedded.as_bytes())
-        .and_then(|_| output.flush())
-        .map_err(|_| {
-          StartupError::new(
-            "ビルド情報の確認",
-            "ビルド情報を出力できません。",
-            "標準出力の接続先を確認してください。",
-          )
-        })?;
+      let info = PublicBuildInfo::checked(embedded, role)
+        .map_err(|_| diagnostic("ビルド情報の形式、役割、または配置パスが不正です。"))?;
+      publish(info).map_err(|_| {
+        StartupError::new(
+          "ビルド情報の確認",
+          "ビルド情報を出力できません。",
+          "標準出力の接続先を確認してください。",
+        )
+      })?;
       return Ok(None);
     }
     #[cfg(unix)]

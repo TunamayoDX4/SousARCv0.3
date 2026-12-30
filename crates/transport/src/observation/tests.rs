@@ -204,10 +204,16 @@ async fn trust_requires_local_peer_extension_and_queries_are_classified()
     Service::Authority,
     "",
   );
-  for trusted in [true, false] {
+  for peer in
+    [Some(Service::Authority), Some(Service::Content), None]
+  {
+    let trusted = peer == Some(Service::Authority);
     let mut req = request(HttpMethod::QUERY, "/api/v1/search");
-    if trusted {
-      req.extensions_mut().insert(Connection::new().unwrap());
+    req.extensions_mut().insert(Connection::new().unwrap());
+    if let Some(peer) = peer {
+      req
+        .extensions_mut()
+        .insert(crate::TlsPeer::for_test(peer));
     }
     let reply = app.clone().oneshot(req).await.unwrap();
     assert_eq!(reply.status(), StatusCode::NO_CONTENT);
@@ -217,7 +223,7 @@ async fn trust_requires_local_peer_extension_and_queries_are_classified()
     assert_eq!(r.method, Some(Method::Query));
     assert_eq!(r.route, Some(Route::Search));
     assert_eq!(r.trace_id.as_str() == SPOOF, trusted);
-    assert_eq!(r.connection_id.is_some(), trusted);
+    assert!(r.connection_id.is_some());
   }
 }
 

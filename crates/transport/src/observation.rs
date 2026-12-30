@@ -149,7 +149,10 @@ async fn observe_request(
   let context = if let Some(op) = recovery {
     logger.recovery(op).await
   } else if logger.service() == Service::Authority
-    && connection.is_some()
+    && req
+      .extensions()
+      .get::<crate::TlsPeer>()
+      .is_some_and(|peer| peer.is_verified_content())
   {
     logger.from_verified_peer(req.headers())
   } else {

@@ -35,6 +35,11 @@ use tokio_rustls::server::TlsStream;
 pub struct TlsPeer(Service);
 
 impl TlsPeer {
+  #[cfg(test)]
+  pub(crate) fn for_test(service: Service) -> Self {
+    Self(service)
+  }
+
   /// True only on a verified internal connection to Authority.
   pub fn is_verified_content(self) -> bool {
     self.0 == Service::Authority
@@ -140,7 +145,7 @@ impl Observation {
       http_started: AtomicBool::new(false),
     });
     let _ = observation
-      .event(Level::Info, Stage::Tcp)
+      .event(Level::Trace, Stage::Tcp)
       .outcome(Outcome::Success)
       .emit();
     Some(observation)
@@ -254,7 +259,7 @@ impl Drop for Pending {
   fn drop(&mut self) {
     if let Some(obs) = &self.0 {
       let _ = obs
-        .event(Level::Info, Stage::Cancelled)
+        .event(Level::Debug, Stage::Cancelled)
         .outcome(Outcome::Unknown)
         .emit();
     }
@@ -307,7 +312,14 @@ where
       }
       if let Some(obs) = &observation {
         let _ = obs
-          .event(Level::Info, Stage::Tls)
+          .event(
+            if role == Service::Authority {
+              Level::Info
+            } else {
+              Level::Debug
+            },
+            Stage::Tls,
+          )
           .outcome(Outcome::Success)
           .emit();
       }
@@ -354,7 +366,7 @@ where
       request.extensions_mut().insert(obs.connection);
       if !obs.http_started.swap(true, Ordering::Relaxed) {
         let _ = obs
-          .event(Level::Info, Stage::Http)
+          .event(Level::Trace, Stage::Http)
           .outcome(Outcome::Success)
           .emit();
       }
@@ -373,7 +385,7 @@ impl<I> Drop for ObservedStream<I> {
     if let Some(obs) = &self.observation {
       // The local lifetime is known. The peer's reason for closing is not.
       let _ = obs
-        .event(Level::Info, Stage::Close)
+        .event(Level::Debug, Stage::Close)
         .outcome(Outcome::Unknown)
         .emit();
     }
