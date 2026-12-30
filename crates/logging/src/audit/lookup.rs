@@ -197,13 +197,9 @@ impl Search {
     file: &'static str,
     line: &[u8],
   ) -> Result<()> {
-    #[derive(serde::Deserialize)]
-    struct IdentityOnly {
-      log_event_id: LogEventId,
-    }
-    let id: IdentityOnly = serde_json::from_slice(line)
+    let id = crate::record::reread_event_id(line)
       .map_err(|_| Code::AuditIntegrity)?;
-    if let Some(previous) = self.seen.get(&id.log_event_id)
+    if let Some(previous) = self.seen.get(&id)
       && previous != &original(file, line)?
     {
       return Err(Code::AuditIntegrity);

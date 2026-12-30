@@ -1,6 +1,25 @@
 use crate::*;
 use std::{num::NonZeroU16, time::Duration};
 
+/// For a second pass only. The caller must have validated every
+/// original and must verify equality of the bytes across both
+/// passes. A link's ID is never a substitute for the outer ID.
+#[cfg(any(
+  feature = "authority-audit",
+  all(feature = "log-view", target_os = "linux")
+))]
+pub(crate) fn reread_event_id(
+  line: &[u8],
+) -> Result<LogEventId, Code> {
+  #[derive(serde::Deserialize)]
+  struct IdentityOnly {
+    log_event_id: LogEventId,
+  }
+  serde_json::from_slice::<IdentityOnly>(line)
+    .map(|row| row.log_event_id)
+    .map_err(|_| Code::LogInvalid)
+}
+
 /// A reference is minted only after a sink or transactional
 /// reservation has accepted the event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

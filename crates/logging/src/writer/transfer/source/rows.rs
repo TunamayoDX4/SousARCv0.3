@@ -245,6 +245,7 @@ impl Block {
     &self,
     session: &Session,
     log: &Directory,
+    selected: Option<&Candidates>,
     mut visit: impl FnMut(&Row, &[u8]) -> Result<()>,
   ) -> Result<()> {
     session.check()?;
@@ -258,6 +259,17 @@ impl Block {
         if offset - checked >= BUFFER as u64 {
           session.check()?;
           checked = offset;
+        }
+        // The initial scan validated the entire chunk. Its bytes
+        // were checked again above. On the copy pass decode all
+        // fields only for potentially matching IDs.
+        if let Some(selected) = selected
+          && !selected
+            .ids
+            .contains(&crate::record::reread_event_id(line)?)
+        {
+          offset += line.len() as u64;
+          continue;
         }
         let row =
           Row::decode(self.target, self.days, offset, line)?;
@@ -411,7 +423,7 @@ pub(super) fn candidates(
         )?;
       }
     } else {
-      block.reread(session, log, |row, _| {
+      block.reread(session, log, None, |row, _| {
         selected.consider(session, now, block.target, row)?;
         Ok(())
       })?;
@@ -474,12 +486,17 @@ pub(super) fn export(
         copies.push((block.target, line));
       }
     } else if !selected.ids.is_empty() {
-      block.reread(session, log, |row, line| {
-        if matches(row)? {
-          copies.push((block.target, line.to_vec()));
-        }
-        Ok(())
-      })?;
+      block.reread(
+        session,
+        log,
+        Some(selected),
+        |row, line| {
+          if matches(row)? {
+            copies.push((block.target, line.to_vec()));
+          }
+          Ok(())
+        },
+      )?;
     }
   }
   let originals: Vec<_> = copies

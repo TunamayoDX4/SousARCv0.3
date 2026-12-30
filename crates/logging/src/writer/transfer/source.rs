@@ -459,8 +459,11 @@ impl Source {
     self.check_paths()?;
     let now =
       Timestamp::now().map_err(|_| Code::LogRotation)?;
+    // A row written after this scan started can become eligible
+    // before publication. It belongs to the next refresh. Only
+    // expiry of the current snapshot invalidates these rows.
     if now < self.now
-      || self.refresh_at.is_some_and(|at| now >= at)
+      || now >= self.expires
       || self
         .catalog
         .as_ref()

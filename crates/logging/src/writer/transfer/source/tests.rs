@@ -132,6 +132,45 @@ async fn check_rewritten_prefix(streaming: bool) {
 }
 
 #[tokio::test]
+async fn a_row_written_during_the_scan_is_published_on_the_next_poll()
+ {
+  for streaming in [false, true] {
+    let (_root, session, mut source, writer) = fixture();
+    if streaming {
+      source.index = None;
+    }
+    source.now = Timestamp::now().unwrap();
+    source.load(source.checkpoint().unwrap()).unwrap();
+    // A later destination can already have new rows when the
+    // publisher reaches it. They are newer than this poll's cutoff.
+    tokio::time::sleep(Duration::from_millis(3)).await;
+    writer
+      .logger()
+      .root()
+      .unwrap()
+      .event(Event::JobRun, Level::Info)
+      .operation(Operation::HookDelivery)
+      .outcome(Outcome::Success)
+      .observe()
+      .await
+      .unwrap();
+    drop(writer.handle().snapshot().await.unwrap());
+    let changed = source.scan(&session).unwrap();
+    let initial =
+      source.prepare(&session, changed).unwrap().unwrap();
+    assert!(initial.lines.is_empty());
+    source.verify(&session).unwrap();
+    let next = source.refresh(&session).unwrap().unwrap();
+    assert_eq!(next.lines.len(), 1);
+    source.verify(&session).unwrap();
+    assert!(source.refresh(&session).unwrap().is_none());
+    source.expires = Timestamp::now().unwrap();
+    assert_eq!(source.verify(&session), Err(Code::LogRotation));
+    writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  }
+}
+
+#[tokio::test]
 async fn old_publication_deadline_interrupts_a_streaming_replacement()
  {
   let (root, session, mut source, writer) = fixture();
