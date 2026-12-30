@@ -67,7 +67,11 @@ ${dictDir ? `sousarc-lindera = { path = ${JSON.stringify(lindera)} }\n[features]
   ], {
     encoding: 'utf8',
     input: JSON.stringify({ requests: inputs, documents }),
-    env: { ...toolEnv(), CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? resolve(web, '../target') },
+    env: {
+      ...toolEnv(),
+      CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR ?? resolve(web, '../target'),
+      ...(dictDir ? { SOUSARC_TEST_IPADIC: dictDir } : {}),
+    },
   })
   assert.equal(native.error === undefined, true)
   assert.equal(native.status, 0)
