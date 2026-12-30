@@ -3,7 +3,6 @@ use axum::{Extension, extract::Path, routing::get};
 use sousarc_auth::AuthConfig;
 use sousarc_store::{Batch, SharedStore};
 use std::{
-  path::PathBuf,
   sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
@@ -26,43 +25,40 @@ const BOOK: Uuid =
 const OTHER_BOOK: Uuid =
   uuid::uuid!("32de82c9-e51c-4a4b-82fa-7dd3481118ad");
 
-struct TestDir(PathBuf);
-
-impl Drop for TestDir {
-  fn drop(&mut self) {
-    let _ = std::fs::remove_dir_all(&self.0);
-  }
-}
-
 struct Fixture {
   store: SharedStore,
   alice: User,
   auth: Auth,
-  _dir: Option<TestDir>,
+  logger: sousarc_logging::Logger,
+  audit: sousarc_logging::audit::AuditHandle,
+  capture: Arc<crate::test_support::Capture>,
+  _data: tempfile::TempDir,
 }
 
 impl Fixture {
   async fn new() -> Self {
-    let dir = TestDir(
-      std::env::temp_dir()
-        .join(format!("sousarc-mcp-{}", Uuid::now_v7())),
-    );
-    let store = sousarc_fjall::open(&dir.0).unwrap();
-    Self::with_store(store, Some(dir)).await
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+      sousarc_fjall::open(&dir.path().join("db")).unwrap();
+    Self::with_store(store, dir).await
   }
 
   async fn with_store(
     store: SharedStore,
-    dir: Option<TestDir>,
+    dir: tempfile::TempDir,
   ) -> Self {
     let config: AuthConfig = serde_json::from_value(json!({
       "public_origin": ORIGIN, "rp_id": "localhost"
     }))
     .unwrap();
-    let auth = Auth::for_authority(
+    let (logger, audit, capture) =
+      crate::test_support::audit(&store, dir.path()).await;
+    let auth = Auth::from_prepared_authority_observed(
       store.clone(),
-      config,
+      config.prepare().unwrap(),
       "host/listener-A",
+      logger.clone(),
+      audit.clone(),
     )
     .await
     .unwrap();
@@ -98,14 +94,22 @@ impl Fixture {
       store,
       alice,
       auth,
-      _dir: dir,
+      logger,
+      audit,
+      capture,
+      _data: dir,
     }
   }
 
   fn app(&self, read: Router) -> Router {
-    Router::new()
+    let app = Router::new()
       .nest("/api/v1/auth", self.auth.router())
-      .nest("/api/v1", router(self.auth.clone(), read))
+      .nest("/api/v1", router(self.auth.clone(), read));
+    sousarc_transport::observation::wrap(
+      app,
+      self.logger.clone(),
+      "",
+    )
   }
 }
 
@@ -225,6 +229,70 @@ fn search_call(arguments: Value) -> String {
     "params": {"name": "search", "arguments": arguments}
   })
   .to_string()
+}
+
+#[tokio::test]
+async fn issue_checks_reject_before_any_reserved_grant() {
+  use sousarc_logging::{Event, Outcome};
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(false))));
+  let path = "/api/v1/search/delegations";
+  let bad = json!({"book": BOOK, "extra":"private-injection"})
+    .to_string();
+  let denied =
+    send(&app, browser(post_json(path), ALICE_TOKEN), bad)
+      .await;
+  assert_eq!(denied.status(), StatusCode::UNPROCESSABLE_ENTITY);
+  let hidden = send(
+    &app,
+    browser(post_json(path), ALICE_TOKEN),
+    json!({"book":BOOK}).to_string(),
+  )
+  .await;
+  assert_eq!(hidden.status(), StatusCode::NOT_FOUND);
+  while fixture.audit.deliver_once().await.unwrap().more {}
+  let items = fixture.capture.0.lock().unwrap();
+  for item in items.iter() {
+    let line = item.full();
+    assert!(!line.windows(7).any(|bytes| bytes == b"private"));
+    assert!(
+      !line
+        .windows(ALICE_TOKEN.len())
+        .any(|bytes| bytes == ALICE_TOKEN.as_bytes())
+    );
+    assert!(item.record().actor_hash.is_none());
+  }
+  let rows = items
+    .iter()
+    .map(|item| item.record())
+    .collect::<Vec<_>>();
+  assert_eq!(
+    rows
+      .iter()
+      .filter(|r| r.event == Event::HttpResponse)
+      .count(),
+    2
+  );
+  for (op, stage) in [
+    (Operation::DelegationIssue, Stage::Decode),
+    (Operation::AccessCheck, Stage::Lookup),
+  ] {
+    let count = rows
+      .iter()
+      .filter(|r| {
+        r.operation == Some(op)
+          && r.stage == Some(stage)
+          && r.outcome == Some(Outcome::Denied)
+      })
+      .count();
+    assert_eq!(count, 1);
+  }
+  assert!(
+    !rows
+      .iter()
+      .any(|r| r.operation == Some(Operation::DelegationIssue)
+        && r.outcome == Some(Outcome::Success))
+  );
 }
 
 #[tokio::test]
@@ -584,11 +652,11 @@ async fn mcp_matches_document_search_for_the_delegated_book() {
     "name":"search",
     "arguments":{"query":"スプライト","resolution":"resolved"}
   });
-  let error = service
+  let failure = service
     .call(grant, serde_json::from_value(params).unwrap())
     .await
     .unwrap_err();
-  assert_eq!(error.0, RpcError::SEARCH_FAILED.0);
+  assert_eq!(failure.0, RpcError::SEARCH_FAILED.0);
 }
 
 #[tokio::test]
@@ -604,7 +672,8 @@ async fn postgres_delegation_management_across_issuers() {
   let store = sousarc_postgres::open(&url).await.unwrap();
   assert!(store.scan("auth/").await.unwrap().is_empty());
   verify_delegation_management(
-    Fixture::with_store(store, None).await,
+    Fixture::with_store(store, tempfile::tempdir().unwrap())
+      .await,
   )
   .await;
 }
@@ -653,15 +722,23 @@ async fn verify_delegation_management(fixture: Fixture) {
 
   let peer_app = |identity: &'static str| {
     let store = fixture.store.clone();
+    let logger = fixture.logger.clone();
+    let audit = fixture.audit.clone();
     let read = read.clone();
     async move {
-      let config = serde_json::from_value(
+      let config: AuthConfig = serde_json::from_value(
         json!({"public_origin":ORIGIN, "rp_id":"localhost"}),
       )
       .unwrap();
-      let auth = Auth::for_authority(store, config, identity)
-        .await
-        .unwrap();
+      let auth = Auth::from_prepared_authority_observed(
+        store,
+        config.prepare().unwrap(),
+        identity,
+        logger,
+        audit,
+      )
+      .await
+      .unwrap();
       Router::new()
         .nest("/api/v1/auth", auth.router())
         .nest("/api/v1", router(auth, read))

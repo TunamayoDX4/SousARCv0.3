@@ -1,3 +1,23 @@
+use crate::config::PreparedConfig;
+use std::os::unix::fs::PermissionsExt;
+fn startup(error: Failure) -> StartupError {
+  match error {
+    Failure::Startup(error) => error,
+    Failure::Code(code) => panic!("unexpected {code}"),
+    Failure::ReportedTimeout => panic!("unexpected timeout"),
+  }
+}
+
+fn load(
+  layout: &Layout,
+  command: &Command,
+) -> Result<PreparedConfig, StartupError> {
+  let config = match command {
+    Command::Serve => AuthorityFile::read(layout)?,
+    _ => AuthorityFile::read_for_maintenance(layout)?,
+  };
+  PreparedConfig::prepare(layout, config)
+}
 use super::*;
 use std::{fs, process::Command as ProcessCommand};
 
@@ -7,14 +27,21 @@ struct TestConfig {
 }
 
 impl TestConfig {
-  fn write(text: &str) -> Self {
+  fn from_toml(text: &str) -> Self {
     let dir = tempfile::tempdir().unwrap();
     let layout = Layout::new(dir.path(), Role::Authority);
     fs::create_dir_all(layout.config_dir()).unwrap();
     fs::create_dir_all(layout.db()).unwrap();
     #[cfg(unix)]
     {
-      use std::os::unix::fs::PermissionsExt;
+      fs::create_dir_all(layout.log()).unwrap();
+      for dir in [layout.data(), layout.log()] {
+        fs::set_permissions(
+          dir,
+          fs::Permissions::from_mode(0o700),
+        )
+        .unwrap();
+      }
       fs::set_permissions(
         layout.db(),
         fs::Permissions::from_mode(0o700),
@@ -60,19 +87,18 @@ async fn assert_failure(
   for command in [
     Command::Serve,
     Command::Reindex {
-      owner: "user".into(),
+      owner: Some("user".into()),
+      owner_file: false,
     },
     Command::SeedSprites {
-      owner: "user".into(),
+      owner: Some("user".into()),
+      owner_file: false,
       fresh_keys: false,
     },
   ] {
     let error =
       run(command, config.layout.clone()).await.unwrap_err();
-    let diagnostic = error
-      .downcast_ref::<StartupError>()
-      .unwrap()
-      .to_string();
+    let diagnostic = startup(error).to_string();
     assert!(diagnostic.contains("工程　"));
     assert!(diagnostic.contains("修正　"));
     assert!(
@@ -84,18 +110,13 @@ async fn assert_failure(
         .contains(config.layout.config().to_str().unwrap())
     );
     assert!(
-      diagnostic.contains(&format!("設定項目　{setting}")),
-      "{diagnostic}"
+      diagnostic.contains(&format!("設定項目　{setting}"))
     );
-    assert!(diagnostic.contains(cause), "{diagnostic}");
-    assert!(
-      !diagnostic.contains("private-value"),
-      "{diagnostic}"
-    );
+    assert!(diagnostic.contains(cause));
+    assert!(!diagnostic.contains("private-value"));
     assert!(
       !diagnostic
-        .contains("SOUSARC_AUTHORITY_TEST_DATABASE_URL_"),
-      "{diagnostic}"
+        .contains("SOUSARC_AUTHORITY_TEST_DATABASE_URL_")
     );
     assert!(
       fs::read_dir(config.layout.db())
@@ -109,7 +130,7 @@ async fn assert_failure(
 #[tokio::test]
 async fn invalid_logging_precedes_service_and_maintenance_storage()
  {
-  let config = TestConfig::write(&format!(
+  let config = TestConfig::from_toml(&format!(
     "{}\n[logging]\naudit_days = 209",
     settings("", FJALL, "")
   ));
@@ -145,7 +166,8 @@ async fn validates_browsing_limits_before_opening_storage() {
       "文書の展開上限がゼロです",
     ),
   ] {
-    let config = TestConfig::write(&settings(value, FJALL, ""));
+    let config =
+      TestConfig::from_toml(&settings(value, FJALL, ""));
     assert_failure(&config, key, cause).await;
   }
 }
@@ -153,7 +175,7 @@ async fn validates_browsing_limits_before_opening_storage() {
 #[tokio::test]
 async fn identifies_conditional_smtp_errors_in_toml() {
   let mail = "smtp_host = \"localhost\"\nsmtp_tls = false\nmail_from = \"user@example.test\"";
-  let config = TestConfig::write(&settings(
+  let config = TestConfig::from_toml(&settings(
     "",
     FJALL,
     &format!(
@@ -161,13 +183,13 @@ async fn identifies_conditional_smtp_errors_in_toml() {
     ),
   ));
   assert_failure(&config, "auth.smtp_port", "型").await;
-  let config = TestConfig::write(&settings(
+  let config = TestConfig::from_toml(&settings(
     "",
     FJALL,
     &format!("email_delivery_enabled = true\n{mail}",),
   ));
   assert_failure(&config, "auth.smtp_port", "必須").await;
-  let config = TestConfig::write(&settings(
+  let config = TestConfig::from_toml(&settings(
     "",
     &format!(
       "driver = \"postgresql\"\nurl_env = \"SOUSARC_AUTHORITY_TEST_DATABASE_URL_{}\"",
@@ -193,7 +215,7 @@ async fn legacy_storage_paths_are_rejected_before_opening_any_db()
     "123",
     "{ old = \"private-value\" }",
   ] {
-    let config = TestConfig::write(&settings(
+    let config = TestConfig::from_toml(&settings(
       "",
       &format!("{FJALL}\npath = {path}"),
       "",
@@ -212,7 +234,7 @@ async fn legacy_storage_paths_are_rejected_before_opening_any_db()
 #[tokio::test]
 async fn invalid_dictionary_and_image_paths_precede_db_opening()
 {
-  let config = TestConfig::write(&settings(
+  let config = TestConfig::from_toml(&settings(
     "search_dictionary = \"../private-value\"",
     FJALL,
     "",
@@ -224,7 +246,7 @@ async fn invalid_dictionary_and_image_paths_precede_db_opening()
   )
   .await;
 
-  let config = TestConfig::write(&format!(
+  let config = TestConfig::from_toml(&format!(
     "{}\n[images.storages.local]\nkind = \"filesystem\"\nroot = \"private-value\"",
     settings("", FJALL, ""),
   ));
@@ -241,20 +263,17 @@ async fn invalid_dictionary_and_image_paths_precede_db_opening()
 #[tokio::test]
 async fn invalid_origin_does_not_initialize_the_database() {
   let config =
-    TestConfig::write(&settings("", FJALL, "").replace(
+    TestConfig::from_toml(&settings("", FJALL, "").replace(
       "https://localhost:8443",
       "http://private-value",
     ));
-  let diagnostic = run(Command::Serve, config.layout.clone())
-    .await
-    .unwrap_err()
-    .downcast::<StartupError>()
-    .unwrap()
-    .to_string();
-  assert!(
-    diagnostic.contains("auth.public_origin"),
-    "{diagnostic}"
-  );
+  let diagnostic = startup(
+    run(Command::Serve, config.layout.clone())
+      .await
+      .unwrap_err(),
+  )
+  .to_string();
+  assert!(diagnostic.contains("auth.public_origin"));
   assert!(!diagnostic.contains("private-value"));
   assert!(
     !diagnostic
@@ -270,13 +289,13 @@ async fn invalid_origin_does_not_initialize_the_database() {
 
 #[tokio::test]
 async fn tls_and_dictionary_use_their_deployed_directories() {
-  let config = TestConfig::write(&settings("", FJALL, ""));
-  let error = run(Command::Serve, config.layout.clone())
-    .await
-    .unwrap_err()
-    .downcast::<StartupError>()
-    .unwrap()
-    .to_string();
+  let config = TestConfig::from_toml(&settings("", FJALL, ""));
+  let error = startup(
+    run(Command::Serve, config.layout.clone())
+      .await
+      .unwrap_err(),
+  )
+  .to_string();
   assert!(error.contains("工程　TLS の構成"));
   assert!(error.contains("設定項目　authority.client_ca"));
   assert!(
@@ -293,21 +312,22 @@ async fn tls_and_dictionary_use_their_deployed_directories() {
       .is_none()
   );
 
-  let config = TestConfig::write(&settings(
+  let config = TestConfig::from_toml(&settings(
     "search_dictionary = \"ipadic\"",
     FJALL,
     "",
   ));
-  let error = run(
-    Command::Reindex {
-      owner: "user".into(),
-    },
-    config.layout.clone(),
+  let error = startup(
+    run(
+      Command::Reindex {
+        owner: Some("user".into()),
+        owner_file: false,
+      },
+      config.layout.clone(),
+    )
+    .await
+    .unwrap_err(),
   )
-  .await
-  .unwrap_err()
-  .downcast::<StartupError>()
-  .unwrap()
   .to_string();
   assert!(error.contains("工程　Lindera 辞書の初期化"));
   assert!(
@@ -335,10 +355,9 @@ async fn database_uses_layout_directly_for_default_and_example_settings()
     settings("", FJALL, ""),
     include_str!("../../../examples/local.toml").to_owned(),
   ] {
-    let config = TestConfig::write(&input);
+    let config = TestConfig::from_toml(&input);
     let prepared =
-      PreparedConfig::load(&config.layout, &Command::Serve)
-        .unwrap();
+      load(&config.layout, &Command::Serve).unwrap();
     assert!(
       matches!(&prepared.storage, config::Database::Fjall(path) if path == &config.layout.db())
     );
@@ -348,9 +367,12 @@ async fn database_uses_layout_directly_for_default_and_example_settings()
         .next()
         .is_none()
     );
-    let _store = prepared
+    let opened = prepared
       .storage
-      .open(&config.layout.config())
+      .open_observed(
+        &config.layout.config(),
+        &crate::test_support::logger(std::sync::Arc::default()),
+      )
       .await
       .unwrap();
     assert!(
@@ -359,6 +381,7 @@ async fn database_uses_layout_directly_for_default_and_example_settings()
         .next()
         .is_some()
     );
+    opened.shutdown.close(WRITER_BUDGET).await.unwrap();
     assert!(
       !config.layout.config_dir().join("resources").exists()
     );
@@ -372,9 +395,9 @@ fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
   const CHILD: &str =
     "SOUSARC_AUTHORITY_RUNTIME_DIAGNOSTIC_CHILD";
   if std::env::var_os(CHILD).is_some() {
-    let error =
-      startup_runtime().expect_err("invalid runtime setting");
-    let _ = error.report(Role::Authority.binary());
+    let error = sousarc_transport::startup_runtime()
+      .expect_err("invalid runtime setting");
+    let _ = Failure::from(error).report();
     std::process::exit(1);
   }
   let result = ProcessCommand::new(std::env::current_exe().unwrap())
@@ -384,19 +407,15 @@ fn invalid_runtime_setting_exits_with_a_safe_diagnostic() {
     .output()
     .unwrap();
   let stderr = String::from_utf8(result.stderr).unwrap();
-  assert_eq!(result.status.code(), Some(1), "{stderr}");
+  assert_eq!(result.status.code(), Some(1));
   assert_eq!(
     stderr.matches("の起動に失敗しました。").count(),
-    1,
-    "{stderr}"
+    1
   );
-  assert!(
-    stderr.contains("設定項目　TOKIO_WORKER_THREADS"),
-    "{stderr}"
-  );
+  assert!(stderr.contains("設定項目　TOKIO_WORKER_THREADS"));
   assert!(stderr.contains("工程　実行環境の初期化"));
   assert!(stderr.contains("修正　1 以上の整数"));
-  assert!(!stderr.contains("private-value"), "{stderr}");
+  assert!(!stderr.contains("private-value"));
 }
 
 #[tokio::test]
@@ -409,7 +428,7 @@ async fn static_validation_precedes_environment_and_image_io() {
       "",
     )
   );
-  let config = TestConfig::write(&input);
+  let config = TestConfig::from_toml(&input);
   let expected = sousarc_config::validate(
     Role::Authority,
     &config.layout.config(),
@@ -417,11 +436,13 @@ async fn static_validation_precedes_environment_and_image_io() {
   )
   .unwrap_err()
   .to_string();
-  let actual = run(Command::Serve, config.layout.clone())
-    .await
-    .unwrap_err()
-    .to_string();
-  assert_eq!(actual, expected);
+  let actual = startup(
+    run(Command::Serve, config.layout.clone())
+      .await
+      .unwrap_err(),
+  )
+  .to_string();
+  assert!(actual == expected);
   assert!(actual.contains("画像の保存先"));
   assert!(!actual.contains("private-value"));
   assert!(
@@ -449,7 +470,7 @@ fn service_only_settings_can_be_repaired_while_maintenance_remains_available()
     ),
     defaults.replace("cert.pem", ""),
   ] {
-    let config = TestConfig::write(&input);
+    let config = TestConfig::from_toml(&input);
     let layout = &config.layout;
     let diagnostic = sousarc_config::validate(
       Role::Authority,
@@ -457,23 +478,26 @@ fn service_only_settings_can_be_repaired_while_maintenance_remains_available()
       &input,
     )
     .unwrap_err();
-    let Err(error) =
-      PreparedConfig::load(layout, &Command::Serve)
-    else {
+    let Err(error) = load(layout, &Command::Serve) else {
       panic!("invalid serving configuration")
     };
-    assert_eq!(error.to_string(), diagnostic.to_string());
+    assert!(error.to_string() == diagnostic.to_string());
     for command in [
       Command::Reindex {
-        owner: "user".into(),
+        owner: Some("user".into()),
+        owner_file: false,
       },
       Command::SeedSprites {
-        owner: "user".into(),
+        owner: Some("user".into()),
+        owner_file: false,
         fresh_keys: false,
       },
     ] {
-      PreparedConfig::load(layout, &command).unwrap();
+      load(layout, &command).unwrap();
     }
     assert_eq!(fs::read_dir(layout.db()).unwrap().count(), 0);
   }
 }
+
+#[cfg(target_os = "linux")]
+mod integration;

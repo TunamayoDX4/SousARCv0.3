@@ -8,6 +8,7 @@ use sousarc_documents::BrowseSessionLimits;
 use sousarc_images::{ImageConfig, PreparedImages};
 use sousarc_layout::Layout;
 use sousarc_lindera::DictionaryAnalyzer;
+use sousarc_logging::{Logger, storage::Opened};
 use sousarc_startup::{StartupError, io_cause};
 use sousarc_store::SharedStore;
 use std::{
@@ -16,7 +17,7 @@ use std::{
   sync::Arc,
 };
 
-fn prepare_storage(
+pub(crate) fn prepare_storage(
   storage: Storage,
   layout: &Layout,
 ) -> Result<Database, StartupError> {
@@ -37,40 +38,62 @@ pub(crate) enum Database {
 }
 
 impl Database {
-  pub(crate) async fn open(
+  pub(crate) async fn open_observed(
     self,
     file: &Path,
-  ) -> Result<SharedStore> {
-    match self {
+    logger: &Logger,
+  ) -> Result<Opened, StartupError> {
+    let result = match &self {
       Self::Postgresql(url) => {
-        sousarc_postgres::open(&url)
-        .await
-        .map_err(|error| {
-          error.downcast::<StartupError>().unwrap_or_else(|_| {
+        sousarc_postgres::open_observed(url, logger).await
+      }
+      Self::Fjall(path) => {
+        sousarc_fjall::open_observed(path, logger).await
+      }
+    };
+    result.map_err(|error| self.failure(file, error))
+  }
+
+  // A maintenance job may still run if the log handoff itself failed.
+  pub(crate) async fn open_unlogged(
+    self,
+    file: &Path,
+  ) -> Result<SharedStore, StartupError> {
+    let result = match &self {
+      Self::Postgresql(url) => {
+        sousarc_postgres::open(url).await
+      }
+      Self::Fjall(path) => sousarc_fjall::open(path),
+    };
+    result.map_err(|error| self.failure(file, error))
+  }
+
+  fn failure(
+    &self,
+    file: &Path,
+    error: anyhow::Error,
+  ) -> StartupError {
+    let error = error.downcast::<StartupError>().unwrap_or_else(|_| {
+      match self {
+        Self::Postgresql(_) =>
             StartupError::new(
               "PostgreSQL の初期化",
               "PostgreSQL の保存先を開けません。",
               "接続先の稼働状態とデータベースの利用権限を確認してください。",
-            )
-          })
-          .with_config(file)
-          .with_setting("storage.url_env")
-          .into()
-        })
-      }
-      Self::Fjall(path) => {
-        sousarc_fjall::open(&path).map_err(|error| {
-          error.downcast::<StartupError>().unwrap_or_else(|_| {
+            ),
+        Self::Fjall(path) =>
             StartupError::new(
               "Fjall の初期化",
               "Fjall の保存先を開けません。",
               "データディレクトリの場所と起動ユーザーの読み書き権限を確認してください。",
-            ).with_target(path.display())
-          })
-          .with_config(file)
-          .into()
-        })
+            ).with_target(path.display()),
       }
+    }).with_config(file);
+    match self {
+      Self::Postgresql(_) => {
+        error.with_setting("storage.url_env")
+      }
+      Self::Fjall(_) => error,
     }
   }
 }
@@ -104,18 +127,11 @@ pub(crate) struct PreparedConfig {
 }
 
 impl PreparedConfig {
-  pub(crate) fn load(
+  pub(crate) fn prepare(
     layout: &Layout,
-    command: &crate::Command,
+    config: AuthorityFile,
   ) -> Result<Self, StartupError> {
     let file = layout.config();
-    let config = match command {
-      crate::Command::Serve => AuthorityFile::read(layout)?,
-      crate::Command::SeedSprites { .. }
-      | crate::Command::Reindex { .. } => {
-        AuthorityFile::read_for_maintenance(layout)?
-      }
-    };
     let (idle, max) =
       config.authority.session_seconds(&file)?;
     let session_limits =

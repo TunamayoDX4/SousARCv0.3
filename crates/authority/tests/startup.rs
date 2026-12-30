@@ -14,21 +14,17 @@ fn build_info_does_not_require_a_subcommand_or_runtime() {
   let stderr = String::from_utf8(result.stderr).unwrap();
   match option_env!("SOUSARC_BUILD_INFO_AUTHORITY") {
     Some(embedded) => {
-      assert!(result.status.success(), "{stderr}");
-      assert_eq!(result.stdout, embedded.as_bytes());
+      assert!(result.status.success());
+      assert!(result.stdout == embedded.as_bytes());
       assert!(stderr.is_empty());
     }
     None => {
-      assert_eq!(result.status.code(), Some(1), "{stderr}");
+      assert_eq!(result.status.code(), Some(1));
       assert!(result.stdout.is_empty());
-      assert!(
-        stderr.contains("ビルド情報がありません"),
-        "{stderr}"
-      );
+      assert!(stderr.contains("ビルド情報がありません"));
       assert_eq!(
         stderr.matches("の起動に失敗しました。").count(),
-        1,
-        "{stderr}"
+        1
       );
     }
   }
@@ -54,6 +50,10 @@ fn every_command_requires_a_valid_deployment_before_starting_runtime()
   let root = dir.path().join("missing");
   for args in [
     &["serve"][..],
+    &["view-logs", "--view-root", "/bad-view"][..],
+    &["audit-lookup"][..],
+    &["audit-keys"][..],
+    &["seed-sprites", "--owner-file"][..],
     &["seed-sprites", "--owner", "user"][..],
     &["reindex", "--owner", "user"][..],
   ] {
@@ -70,24 +70,63 @@ fn every_command_requires_a_valid_deployment_before_starting_runtime()
         .output()
         .unwrap();
       let stderr = String::from_utf8(result.stderr).unwrap();
-      assert_eq!(result.status.code(), Some(1), "{stderr}");
+      assert_eq!(result.status.code(), Some(1));
       assert_eq!(
         stderr.matches("の起動に失敗しました。").count(),
-        1,
-        "{stderr}"
+        1
       );
       assert!(stderr.contains("ビルド情報"));
       assert!(stderr.contains("工程　"));
       assert!(stderr.contains("修正　"));
       assert!(!stderr.contains(root.to_str().unwrap()));
       assert!(!stderr.contains("user"));
-      assert!(
-        !stderr.contains("TOKIO_WORKER_THREADS"),
-        "{stderr}"
-      );
-      assert!(!stderr.contains("private-value"), "{stderr}");
+      assert!(!stderr.contains("TOKIO_WORKER_THREADS"));
+      assert!(!stderr.contains("private-value"));
       assert!(result.stdout.is_empty());
       assert!(!root.exists());
     }
+  }
+}
+
+#[test]
+fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
+ {
+  let secret = "private-cli-canary";
+  for args in [
+    &["--help"][..],
+    &["serve", "--help"][..],
+    &["audit-keys", "--help"][..],
+  ] {
+    let result = binary()
+      .args(args)
+      .env("SOUSARC_ROOT_DIR", secret)
+      .output()
+      .unwrap();
+    assert!(result.status.success());
+    assert!(result.stderr.is_empty());
+    assert!(!result.stdout.is_empty());
+    assert!(
+      !String::from_utf8_lossy(&result.stdout).contains(secret)
+    );
+  }
+  for args in [
+    &["serve", secret][..],
+    &["seed-sprites", "--owner", secret, "--owner-file"][..],
+    &["reindex", "--owner", secret, "--bad"][..],
+    &["audit-lookup", "--operator", secret][..],
+    &["audit-keys", "--reason", secret][..],
+    &["view-logs", "--view-root", secret, secret][..],
+  ] {
+    let result = binary()
+      .args(args)
+      .env("SOUSARC_ROOT_DIR", secret)
+      .output()
+      .unwrap();
+    assert_eq!(result.status.code(), Some(2));
+    assert!(result.stdout.is_empty());
+    let diagnostic = String::from_utf8(result.stderr).unwrap();
+    assert!(!diagnostic.contains(secret));
+    assert_eq!(diagnostic.lines().count(), 1);
+    assert!(diagnostic.contains("--help"));
   }
 }

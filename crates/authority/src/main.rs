@@ -1,58 +1,112 @@
 //! ユーザーと文書を管理する権威プロセスと、同じ保存契約を使う管理CLI。
+mod admin;
+mod cli;
 mod config;
 mod external;
+mod maintenance;
 mod mcp;
 mod search_dictionary;
-use anyhow::{Context, Result};
+mod server;
+
 use axum::{
-  Router,
   extract::{Request, State},
-  http::{HeaderValue, StatusCode, header},
-  middleware::{self, Next},
+  http::StatusCode,
+  middleware::Next,
   response::Response,
 };
-use axum_server::tls_rustls::RustlsConfig;
-use clap::{
-  CommandFactory, Parser, Subcommand, error::ErrorKind,
-};
-use config::PreparedConfig;
+use cli::{Args, Command};
 use sousarc_auth::Auth;
-use sousarc_layout::{Layout, Role, ServerArgs};
-use sousarc_startup::{StartupError, bind_failure, io_cause};
-use sousarc_transport::{
-  TlsFile, document_request_limit, relative, server_tls,
-  startup_runtime,
+use sousarc_config::AuthorityFile;
+use sousarc_layout::{Layout, Role};
+use sousarc_logging::{
+  Code, Event, Level, LogContext, LogWrapperDiagnostic,
+  Operation, Outcome, Service, Stage, diagnose,
+  writer::{Writer, transfer::serve_view},
 };
-use std::{
-  io, net::SocketAddr, path::Path, process::ExitCode, sync::Arc,
-};
-use tower_http::set_header::SetResponseHeaderLayer;
+use sousarc_startup::StartupError;
+use std::{process::ExitCode, time::Duration};
+use tokio::time::Instant;
 
-#[derive(Parser)]
-struct Args {
-  #[command(flatten)]
-  server: ServerArgs,
-  #[command(subcommand)]
-  command: Option<Command>,
+const STOP_BUDGET: Duration = Duration::from_secs(30);
+const WRITER_BUDGET: Duration = Duration::from_secs(5);
+
+#[derive(Debug)]
+enum Failure {
+  Startup(StartupError),
+  Code(Code),
+  // The writer or audit drain emitted its own fixed diagnostic.
+  ReportedTimeout,
 }
-#[derive(Subcommand)]
-enum Command {
-  /// 権威APIを起動する。
-  Serve,
-  /// 登録済みの所有者にスプライトのサンプルを一括投入する。
-  SeedSprites {
-    #[arg(long)]
-    owner: String,
-    /// Book と Page の UUID を新規発行する。
-    #[arg(long)]
-    fresh_keys: bool,
-  },
-  /// 所有者の文書から前方一致索引を再生成する。
-  Reindex {
-    #[arg(long)]
-    owner: String,
-  },
+
+impl From<StartupError> for Failure {
+  fn from(error: StartupError) -> Self {
+    Self::Startup(error)
+  }
 }
+
+impl From<Code> for Failure {
+  fn from(code: Code) -> Self {
+    Self::Code(code)
+  }
+}
+
+impl Failure {
+  fn code(&self) -> Code {
+    match self {
+      Self::Startup(error) => error.code(),
+      Self::Code(code) => *code,
+      Self::ReportedTimeout => Code::StopTimeout,
+    }
+  }
+
+  fn report(self) -> ExitCode {
+    match self {
+      Self::Startup(error) => {
+        error.report(Role::Authority.binary())
+      }
+      Self::ReportedTimeout => ExitCode::FAILURE,
+      Self::Code(code) => {
+        notify(code);
+        ExitCode::FAILURE
+      }
+    }
+  }
+}
+
+fn notify(code: Code) {
+  diagnose(
+    LogWrapperDiagnostic::new(code).service(Service::Authority),
+  );
+}
+
+async fn decision(
+  op: Operation,
+  stage: Stage,
+  error: Option<Code>,
+) {
+  let Some(ctx) = LogContext::current() else {
+    return;
+  };
+  let (level, outcome) = match error {
+    Some(Code::AuthUnavailable | Code::DbUnavailable) => {
+      (Level::Error, Outcome::Failure)
+    }
+    Some(_) => (Level::Info, Outcome::Denied),
+    None => (Level::Info, Outcome::Success),
+  };
+  let mut row = ctx
+    .event(Event::SecurityOperation, level)
+    .operation(op)
+    .stage(stage)
+    .outcome(outcome);
+  if let Some(code) = error {
+    row = row.code(code);
+  }
+  if let Ok(reference) = row.observe().await {
+    sousarc_transport::observation::caused_by(reference);
+  }
+}
+
 async fn authorize(
   State(auth): State<Auth>,
   mut request: Request,
@@ -71,6 +125,12 @@ async fn authorize(
     if request.method() == axum::http::Method::POST
       && !auth.is_same_origin_write(request.headers())
     {
+      decision(
+        Operation::AccessCheck,
+        Stage::Verify,
+        Some(Code::AuthRejected),
+      )
+      .await;
       return Err(StatusCode::FORBIDDEN);
     }
     user
@@ -78,273 +138,131 @@ async fn authorize(
   request.extensions_mut().insert(user);
   Ok(next.run(request).await)
 }
+
 fn main() -> ExitCode {
-  let args = Args::parse();
-  if args.command.is_none() && !args.server.build_info {
-    Args::command()
-      .error(
-        ErrorKind::MissingSubcommand,
-        "サブコマンドを指定してください。",
-      )
-      .exit();
-  }
-  let layout = match args.server.initialize(
-    Role::Authority,
-    option_env!("SOUSARC_BUILD_INFO_AUTHORITY"),
-  ) {
-    Ok(Some(layout)) => layout,
-    Ok(None) => return ExitCode::SUCCESS,
-    Err(error) => {
-      return error.report(Role::Authority.binary());
-    }
-  };
-  let runtime = match startup_runtime() {
-    Ok(runtime) => runtime,
-    Err(error) => {
-      return error.report(Role::Authority.binary());
-    }
-  };
-  match runtime.block_on(run(
-    args.command.expect("subcommand required"),
-    layout,
-  )) {
+  sousarc_startup::install_panic_hook();
+  match execute() {
     Ok(()) => ExitCode::SUCCESS,
-    Err(error) => {
-      if let Some(error) = error.downcast_ref::<StartupError>()
-      {
-        return error.report(Role::Authority.binary());
-      }
-      eprintln!("Error: {error:?}");
-      ExitCode::FAILURE
-    }
+    Err(exit) => exit,
   }
 }
 
-async fn run(command: Command, layout: Layout) -> Result<()> {
-  let file = layout.config();
-  let PreparedConfig {
-    authority: cfg,
-    storage,
-    auth: auth_config,
-    images,
-    dictionary,
-    session_limits,
-  } = PreparedConfig::load(&layout, &command)?;
-  let max_bytes = cfg.max_document_bytes;
-  match command {
-    Command::Serve => {
-      let auth_config = auth_config
-        .prepare()
-        .map_err(|error| error.with_config(&file))?
-        .with_batch_export(cfg.batch_export_enabled);
-      let tls = server_tls(
-        TlsFile {
-          setting: "authority.cert",
-          path: &relative(&file, &cfg.cert),
-        },
-        TlsFile {
-          setting: "authority.key",
-          path: &relative(&file, &cfg.key),
-        },
-        Some(TlsFile {
-          setting: "authority.client_ca",
-          path: &relative(&file, &cfg.client_ca),
-        }),
-      )
-      .map_err(|error| error.with_config(&file))?;
-      let listener = tokio::net::TcpListener::bind(cfg.listen)
-        .await
-        .map_err(|error| {
-          bind_failure(
-            &file,
-            "authority.listen",
-            cfg.listen,
-            &error,
-          )
-        })?
-        .into_std()
-        .map_err(|error| {
-          listener_failure(
-            &file,
-            cfg.listen,
-            "待受ソケットを変換できません。",
-            &error,
-          )
-        })?;
-      let address = listener.local_addr().map_err(|error| {
-        listener_failure(
-          &file,
-          cfg.listen,
-          "待受ソケットのローカルアドレスを取得できません。",
-          &error,
-        )
-      })?;
-      let hostname = whoami::fallible::hostname().map_err(|error| {
-        StartupError::new(
-          "認証の発行元の識別",
-          format!("システムのホスト名を取得できません。{}", io_cause(&error)),
-          "実行環境のホスト名が設定され、起動ユーザーが取得できることを確認してください。",
-        ).with_config(&file)
-      })?;
-      let issuer = format!("{hostname}/{address}");
-      let server = axum_server::from_tcp_rustls(
-        listener,
-        RustlsConfig::from_config(Arc::new(tls)),
-      )
-      .map_err(|error| {
-        listener_failure(
-          &file,
-          address,
-          "待受ソケットを HTTPS サーバーに渡せません。",
-          &error,
-        )
-      })?;
-      let store = storage.open(&file).await?;
-      let auth = Auth::from_prepared_authority(
-        store.clone(),
-        auth_config,
-        &issuer,
-      )
-      .await
-      .map_err(|error| {
-        error.downcast::<StartupError>().unwrap_or_else(|_| {
-          StartupError::new(
-            "認証の初期化",
-            "認証処理を開始できません。",
-            "認証設定と保存先へのアクセスを確認してください。",
-          )
-        }).with_config(&file)
-      })?;
-      let hooks =
-        sousarc_documents::hooks::DocumentHooks::standard();
-      let _dispatcher = hooks.spawn(store.clone());
-      let _session_cleanup =
-        sousarc_documents::start_browse_session_cleanup(
-          store.clone(),
-        )
-        .await
-        .map_err(|_| StartupError::new(
-          "閲覧セッションの初回整理",
-          "期限切れセッションを読み取りまたは削除できません。",
-          "保存先の稼働状態、読み書き権限、保存データの形式を確認してください。",
-        ).with_config(&file))?;
-      let read = sousarc_documents::router_with_dictionary(
-        store.clone(),
-        max_bytes,
-        dictionary.clone(),
-      );
-      let mcp = mcp::router(auth.clone(), read.clone());
-      // Browser and delegated reads share storage, limits and one recovery loop.
-      let images = images.start(store.clone());
-      let external = external::router(
-        auth.clone(),
-        store.clone(),
-        sousarc_documents::external_read_router_with_limits(
-          store.clone(),
-          max_bytes,
-          dictionary.clone(),
-          cfg.max_relation_hops,
-          session_limits,
-        )
-        .layer(axum::Extension(images.clone())),
-        sousarc_documents::external_write_router(
-          store.clone(),
-          max_bytes,
-          document_request_limit(max_bytes),
-          hooks.clone(),
-        ),
-      );
-      let docs = read
-        .merge(images.router())
-        .merge(sousarc_documents::transfer_router(
-          store.clone(),
-          max_bytes,
-          images.clone(),
-          hooks.clone(),
-          auth.public_base().to_owned(),
-        ))
-        .merge(search_dictionary::router(dictionary))
-        .merge(sousarc_documents::editor_router(
-          store,
-          max_bytes,
-          document_request_limit(max_bytes),
-          hooks,
-        ))
-        .route_layer(middleware::from_fn_with_state(
-          auth.clone(),
-          authorize,
-        ));
-      let app = Router::new()
-        .merge(external)
-        .merge(auth.oauth_router())
-        .nest("/api/v1/auth", auth.router())
-        .nest("/api/v1", docs.merge(mcp))
-        .layer(SetResponseHeaderLayer::overriding(
-          header::CACHE_CONTROL,
-          HeaderValue::from_static("no-store"),
-        ));
-      eprintln!("SousARC 権威 https://{address}");
-      server.serve(app.into_make_service()).await.map_err(
-        |error| {
-          listener_failure(
-            &file,
-            address,
-            "HTTPS サーバーの処理が終了しました。",
-            &error,
-          )
-        },
-      )?;
+fn execute() -> Result<(), ExitCode> {
+  let args = Args::parse_safe()?;
+  let Some(layout) = args
+    .server
+    .initialize(
+      Role::Authority,
+      option_env!("SOUSARC_BUILD_INFO_AUTHORITY"),
+    )
+    .map_err(|error| Failure::from(error).report())?
+  else {
+    return Ok(());
+  };
+  let runtime = sousarc_transport::startup_runtime()
+    .map_err(|error| Failure::from(error).report())?;
+  sousarc_logging::subscriber::install()
+    .map_err(|error| Failure::from(error.code()).report())?;
+  let command = args.command.ok_or(ExitCode::from(2))?;
+  let result = runtime.block_on(run(command, layout));
+  runtime.shutdown_timeout(WRITER_BUDGET);
+  result.map_err(Failure::report)
+}
+
+async fn run(
+  command: Command,
+  layout: Layout,
+) -> Result<(), Failure> {
+  let config = match command {
+    Command::Serve | Command::ViewLogs { .. } => {
+      AuthorityFile::read(&layout)?
     }
-    Command::SeedSprites { owner, fresh_keys } => {
-      let store = storage.open(&file).await?;
-      let user = sousarc_auth::lookup_user(&store, &owner)
-        .await?
-        .context("登録済みユーザーを指定してください")?;
-      sousarc_documents::seed_sprites_with_fresh_keys(
-        &store, &user, max_bytes, fresh_keys,
+    _ => AuthorityFile::read_for_maintenance(&layout)?,
+  };
+  let log = layout.log();
+  let data = layout.data();
+  match command {
+    Command::ViewLogs { view_root } => {
+      serve_view(
+        Service::Authority,
+        config.logging,
+        &log,
+        &data,
+        &view_root,
       )
       .await?;
-      println!(
-        "所有者 {} のスプライト文書を確認しました",
-        user.id
-      );
+      return Ok(());
     }
-    Command::Reindex { owner } => {
-      let store = storage.open(&file).await?;
-      let user = sousarc_auth::lookup_user(&store, &owner)
-        .await?
-        .context("登録済みユーザーを指定してください")?;
-      sousarc_documents::reindex(&store, &user, max_bytes)
-        .await?;
-      println!("所有者 {} の検索索引を更新しました", user.id);
+    Command::Reindex { .. } | Command::SeedSprites { .. } => {
+      return maintenance::run(command, &layout, config).await;
     }
+    _ => {}
   }
-  Ok(())
-}
-
-fn listener_failure(
-  file: &Path,
-  address: SocketAddr,
-  cause: &str,
-  error: &io::Error,
-) -> StartupError {
-  StartupError::new(
-    "HTTPS 待受",
-    format!("{cause}{}", io_cause(error)),
-    "listen の IP アドレスとポート、起動ユーザーの権限を確認してください。",
+  let writer = Writer::open(
+    Service::Authority,
+    config.logging,
+    &log,
+    &data,
   )
-  .with_config(file)
-  .with_setting("authority.listen")
-  .with_target(address)
+  .map_err(|error| error.code())?;
+  let logger = writer.logger();
+  let mut deadline = None;
+  let result = async {
+    #[cfg(not(test))]
+    logger.install().map_err(|error| error.code())?;
+    let ctx = logger.root().map_err(|error| error.code())?;
+    ctx
+      .clone()
+      .scope(async {
+        match command {
+          Command::Serve => {
+            server::serve(&layout, config, &ctx, &mut deadline)
+              .await
+          }
+          Command::AuditLookup | Command::AuditKeys => {
+            admin::run(command, &layout, config, &ctx, &writer)
+              .await
+          }
+          _ => unreachable!(),
+        }
+      })
+      .await
+  }
+  .await;
+  let budget =
+    deadline.map_or(WRITER_BUDGET, |until: Instant| {
+      until.saturating_duration_since(Instant::now())
+    });
+  let closed = writer.shutdown(budget).await.map_err(|error| {
+    if error.code() == Code::StopTimeout {
+      Failure::ReportedTimeout
+    } else {
+      Failure::from(error.code())
+    }
+  });
+  if matches!(closed, Err(Failure::ReportedTimeout))
+    && result
+      .as_ref()
+      .is_err_and(|error| error.code() == Code::StopTimeout)
+  {
+    return closed;
+  }
+  result.and(closed)
 }
 
 #[cfg(test)]
 mod startup_tests;
+#[cfg(test)]
+mod test_support;
 
 #[cfg(test)]
 mod reference_sources_tests {
   use super::*;
-  use axum::{body::Body, http::Method};
+  use axum::{
+    body::Body,
+    http::{Method, header},
+    middleware,
+  };
   use serde_json::json;
   use sousarc_store::Batch;
   use tower::ServiceExt;
@@ -357,8 +275,9 @@ mod reference_sources_tests {
     let dir = tempfile::tempdir().unwrap();
     let store =
       sousarc_fjall::open(&dir.path().join("db")).unwrap();
-    let auth = Auth::for_authority(
+    let auth = test_support::auth(
       store.clone(),
+      dir.path(),
       serde_json::from_value(
         json!({"public_origin": ORIGIN, "rp_id":"localhost"}),
       )
