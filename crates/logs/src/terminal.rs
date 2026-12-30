@@ -1,0 +1,263 @@
+//! 唯一の端末出力経路。診断は固定文、画面は許可済みの表示モデルを使う。
+use crate::cli::{Options, Parse};
+use std::{
+  io::Write,
+  process::ExitCode,
+  sync::atomic::{AtomicBool, Ordering},
+};
+
+static PANIC: AtomicBool = AtomicBool::new(false);
+
+struct Emergency;
+
+fn panic_notice(_: Emergency) {
+  if PANIC.swap(true, Ordering::Relaxed) {
+    return;
+  }
+  #[cfg(unix)]
+  {
+    let message = "sousarc-logs: 内部障害\n".as_bytes();
+    // SAFETY: 静的なバイト列の範囲内で、標準エラーに一度だけ通知する。
+    unsafe {
+      nix::libc::write(
+        nix::libc::STDERR_FILENO,
+        message.as_ptr().cast(),
+        message.len(),
+      );
+    }
+  }
+}
+
+pub fn run() -> ExitCode {
+  std::panic::set_hook(Box::new(|_| panic_notice(Emergency)));
+  match std::panic::catch_unwind(start) {
+    Ok(Ok(())) if !PANIC.load(Ordering::Relaxed) => {
+      ExitCode::SUCCESS
+    }
+    Ok(Err(error)) if !PANIC.load(Ordering::Relaxed) => {
+      diagnostic(error)
+    }
+    _ => ExitCode::FAILURE,
+  }
+}
+
+pub(crate) enum Failure {
+  Usage,
+  Terminal,
+  Permission,
+  Io,
+  #[cfg(not(target_os = "linux"))]
+  Platform,
+}
+
+fn diagnostic(error: Failure) -> ExitCode {
+  let (code, message) = match error {
+    Failure::Usage => (
+      2,
+      "引数が不正です。sousarc-logs --help を参照してください。\n",
+    ),
+    Failure::Terminal => (
+      1,
+      "対話端末が必要です。標準入力と標準出力を確認してください。\n",
+    ),
+    Failure::Permission => (
+      1,
+      "閲覧許可を確認できません。閲覧用の grant.json を確認してください。\n",
+    ),
+    Failure::Io => {
+      (1, "端末または読取処理に障害が発生しました。\n")
+    }
+    #[cfg(not(target_os = "linux"))]
+    Failure::Platform => (1, "Linux で実行してください。\n"),
+  };
+  let _ = std::io::stderr().write_all(message.as_bytes());
+  ExitCode::from(code)
+}
+
+fn start() -> Result<(), Failure> {
+  match Options::read() {
+    Ok(options) => session(options),
+    Err(Parse::Usage) => Err(Failure::Usage),
+    Err(info) => information(info),
+  }
+}
+
+fn information(info: Parse) -> Result<(), Failure> {
+  let text = match info {
+    Parse::Usage => return Err(Failure::Usage),
+    Parse::Version => {
+      concat!("sousarc-logs ", env!("CARGO_PKG_VERSION"), "\n")
+    }
+    Parse::Help => concat!(
+      "sousarc-logs  許可済みの SousARC JSONL v1 を閲覧します\n",
+      "使い方  sousarc-logs --root /absolute/view [--role authority|content] [--file 固定名] [--no-color]\n",
+      "  --root       grant.json を置いた閲覧専用ディレクトリの絶対パス\n",
+      "  --role       初期表示の役割\n",
+      "  --file       初期表示のファイル（例 application.log）\n",
+      "  --no-color   単色で表示\n",
+      "  -h, --help   この説明を表示\n",
+      "  -V, --version  バージョンを表示\n",
+      "画面で / を押すと検索、? で操作説明、q で終了します。\n",
+    ),
+  };
+  std::io::stdout()
+    .write_all(text.as_bytes())
+    .map_err(|_| Failure::Io)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn session(_: Options) -> Result<(), Failure> {
+  Err(Failure::Platform)
+}
+
+#[cfg(target_os = "linux")]
+use {
+  crate::app::App,
+  crossterm::{
+    cursor::{Hide, Show},
+    event::{
+      self, DisableBracketedPaste, EnableBracketedPaste,
+    },
+    execute,
+    style::{Attribute, ResetColor, SetAttribute},
+    terminal::{
+      self, Clear, ClearType, EnterAlternateScreen,
+      LeaveAlternateScreen,
+    },
+  },
+  ratatui::{
+    Terminal, TerminalOptions, Viewport,
+    backend::CrosstermBackend, layout::Rect,
+  },
+  signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM},
+  sousarc_log_reader::Permission,
+  std::{
+    env,
+    io::{self, IsTerminal, Stdout},
+    sync::Arc,
+    time::Duration,
+  },
+};
+
+#[cfg(target_os = "linux")]
+fn session(options: Options) -> Result<(), Failure> {
+  let output = std::io::stdout();
+  let term = env::var("TERM").unwrap_or_default();
+  if !io::stdin().is_terminal()
+    || !output.is_terminal()
+    || term == "dumb"
+  {
+    return Err(Failure::Terminal);
+  }
+  let color = !options.no_color
+    && env::var_os("NO_COLOR").is_none()
+    && !matches!(
+      term.as_str(),
+      "" | "vt100"
+        | "vt102"
+        | "vt220"
+        | "ansi-mono"
+        | "xterm-mono"
+    )
+    && !term.ends_with("-mono");
+  let permit = Permission::open(&options.root)
+    .map_err(|_| Failure::Permission)?;
+  let stop = Arc::new(AtomicBool::new(false));
+  for signal in [SIGINT, SIGTERM, SIGHUP] {
+    signal_hook::flag::register(signal, stop.clone())
+      .map_err(|_| Failure::Io)?;
+  }
+  let mut app = App::new(permit, &options, color)?;
+  let mut guard = Restore(output);
+  let result = guard.run(&mut app, stop);
+  drop(guard);
+  result
+}
+
+#[cfg(target_os = "linux")]
+struct Restore(Stdout);
+
+#[cfg(target_os = "linux")]
+impl Restore {
+  fn run(
+    &mut self,
+    app: &mut App,
+    stop: Arc<AtomicBool>,
+  ) -> Result<(), Failure> {
+    terminal::enable_raw_mode().map_err(|_| Failure::Io)?;
+    execute!(
+      self.0,
+      EnterAlternateScreen,
+      Hide,
+      EnableBracketedPaste,
+      Clear(ClearType::All)
+    )
+    .map_err(|_| Failure::Io)?;
+    let mut area = viewport()?;
+    let mut screen = Terminal::with_options(
+      CrosstermBackend::new(&mut self.0),
+      TerminalOptions {
+        viewport: Viewport::Fixed(area),
+      },
+    )
+    .map_err(|_| Failure::Io)?;
+    let mut redraw = true;
+    while !stop.load(Ordering::Relaxed)
+      && !PANIC.load(Ordering::Relaxed)
+    {
+      app.check()?;
+      redraw |= app.tick()?;
+      if redraw {
+        app.check()?;
+        screen
+          .draw(|frame| app.draw(frame))
+          .map_err(|_| Failure::Io)?;
+        redraw = false;
+      }
+      if !event::poll(Duration::from_millis(50))
+        .map_err(|_| Failure::Io)?
+      {
+        continue;
+      }
+      let input = event::read().map_err(|_| Failure::Io)?;
+      app.check()?;
+      if matches!(input, event::Event::Resize(..)) {
+        area = viewport()?;
+        screen.resize(area).map_err(|_| Failure::Io)?;
+      } else if app.input(input)? {
+        break;
+      }
+      redraw = true;
+    }
+    Ok(())
+  }
+}
+
+#[cfg(target_os = "linux")]
+fn viewport() -> Result<Rect, Failure> {
+  let (width, height) =
+    terminal::size().map_err(|_| Failure::Io)?;
+  Ok(Rect::new(
+    0,
+    0,
+    width.clamp(1, 240),
+    height.clamp(1, 100),
+  ))
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Restore {
+  fn drop(&mut self) {
+    // 初期化の途中や書込失敗でも、残りの復元を個別に試す。
+    let _ = execute!(self.0, DisableBracketedPaste);
+    let _ = execute!(
+      self.0,
+      ResetColor,
+      SetAttribute(Attribute::Reset),
+      Clear(ClearType::All)
+    );
+    let _ = execute!(self.0, LeaveAlternateScreen);
+    let _ = execute!(self.0, Show);
+    let _ = terminal::disable_raw_mode();
+  }
+}
