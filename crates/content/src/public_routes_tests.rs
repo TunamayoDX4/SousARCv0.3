@@ -210,6 +210,63 @@ async fn proxy_keeps_head_lengths_and_only_forwards_download_filenames()
 }
 
 #[tokio::test]
+async fn unknown_external_routes_do_not_enter_the_browser_proxy()
+ {
+  let up = authority(
+    Router::new().fallback(|| async { StatusCode::ACCEPTED }),
+  )
+  .await;
+  for mount in
+    ["", "/api/v1/external", "/apps/Arc-1.2_~/sousarcv3"]
+  {
+    let app = mounted(&up, mount);
+    let prefix = format!("{mount}/api/v1/external");
+    for suffix in
+      ["", "/", "/nope", "/documents/handle/nope?x=1"]
+    {
+      let path = format!("{prefix}{suffix}");
+      for method in [
+        Method::GET,
+        Method::POST,
+        Method::QUERY,
+        Method::OPTIONS,
+        Method::PATCH,
+        Method::DELETE,
+      ] {
+        let response =
+          request(&app, method.clone(), &path).await;
+        assert_eq!(
+          response.status(),
+          StatusCode::NOT_FOUND,
+          "{method} {path}"
+        );
+        let body =
+          to_bytes(response.into_body(), 256).await.unwrap();
+        assert_eq!(
+          serde_json::from_slice::<serde_json::Value>(&body)
+            .unwrap(),
+          serde_json::json!({"error":"not_found"})
+        );
+      }
+    }
+    let search = format!("{prefix}/search");
+    assert_eq!(
+      request(&app, Method::GET, &search).await.status(),
+      StatusCode::METHOD_NOT_ALLOWED
+    );
+    assert_eq!(
+      request(&app, Method::OPTIONS, &search).await.status(),
+      StatusCode::NO_CONTENT
+    );
+    let neighbor = format!("{prefix}2/nope");
+    assert_eq!(
+      request(&app, Method::GET, &neighbor).await.status(),
+      StatusCode::ACCEPTED
+    );
+  }
+}
+
+#[tokio::test]
 async fn mounted_proxy_preserves_methods_query_and_headers() {
   let up = authority(Router::new().fallback(
     |req: Request| async move {

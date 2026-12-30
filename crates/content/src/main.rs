@@ -700,9 +700,14 @@ fn root_routes(path: &str) -> Router<Upstream> {
   root
 }
 
-fn api_routes() -> Router<Upstream> {
+fn api_routes(up: &Upstream) -> Router<Upstream> {
   Router::new()
-    .nest("/api/v1/external", external::routes())
+    // Mount the entire external service, including its JSON fallback.
+    // Otherwise the broader /api/v1/{*path} proxy wins for unknown paths.
+    .nest_service(
+      "/api/v1/external",
+      external::routes().with_state(up.clone()),
+    )
     .route(
       "/api/v1/mcp",
       axum::routing::post(mcp::rpc).layer(
@@ -752,7 +757,7 @@ fn router(layout: &Layout, up: Upstream) -> Router {
     header::CACHE_CONTROL,
     HeaderValue::from_static("no-store"),
   );
-  let app = api_routes()
+  let app = api_routes(&up)
     .layer(no_store.clone())
     .route_service("/", ServeFile::new(dir.join("index.html")))
     .nest_service(
