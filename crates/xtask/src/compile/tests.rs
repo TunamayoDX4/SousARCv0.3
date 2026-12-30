@@ -4,12 +4,7 @@ use std::cell::Cell;
 
 fn run(command: &mut Command) -> String {
   let output = command.output().unwrap();
-  assert!(
-    output.status.success(),
-    "{:?}: {}",
-    command,
-    String::from_utf8_lossy(&output.stderr)
-  );
+  assert!(output.status.success());
   String::from_utf8(output.stdout).unwrap().trim().into()
 }
 
@@ -100,7 +95,8 @@ fn staged_server(root: &Path, role: Role) -> BuildInfo {
   }
   let output = output.unwrap();
   assert!(output.status.success());
-  assert_eq!(output.stdout, json);
+  assert!(output.stdout == json);
+  BuildInfo::check_public(&output.stdout, role).unwrap();
   BuildInfo::decode(&json, role).unwrap()
 }
 
@@ -151,10 +147,7 @@ fn stage_grouped_and_mixed_profiles() {
     authority.git.commit,
     git(workspace.path(), &["rev-parse", "HEAD"])
   );
-  assert_eq!(
-    authority.git.branch.as_deref(),
-    Some("compile-test")
-  );
+  assert!(authority.git.branch.is_none());
   assert!(!authority.git.dirty);
   assert_eq!(authority.git, content.git);
   assert_eq!(authority.environment, content.environment);

@@ -2,6 +2,9 @@ use crate::{Layout, Paths, Role};
 use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use std::path::Path;
+use time::{
+  OffsetDateTime, format_description::well_known::Rfc3339,
+};
 
 pub const SCHEMA_VERSION: u32 = 2;
 
@@ -70,6 +73,42 @@ pub struct BuildInfo {
 }
 
 impl BuildInfo {
+  pub const NATIVE_TARGET: &'static str =
+    include_str!(concat!(env!("OUT_DIR"), "/target"));
+
+  /// Only newly generated, native, canonical metadata may be sent
+  /// to stdout. Older signed files still use `decode` when upgrading.
+  pub fn check_public(bytes: &[u8], role: Role) -> Result<()> {
+    ensure!(
+      bytes.len() <= 64 * 1024,
+      "ビルド情報が大きすぎます。"
+    );
+    let info = Self::decode(bytes, role)?;
+    let env = &info.environment;
+    let system = info.build.mode == Mode::System;
+    ensure!(
+      info.schema_version == SCHEMA_VERSION
+        && info.version == env!("CARGO_PKG_VERSION")
+        && info.git.branch.is_none()
+        && env.os == std::env::consts::OS
+        && env.arch == std::env::consts::ARCH
+        && env.target == Self::NATIVE_TARGET
+        && tool_version(&env.rustc, "rustc ")
+        && tool_version(&env.cargo, "cargo ")
+        && info.build.destination
+          == if system { "/" } else { "." }
+        && info.built_at.ends_with('Z')
+        && OffsetDateTime::parse(&info.built_at, &Rfc3339)
+          .ok()
+          .and_then(|date| date.format(&Rfc3339).ok())
+          .as_ref()
+          == Some(&info.built_at)
+        && serde_json::to_vec(&info)? == bytes,
+      "公開できないビルド情報です。"
+    );
+    Ok(())
+  }
+
   pub fn validate(&self, role: Role) -> Result<()> {
     ensure!(
       matches!(
@@ -134,9 +173,7 @@ impl BuildInfo {
 
   pub fn read_bytes(path: &Path) -> Result<Vec<u8>> {
     crate::signature::files::read_limited(path, 64 * 1024)
-      .with_context(|| {
-        format!("ビルド情報を読めません {}", path.display())
-      })
+      .context("ビルド情報を読めません。")
   }
 
   pub fn read(path: &Path, role: Role) -> Result<Self> {
@@ -168,10 +205,99 @@ impl BuildInfo {
   }
 }
 
+fn tool_version(value: &str, prefix: &str) -> bool {
+  let Some(v) = value.strip_prefix(prefix) else {
+    return false;
+  };
+  let number = |s: &str| {
+    s.parse::<u32>().is_ok_and(|n| n.to_string() == s)
+  };
+  let release = match v.split_once('-') {
+    Some((release, channel))
+      if matches!(channel, "nightly" | "beta" | "dev")
+        || channel
+          .strip_prefix("beta.")
+          .is_some_and(number) =>
+    {
+      release
+    }
+    Some(_) => return false,
+    None => v,
+  };
+  let mut fields = release.split('.');
+  (0..3).all(|_| fields.next().is_some_and(number))
+    && fields.next().is_none()
+}
+
 #[cfg(test)]
 mod tests {
   use super::*;
   use std::fs;
+
+  #[test]
+  fn public_build_info_rejects_arbitrary_fields_and_encodings()
+  {
+    let role = Role::Content;
+    let mut info = BuildInfo {
+      schema_version: SCHEMA_VERSION,
+      ssdf_schema_version: Some(15),
+      component: role,
+      version: env!("CARGO_PKG_VERSION").into(),
+      git: GitInfo {
+        commit: "a".repeat(40),
+        branch: None,
+        dirty: true,
+      },
+      environment: Environment {
+        arch: std::env::consts::ARCH.into(),
+        os: std::env::consts::OS.into(),
+        cargo: "cargo 1.90.0".into(),
+        rustc: "rustc 1.90.0-nightly".into(),
+        target: BuildInfo::NATIVE_TARGET.into(),
+      },
+      built_at: "2026-03-18T12:54:01.15Z".into(),
+      build: Build {
+        command: "build".into(),
+        mode: Mode::Development,
+        target: "servers".into(),
+        release: false,
+        destination: ".".into(),
+      },
+      paths: Paths::for_role(role),
+    };
+    let bytes = serde_json::to_vec(&info).unwrap();
+    assert!(BuildInfo::check_public(&bytes, role).is_ok());
+    assert!(
+      BuildInfo::check_public(&bytes, Role::Authority).is_err()
+    );
+    let mut extra = bytes;
+    extra.push(b'\n');
+    assert!(BuildInfo::check_public(&extra, role).is_err());
+    let original = info.clone();
+    for i in 0..9 {
+      info = original.clone();
+      let secret = "CANARY".to_owned();
+      match i {
+        0 => info.git.branch = Some(secret),
+        1 => {
+          info.environment.cargo = "cargo 1.90.0 CANARY".into()
+        }
+        2 => {
+          info.environment.rustc = "rustc 1.90.0-CANARY".into()
+        }
+        3 => info.environment.target = secret,
+        4 => info.environment.arch = secret,
+        5 => info.environment.os = secret,
+        6 => info.built_at = secret,
+        7 => info.version = secret,
+        _ => info.build.destination = secret,
+      }
+      let bytes = serde_json::to_vec(&info).unwrap();
+      // Migration still reads signed, legacy metadata.
+      assert!(BuildInfo::decode(&bytes, role).is_ok());
+      assert!(BuildInfo::check_public(&bytes, role).is_err());
+    }
+  }
 
   #[test]
   fn only_current_builds_advertise_the_document_schema() {

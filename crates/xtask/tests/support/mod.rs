@@ -90,6 +90,10 @@ done
       ),
     ] {
       let tool = root.join("tools").join(name);
+      let body = body.replace(
+        "test-target",
+        sousarc_layout::BuildInfo::NATIVE_TARGET,
+      );
       fs::write(&tool, format!("#!/bin/sh\nset -eu\n{body}"))
         .unwrap();
       fs::set_permissions(

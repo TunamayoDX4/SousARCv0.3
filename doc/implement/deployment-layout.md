@@ -46,12 +46,12 @@
 | --- | --- |
 | `schema_version`・`component`・`version` | 形式の版（現行は 2）、対象サービス、SousARC の版 |
 | `ssdf_schema_version` | 各サービスと Web が扱う文書スキーマの版。形式 v1 はこの項目を持たず、署名を検証できても文書の対応版は不明 |
-| `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。ブランチから離れた状態では `branch` は `null` |
+| `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。新規生成時はブランチ名を取得せず `branch` を `null` に固定 |
 | `environment`・`built_at` | OS、CPU、rustc、Cargo、ターゲットトリプルと、ビルド開始時の UTC 日時（RFC 3339） |
 | `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、論理ルート `destination`（通常は `.`、システム用は `/`。旧配備では作成時のパス） |
 | `paths` | 実行ファイル、設定、鍵、データ、ログ、キャッシュなどの論理絶対パス。例えば Authority の `db` は `/var/lib/sousarc/authority/db` |
 
-環境変数の一覧や接続 URL、鍵の内容は記録しない。配布時には、ブランチ名や作成時のパスが公開可能か確認する。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
+環境変数の一覧や接続 URL、鍵の内容は記録しない。`--build-info` で出力できるのは、ホストのビルド対象・OS・CPU と一致し、版・時刻・配置先を検証した正規の JSON に限る。コンパイラーと Cargo の版は製品名と版番号、配置先は `.` または `/`。旧版の署名済みファイルは更新用に読み込める。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
 
 ## 実装の分担
 

@@ -301,8 +301,8 @@ impl Fixture {
     self.script(
       "rustc",
       &format!(
-        "printf 'rustc test\\nhost: {}-unknown-linux-gnu\\n'",
-        std::env::consts::ARCH,
+        "printf 'rustc 1.90.0\\nhost: {}\\n'",
+        sousarc_layout::BuildInfo::NATIVE_TARGET,
       ),
     );
     self.script("cargo", CARGO);
@@ -563,7 +563,7 @@ printf '%s\n' "$state" > "$file.state"
 "#;
 
 const CARGO: &str = r#"
-if [ "$1" = --version ]; then printf 'cargo test\n'; exit 0; fi
+if [ "$1" = --version ]; then printf 'cargo 1.90.0\n'; exit 0; fi
 [ "$1" = build ]
 shift
 roles=
