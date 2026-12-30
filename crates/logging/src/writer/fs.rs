@@ -60,9 +60,29 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
   })
 }
 
-pub(crate) struct Directory(pub(in crate::writer) File);
+pub(crate) struct Directory {
+  pub(in crate::writer) file: File,
+  locked: bool,
+}
+
+impl Drop for Directory {
+  fn drop(&mut self) {
+    // An overlapping spawn may keep a duplicate until exec. Release
+    // our own lock here, before closing this file description.
+    if self.locked {
+      let _ = self.file.unlock();
+    }
+  }
+}
 
 impl Directory {
+  fn new(file: File) -> Self {
+    Self {
+      file,
+      locked: false,
+    }
+  }
+
   pub fn open(path: &Path) -> Result<Self> {
     let root = if path.is_absolute() { "/" } else { "." };
     let mut dir = fcntl::open(root, DIRECTORY, Mode::empty())?;
@@ -80,13 +100,13 @@ impl Directory {
         _ => return Err(Failure::Io),
       }
     }
-    let dir = Self(dir.into());
+    let dir = Self::new(dir.into());
     dir.id()?;
     Ok(dir)
   }
 
   pub fn id(&self) -> Result<Identity> {
-    Ok(check(stat::fstat(&self.0)?, true)?.id)
+    Ok(check(stat::fstat(&self.file)?, true)?.id)
   }
 
   fn check_name(name: &str) -> Result<()> {
@@ -103,7 +123,7 @@ impl Directory {
     Self::check_name(name)?;
     self.id()?;
     match stat::mkdirat(
-      &self.0,
+      &self.file,
       name,
       Mode::from_bits_truncate(0o700),
     ) {
@@ -117,18 +137,26 @@ impl Directory {
   pub fn existing(&self, name: &str) -> Result<Self> {
     self.id()?;
     Self::check_name(name)?;
-    let dir = Self(
-      fcntl::openat(&self.0, name, DIRECTORY, Mode::empty())?
-        .into(),
+    let dir = Self::new(
+      fcntl::openat(
+        &self.file,
+        name,
+        DIRECTORY,
+        Mode::empty(),
+      )?
+      .into(),
     );
     dir.id()?;
     Ok(dir)
   }
 
-  pub fn try_lock(&self) -> Result<bool> {
+  pub fn try_lock(&mut self) -> Result<bool> {
     use std::fs::TryLockError;
-    match self.0.try_lock() {
-      Ok(()) => Ok(true),
+    match self.file.try_lock() {
+      Ok(()) => {
+        self.locked = true;
+        Ok(true)
+      }
       Err(TryLockError::WouldBlock) => Ok(false),
       Err(TryLockError::Error(_)) => Err(Failure::Io),
     }
@@ -137,22 +165,23 @@ impl Directory {
   // A separate open file description releases the spool lock
   // on drop even when an operation returns early.
   pub fn locked(&self) -> Result<Self> {
-    let dir = Self(
-      fcntl::openat(&self.0, ".", DIRECTORY, Mode::empty())?
+    let mut dir = Self::new(
+      fcntl::openat(&self.file, ".", DIRECTORY, Mode::empty())?
         .into(),
     );
     dir.id()?;
-    dir.0.lock()?;
+    dir.file.lock()?;
+    dir.locked = true;
     Ok(dir)
   }
 
   pub fn sync(&self) -> Result<()> {
-    self.0.sync_all()?;
+    self.file.sync_all()?;
     Ok(())
   }
 
   pub fn check_space(&self) -> Result<()> {
-    let space = nix::sys::statvfs::fstatvfs(&self.0)?;
+    let space = nix::sys::statvfs::fstatvfs(&self.file)?;
     if space.blocks_available() == 0
       || space.files_available() == 0
     {
@@ -164,7 +193,7 @@ impl Directory {
   pub fn names(&self) -> Result<Vec<String>> {
     self.id()?;
     let mut entries = nix::dir::Dir::openat(
-      &self.0,
+      &self.file,
       ".",
       DIRECTORY,
       Mode::empty(),
@@ -187,7 +216,7 @@ impl Directory {
     self.id()?;
     Self::check_name(name)?;
     match stat::fstatat(
-      &self.0,
+      &self.file,
       name,
       AtFlags::AT_SYMLINK_NOFOLLOW,
     ) {
@@ -216,7 +245,7 @@ impl Directory {
       return Err(Failure::Io);
     }
     let file = File::from(fcntl::openat(
-      &self.0,
+      &self.file,
       name,
       FILE | flags,
       PRIVATE,
@@ -267,9 +296,9 @@ impl Directory {
     self.entry(from)?.ok_or(Failure::Io)?;
     Self::check_name(to)?;
     fcntl::renameat2(
-      &self.0,
+      &self.file,
       from,
-      &self.0,
+      &self.file,
       to,
       RenameFlags::RENAME_NOREPLACE,
     )?;
@@ -283,17 +312,46 @@ impl Directory {
   ) -> Result<()> {
     self.entry(from)?.ok_or(Failure::Io)?;
     self.entry(to)?;
-    fcntl::renameat(&self.0, from, &self.0, to)?;
+    fcntl::renameat(&self.file, from, &self.file, to)?;
     self.sync()
   }
 
   pub fn remove(&self, name: &str) -> Result<()> {
     self.entry(name)?.ok_or(Failure::Io)?;
     unistd::unlinkat(
-      &self.0,
+      &self.file,
       name,
       UnlinkatFlags::NoRemoveDir,
     )?;
     self.sync()
   }
+}
+
+#[cfg(test)]
+#[test]
+fn dropped_lock_does_not_wait_for_a_forked_descriptor() {
+  use std::os::unix::fs::PermissionsExt;
+  let root = tempfile::tempdir().unwrap();
+  std::fs::set_permissions(
+    root.path(),
+    std::fs::Permissions::from_mode(0o700),
+  )
+  .unwrap();
+  let open = || Directory::open(root.path()).unwrap();
+  let mut owner = open();
+  assert!(owner.try_lock().unwrap());
+  // Hold a duplicate as a concurrent spawn would until exec.
+  let duplicate = owner.file.try_clone().unwrap();
+  assert!(!open().try_lock().unwrap());
+  drop(owner);
+  let mut next = open();
+  assert!(next.try_lock().unwrap());
+  drop(duplicate);
+  assert!(!open().try_lock().unwrap());
+  drop(next);
+  let spool = open().locked().unwrap();
+  let duplicate = spool.file.try_clone().unwrap();
+  drop(spool);
+  assert!(open().try_lock().unwrap());
+  drop(duplicate);
 }

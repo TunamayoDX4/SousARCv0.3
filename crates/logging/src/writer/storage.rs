@@ -154,7 +154,7 @@ impl Backend {
     maintenance: bool,
     mut health: Health,
   ) -> Result<Self> {
-    let log = Directory::open(log)?;
+    let mut log = Directory::open(log)?;
     let data = Directory::open(data)?;
     if log.id()? == data.id()? {
       return Err(Failure::Invalid);
@@ -163,7 +163,7 @@ impl Backend {
     if !exclusive && !maintenance {
       return Err(Failure::Io);
     }
-    let state_dir = data.child("log-state")?;
+    let mut state_dir = data.child("log-state")?;
     let spool_dir = state_dir.child("maintenance")?;
     let at = now()?;
     if !exclusive {

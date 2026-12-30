@@ -128,7 +128,7 @@ mod file {
           data.child("log-keys").map_err(unavailable)?;
         let _ = self.pinned.set(dir);
       }
-      let lock =
+      let mut lock =
         data.existing("log-keys").map_err(unavailable)?;
       if !lock.try_lock().map_err(unavailable)? {
         return Err(Code::AuditUnavailable);

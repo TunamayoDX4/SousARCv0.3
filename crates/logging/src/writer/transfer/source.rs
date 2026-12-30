@@ -197,7 +197,7 @@ impl Source {
     session: &Session,
   ) -> Result<BTreeSet<String>> {
     let mut dir = Dir::openat(
-      &self.log.0,
+      &self.log.file,
       ".",
       OFlag::O_RDONLY
         | OFlag::O_DIRECTORY
