@@ -1247,6 +1247,8 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
   let pem = fs::read(&client).unwrap();
   for invalid in [
     original.replace("localhost:19443", "localhost:0"),
+    original
+      .replace("localhost:19443", "localhost:19443/apps/.."),
     format!(
       "{original}\npublic_url = \"https://localhost:18443/apps/arc\"\n"
     ),
@@ -1271,7 +1273,23 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
       let error = diagnostic(
         fixture.command(action, "").output().unwrap(),
       );
-      assert!(error.contains("check startup"), "{error}");
+      // Invalid upstream URLs now fail when the configuration is read,
+      // before startup can compare the two services.
+      if invalid.contains("localhost:0") {
+        assert!(
+          error.contains("content.authority_url"),
+          "{error}"
+        );
+        assert!(error.contains("ポートに 0"), "{error}");
+      } else if invalid.contains("/apps/..") {
+        assert!(
+          error.contains("content.authority_url"),
+          "{error}"
+        );
+        assert!(error.contains("HTTPS オリジン"), "{error}");
+      } else {
+        assert!(error.contains("check startup"), "{error}");
+      }
       if invalid.contains("public-ca.pem") {
         assert!(
           error.contains("原典サーバー証明書"),
