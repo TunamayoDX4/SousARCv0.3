@@ -1,4 +1,5 @@
 use super::*;
+use crate::writer::Writer;
 use sousarc_store::{Store, deadline_expired};
 use std::{
   collections::BTreeMap,
@@ -198,13 +199,7 @@ impl Fixture {
     Self::with_limits(Limits::default()).await
   }
   async fn with_limits(limits: Limits) -> Self {
-    use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(
-      dir.path(),
-      std::fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
+    let dir = private_temp();
     let db = Arc::new(Db::default());
     let capture = Arc::new(Capture::default());
     let logger = Logger::new(
@@ -1140,6 +1135,110 @@ async fn shared_key_store_and_delivery_owner() {
 }
 
 #[tokio::test]
+async fn one_shot_archives_compare_all_sites_before_disclosure()
+{
+  struct Sites {
+    rows: HashMap<DestinationId, Prepared>,
+    visited: Mutex<Vec<DestinationId>>,
+  }
+
+  #[async_trait::async_trait]
+  impl Archive for Sites {
+    fn check_lease(&self) -> Result<()> {
+      Ok(())
+    }
+
+    async fn read(
+      &self,
+      site: DestinationId,
+      _: u64,
+      _: Timestamp,
+      _: Timestamp,
+      visit: &mut Visit<'_>,
+    ) -> Result<()> {
+      let mut visited = self.visited.lock().unwrap();
+      if visited.contains(&site) {
+        return Err(Code::AuditUnavailable);
+      }
+      visited.push(site);
+      let item =
+        self.rows.get(&site).ok_or(Code::AuditUnavailable)?;
+      visit(item.record().file_name(), item.full())
+    }
+  }
+
+  let f = Fixture::new().await;
+  let first = f.handle.destination().unwrap();
+  let second = DestinationId::generate().unwrap();
+  let _other = AuditHandle::open_with(
+    f.db.clone(),
+    f.ctx.logger().clone(),
+    Arc::new(keys::FileKeys::new(f.dir.path())),
+    Some(second),
+    Limits::default(),
+  )
+  .await
+  .unwrap();
+  let Ok(Commit::Applied(id)) = f.commit(grant()).await else {
+    panic!("reservation failed");
+  };
+  f.handle.deliver_once().await.unwrap();
+  let original = f
+    .capture
+    .delivered
+    .lock()
+    .unwrap()
+    .iter()
+    .find(|item| item.event_ref() == id)
+    .unwrap()
+    .clone();
+  let at = original.record().timestamp;
+  let mut different = original.record().clone();
+  let other = VerifiedUser::new(Uuid::from_u128(42)).unwrap();
+  let key = f
+    .handle
+    .key(KeySlot::Actor(different.key_id.unwrap()))
+    .await
+    .unwrap();
+  different.actor_hash = Some(key.actor(other).unwrap());
+  let auth = Allow(AtomicUsize::new(0));
+  for copy in [
+    original.clone(),
+    Prepared::from_record(different).unwrap(),
+  ] {
+    let archive = Sites {
+      rows: HashMap::from([
+        (first, original.clone()),
+        (second, copy.clone()),
+      ]),
+      visited: Mutex::new(Vec::new()),
+    };
+    let mut count = 0;
+    let result = f
+      .handle
+      .lookup(
+        &f.ctx,
+        &request(at, at),
+        &auth,
+        &archive,
+        |page| {
+          count += page.len();
+          Ok(())
+        },
+      )
+      .await;
+    assert_eq!(archive.visited.lock().unwrap().len(), 2);
+    if copy.record() == original.record() {
+      assert_eq!(result, Ok(LookupResult::Found));
+      assert_eq!(count, 1);
+    } else {
+      assert_eq!(result, Ok(LookupResult::Incomplete));
+      assert_eq!(count, 0);
+    }
+  }
+}
+
+#[tokio::test]
 async fn rotate_between_reserving_and_committing() {
   let f = Fixture::new().await;
   f.db.stop_commit.store(true, SeqCst);
@@ -1335,39 +1434,49 @@ async fn replaced_key_directory_or_ancestor_is_never_followed()
   assert!(keys.lock().await.is_err());
 }
 
+fn private_temp() -> TempDir {
+  use std::os::unix::fs::PermissionsExt;
+  let dir = tempfile::tempdir().unwrap();
+  std::fs::set_permissions(
+    dir.path(),
+    std::fs::Permissions::from_mode(0o700),
+  )
+  .unwrap();
+  dir
+}
+
+fn open_writer(log: &TempDir, data: &TempDir) -> Writer {
+  Writer::open(
+    Service::Authority,
+    LoggingSettings::for_service(Service::Authority),
+    log.path(),
+    data.path(),
+  )
+  .unwrap()
+}
+
+async fn local_audit(
+  log: &TempDir,
+  data: &TempDir,
+) -> (Writer, AuditHandle) {
+  let writer = open_writer(log, data);
+  let audit = AuditHandle::open(
+    Arc::new(Db::default()),
+    writer.logger(),
+    data.path(),
+  )
+  .await
+  .unwrap();
+  (writer, audit)
+}
+
 #[tokio::test]
 async fn local_archive_merges_both_sources_and_requires_its_writer()
  {
-  use crate::writer::Writer;
-  use std::os::unix::fs::PermissionsExt;
-  let temp = || {
-    let dir = tempfile::tempdir().unwrap();
-    std::fs::set_permissions(
-      dir.path(),
-      std::fs::Permissions::from_mode(0o700),
-    )
-    .unwrap();
-    dir
-  };
-  let log = temp();
-  let data = temp();
-  let server = Service::Authority;
-  let open = |dir: &TempDir, root: &TempDir| {
-    Writer::open(
-      server,
-      LoggingSettings::for_service(server),
-      dir.path(),
-      root.path(),
-    )
-    .unwrap()
-  };
-  let writer = open(&log, &data);
+  let log = private_temp();
+  let data = private_temp();
+  let (writer, audit) = local_audit(&log, &data).await;
   let ctx = writer.logger().root().unwrap();
-  let db = Arc::new(Db::default());
-  let audit =
-    AuditHandle::open(db.clone(), writer.logger(), data.path())
-      .await
-      .unwrap();
   let from =
     audit.state().await.unwrap().0.current().unwrap().start;
   assert!(matches!(
@@ -1391,9 +1500,9 @@ async fn local_archive_merges_both_sources_and_requires_its_writer()
   ));
   let query = request(from, audit.now().unwrap());
   let auth = Allow(AtomicUsize::new(0));
-  let wrong_log = temp();
-  let wrong_data = temp();
-  let other = open(&wrong_log, &wrong_data);
+  let wrong_log = private_temp();
+  let wrong_data = private_temp();
+  let other = open_writer(&wrong_log, &wrong_data);
   assert_eq!(
     audit
       .lookup_local(&ctx, &query, &auth, &other, |_| panic!(
@@ -1438,6 +1547,213 @@ async fn local_archive_merges_both_sources_and_requires_its_writer()
   );
   let _ =
     writer.shutdown(std::time::Duration::from_secs(5)).await;
+}
+
+#[tokio::test]
+async fn local_lookup_rejects_excluded_copies_of_a_match() {
+  enum Conflict {
+    Earlier,
+    OtherActor,
+    OtherFile,
+    Reservation,
+  }
+  for conflict in [
+    Conflict::Earlier,
+    Conflict::OtherActor,
+    Conflict::OtherFile,
+    Conflict::Reservation,
+  ] {
+    let log = private_temp();
+    let data = private_temp();
+    let (writer, audit) = local_audit(&log, &data).await;
+    let logger = writer.logger();
+    let ctx = logger.root().unwrap();
+    let other = VerifiedUser::new(Uuid::from_u128(42)).unwrap();
+    let subject = if matches!(conflict, Conflict::Reservation) {
+      other
+    } else {
+      user()
+    };
+    let change = Change::Grant(Operation::LoginFinish, subject);
+    let Ok(Commit::Applied(id)) =
+      audit.commit(&ctx, business(), None, change).await
+    else {
+      panic!("reservation failed");
+    };
+    let pending = audit
+      .snapshot(
+        audit.destination().unwrap(),
+        &mut Batch::default(),
+      )
+      .await
+      .unwrap();
+    let row = pending
+      .iter()
+      .find(|item| item.event_ref() == id)
+      .unwrap()
+      .record();
+    let at = row.timestamp;
+    let mut copy = row.clone();
+    let key = audit
+      .key(KeySlot::Actor(row.key_id.unwrap()))
+      .await
+      .unwrap();
+    match conflict {
+      Conflict::Earlier => {
+        copy.timestamp =
+          Timestamp::from_millis(at.millis() - 1).unwrap();
+      }
+      Conflict::OtherActor => {
+        copy.actor_hash = Some(key.actor(other).unwrap());
+      }
+      Conflict::OtherFile => {
+        copy.category = Category::UserImportantOps;
+        copy.event = Event::AccountOperation;
+        copy.operation = Some(Operation::AccountProfile);
+      }
+      Conflict::Reservation => {
+        copy.actor_hash = Some(key.actor(user()).unwrap());
+      }
+    }
+    logger
+      .deliver(Prepared::from_record(copy).unwrap())
+      .await
+      .unwrap();
+    if !matches!(conflict, Conflict::Reservation) {
+      // Remove the pending match. The first file copy may
+      // have been excluded before this ID was selected.
+      audit.deliver_once().await.unwrap();
+    }
+    let auth = Allow(AtomicUsize::new(0));
+    let result = audit
+      .lookup_local(
+        &ctx,
+        &request(at, at),
+        &auth,
+        &writer,
+        |_| panic!("conflicting copy disclosed"),
+      )
+      .await;
+    assert_eq!(result, Ok(LookupResult::Incomplete));
+    writer
+      .shutdown(std::time::Duration::from_secs(5))
+      .await
+      .unwrap();
+  }
+}
+
+async fn large_originals(
+  writer: &Writer,
+  audit: &AuditHandle,
+) -> (Timestamp, [LogEventId; 2], VerifiedUser) {
+  let logger = writer.logger();
+  let ctx = logger.root().unwrap();
+  let state = audit.state().await.unwrap().0;
+  let generation = state.current().unwrap();
+  let key =
+    audit.key(KeySlot::Actor(generation.id)).await.unwrap();
+  let at = generation.start;
+  let mut row = ctx
+    .event(Event::SecurityOperation, Level::Info)
+    .operation(Operation::LoginFinish)
+    .outcome(Outcome::Success)
+    .build()
+    .unwrap();
+  row.timestamp = at;
+  row.key_id = Some(generation.id);
+  row.actor_hash = Some(key.actor(user()).unwrap());
+  row.log_event_id =
+    "10000000000000000000000000000000".parse().unwrap();
+  let first = Prepared::from_record(row.clone()).unwrap();
+  logger.deliver(first.clone()).await.unwrap();
+  let other = VerifiedUser::new(Uuid::from_u128(42)).unwrap();
+  row.actor_hash = Some(key.actor(other).unwrap());
+  let mut bytes = 0;
+  for n in 1..=200_001 {
+    row.log_event_id = format!("{n:032x}").parse().unwrap();
+    let item = Prepared::from_record(row.clone()).unwrap();
+    bytes += item.full().len();
+    logger.deliver(item).await.unwrap();
+  }
+  assert!(bytes > 64 << 20);
+  logger.deliver(first.clone()).await.unwrap();
+  row.actor_hash = first.record().actor_hash;
+  row.log_event_id =
+    "ffffffffffffffffffffffffffffffff".parse().unwrap();
+  let last = Prepared::from_record(row).unwrap();
+  logger.deliver(last.clone()).await.unwrap();
+  (
+    at,
+    [first.event_ref().id(), last.event_ref().id()],
+    other,
+  )
+}
+
+#[tokio::test]
+#[ignore = "writes over 64 MiB of synthetic audit originals"]
+async fn large_local_lookup() {
+  let log = private_temp();
+  let data = private_temp();
+  let (writer, audit) = local_audit(&log, &data).await;
+  let ctx = writer.logger().root().unwrap();
+  let (at, expected, _) =
+    large_originals(&writer, &audit).await;
+  let query = request(at, at);
+  let auth = Allow(AtomicUsize::new(0));
+  let mut ids = Vec::new();
+  let result = audit
+    .lookup_local(&ctx, &query, &auth, &writer, |page| {
+      for row in page {
+        assert!(
+          row.actor_hash.is_none() && row.key_id.is_none()
+        );
+        ids.push(row.log_event_id);
+      }
+      Ok(())
+    })
+    .await;
+  assert_eq!(result, Ok(LookupResult::Found));
+  assert_eq!(ids, expected);
+  writer
+    .shutdown(std::time::Duration::from_secs(5))
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+#[ignore = "writes over 64 MiB of synthetic audit originals"]
+async fn large_local_lookup_rejects_excess_candidates() {
+  let log = private_temp();
+  let data = private_temp();
+  let (writer, audit) = local_audit(&log, &data).await;
+  let ctx = writer.logger().root().unwrap();
+  let (at, _, other) = large_originals(&writer, &audit).await;
+  let mut query = request(at, at);
+  query.subject.identity.user = other;
+  let auth = Allow(AtomicUsize::new(0));
+  let result = audit
+    .lookup_local(&ctx, &query, &auth, &writer, |_| {
+      panic!("partial disclosure")
+    })
+    .await;
+  assert_eq!(result, Ok(LookupResult::Incomplete));
+  let pending = audit
+    .snapshot(
+      audit.destination().unwrap(),
+      &mut Batch::default(),
+    )
+    .await
+    .unwrap();
+  assert!(pending.iter().any(|item| {
+    let row = item.record();
+    row.event == Event::AuditLookup
+      && row.stage == Some(Stage::Stop)
+      && row.code == Some(Code::AuditBacklog)
+  }));
+  writer
+    .shutdown(std::time::Duration::from_secs(5))
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

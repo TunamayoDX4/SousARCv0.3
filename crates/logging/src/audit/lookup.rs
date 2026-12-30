@@ -1,5 +1,7 @@
 use super::*;
+use archive::Source;
 use keys::State;
+use std::collections::HashSet;
 use subtle::ConstantTimeEq;
 use tokio::time;
 
@@ -53,6 +55,17 @@ pub(super) enum Checked {
   Incomplete,
 }
 
+impl Checked {
+  pub(super) fn result(self) -> LookupResult {
+    match self {
+      Self::Ready { found: true, .. } => LookupResult::Found,
+      Self::Ready { found: false, .. } => LookupResult::Empty,
+      Self::Outside => LookupResult::Outside,
+      Self::Incomplete => LookupResult::Incomplete,
+    }
+  }
+}
+
 /// 本人確認、担当者、承認、対象の同一性・現行区間、理由、
 /// 許可する操作と期間を毎回台帳と正本で照合する。
 #[async_trait::async_trait]
@@ -66,6 +79,8 @@ pub type Visit<'a> =
 /// Authority の正本専用。配送先の所有世代を検査し、関連する
 /// 全区画の実体と終端を固定する。保留不能・欠落・未完・未検査・
 /// 失効なら必ず Err を返す。通常行を LF 込みで一行ずつ渡す。
+/// 保存先ごとに1回の読取りで、照会期間外も含めた同一 ID の
+/// 全コピーを照合できるようにする。
 #[async_trait::async_trait]
 pub trait Archive: Send + Sync {
   /// Recheck any physical holds after approval and before every page.
@@ -81,12 +96,65 @@ pub trait Archive: Send + Sync {
   ) -> Result<()>;
 }
 
-struct Search {
+struct Selection {
+  from: Timestamp,
+  to: Timestamp,
+  operations: HashSet<Operation>,
+  actors: HashMap<KeyId, ActorHash>,
+}
+
+impl Selection {
+  fn includes(&self, row: &Record) -> bool {
+    if !(self.from..=self.to).contains(&row.timestamp)
+      || !row
+        .operation
+        .is_some_and(|op| self.operations.contains(&op))
+    {
+      return false;
+    }
+    let Some(expected) =
+      row.key_id.and_then(|id| self.actors.get(&id))
+    else {
+      return false;
+    };
+    row.actor_hash.is_some_and(|actor| {
+      bool::from(
+        expected
+          .as_str()
+          .as_bytes()
+          .ct_eq(actor.as_str().as_bytes()),
+      )
+    })
+  }
+}
+
+pub(super) fn original(
+  file: &'static str,
+  line: &[u8],
+) -> Result<Record> {
+  let row = Record::from_line(line)
+    .map_err(|_| Code::AuditIntegrity)?;
+  row
+    .check_source(Service::Authority, file)
+    .map_err(|_| Code::AuditIntegrity)?;
+  if !row.category.is_audit()
+    || row.projection != Projection::Full
+  {
+    return Err(Code::AuditIntegrity);
+  }
+  Ok(row)
+}
+
+pub(super) struct Search {
+  selection: Selection,
   seen: HashMap<LogEventId, Record>,
   bytes: usize,
 }
 
 impl Search {
+  // Reservations and custom archives are one-shot sources.
+  // Keep them through the last comparison, even if an ID
+  // only becomes a candidate in a later source.
   fn add(&mut self, row: Record, bytes: usize) -> Result<()> {
     if row.service != Service::Authority
       || !row.category.is_audit()
@@ -101,41 +169,42 @@ impl Search {
         Err(Code::AuditIntegrity)
       };
     }
-    self.bytes += bytes;
-    if self.bytes > 64 << 20 || self.seen.len() >= 200_000 {
+    if bytes > (64 << 20) - self.bytes
+      || self.seen.len() >= 200_000
+    {
       return Err(Code::AuditBacklog);
     }
+    self.bytes += bytes;
     self.seen.insert(row.log_event_id, row);
     Ok(())
   }
 
-  fn results(
-    self,
-    query: &Lookup<'_>,
-    actors: &HashMap<KeyId, ActorHash>,
-  ) -> Vec<Record> {
+  pub(super) fn candidate(
+    &mut self,
+    row: Record,
+    bytes: usize,
+  ) -> Result<()> {
+    if self.selection.includes(&row) {
+      self.add(row, bytes)?;
+    }
+    Ok(())
+  }
+
+  pub(super) fn verify(&self, row: &Record) -> Result<()> {
+    if self
+      .seen
+      .get(&row.log_event_id)
+      .is_some_and(|previous| previous != row)
+    {
+      return Err(Code::AuditIntegrity);
+    }
+    Ok(())
+  }
+
+  fn results(self) -> Vec<Record> {
     let mut rows = Vec::new();
     for (_, row) in self.seen {
-      if !(query.from..=query.to).contains(&row.timestamp)
-        || !row
-          .operation
-          .is_some_and(|op| query.operations.contains(&op))
-      {
-        continue;
-      }
-      let Some(expected) =
-        row.key_id.and_then(|id| actors.get(&id))
-      else {
-        continue;
-      };
-      if !row.actor_hash.is_some_and(|actor| {
-        bool::from(
-          expected
-            .as_str()
-            .as_bytes()
-            .ct_eq(actor.as_str().as_bytes()),
-        )
-      }) {
+      if !self.selection.includes(&row) {
         continue;
       }
       let mut row = row.without_actor();
@@ -246,7 +315,7 @@ impl AuditHandle {
     &self,
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
-    archive: &dyn Archive,
+    archive: Source<'_>,
     state: &State,
   ) -> Result<(Vec<Record>, Option<u64>)> {
     let now = self.now()?;
@@ -280,7 +349,19 @@ impl AuditHandle {
     {
       return Err(Code::AuditIntegrity);
     }
+    // At most one entry per operation, even for a request
+    // containing repeated permissions.
+    let mut operations = HashSet::new();
+    for op in request.operations {
+      operations.insert(*op);
+    }
     let mut search = Search {
+      selection: Selection {
+        from: request.from,
+        to: request.to,
+        operations,
+        actors,
+      },
       seen: HashMap::new(),
       bytes: 0,
     };
@@ -299,14 +380,16 @@ impl AuditHandle {
     }
     for (site, owner) in &state.sites {
       self.permission(request, auth).await?;
+      let archive = match archive {
+        Source::Local(local) => {
+          search = local.read(*site, *owner, search).await?;
+          continue;
+        }
+        Source::Custom(archive) => archive,
+      };
       let mut failed = false;
       let mut visitor = |file: &'static str, line: &[u8]| {
-        let result = Record::from_line(line)
-          .and_then(|r| {
-            r.check_source(Service::Authority, file)?;
-            Ok(r)
-          })
-          .map_err(|_| Code::AuditIntegrity)
+        let result = original(file, line)
           .and_then(|row| search.add(row, line.len()));
         failed |= result.is_err();
         result
@@ -325,14 +408,14 @@ impl AuditHandle {
       }
     }
     self.check_gaps(request.from, request.to).await?;
-    Ok((search.results(request, &actors), deadline))
+    Ok((search.results(), deadline))
   }
 
   pub(super) async fn recheck(
     &self,
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
-    archive: &dyn Archive,
+    archive: Source<'_>,
     frozen: &[u8],
     deadline: Option<u64>,
   ) -> Result<()> {
@@ -380,21 +463,16 @@ impl AuditHandle {
     archive: &dyn Archive,
     page: impl FnMut(&[Record]) -> Result<()> + Send,
   ) -> Result<LookupResult> {
-    Ok(
-      match self
-        .lookup_checked(ctx, request, auth, archive, page)
-        .await?
-      {
-        Checked::Ready { found: true, .. } => {
-          LookupResult::Found
-        }
-        Checked::Ready { found: false, .. } => {
-          LookupResult::Empty
-        }
-        Checked::Outside => LookupResult::Outside,
-        Checked::Incomplete => LookupResult::Incomplete,
-      },
-    )
+    self
+      .lookup_checked(
+        ctx,
+        request,
+        auth,
+        Source::Custom(archive),
+        page,
+      )
+      .await
+      .map(Checked::result)
   }
 
   pub(super) async fn lookup_checked(
@@ -402,7 +480,7 @@ impl AuditHandle {
     ctx: &LogContext,
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
-    archive: &dyn Archive,
+    archive: Source<'_>,
     mut page: impl FnMut(&[Record]) -> Result<()> + Send,
   ) -> Result<Checked> {
     self.context(ctx)?;
