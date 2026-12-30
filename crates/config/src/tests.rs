@@ -374,15 +374,15 @@ fn invalid(
   assert!(error.contains("工程　"));
   assert!(error.contains("修正　"));
   assert!(!error.contains(FILE));
-  assert!(error.contains(setting), "{error}");
-  assert!(error.contains(cause), "{error}");
+  assert!(error.contains(setting));
+  assert!(error.contains(cause));
   for secret in [
     "private-value",
     "private-secret",
     "private-host",
     "private-key",
   ] {
-    assert!(!error.contains(secret), "{error}");
+    assert!(!error.contains(secret));
   }
 }
 

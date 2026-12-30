@@ -37,7 +37,7 @@ fn result(body: Value) -> Value {
       .unwrap()
   };
   let output = read(false);
-  assert_eq!(output, read(true));
+  assert!(output == read(true));
   output["totalCell0A"].clone()
 }
 
@@ -253,9 +253,9 @@ fn regex_limits_are_shared_even_after_failures_and_cached_reads()
     assert!(compile("[").is_err());
   }
   let regex = compile(&"a".repeat(1024)).unwrap();
-  assert_eq!(
-    compile("x").err().map(|e| e.message()),
-    Some("正規表現のコンパイル回数が上限を超えました")
+  assert!(
+    compile("x").err().map(|e| e.message())
+      == Some("正規表現のコンパイル回数が上限を超えました")
   );
   let text = "a".repeat(MAX_REGEX_BYTES / 2);
   for _ in 0..2 {

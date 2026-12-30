@@ -1751,6 +1751,6 @@ async fn partial_edits_promote_direct_formula_inputs_to_v15() {
     } else {
       &saved["outputs"][0]
     };
-    assert_eq!(output["formula"], formula);
+    assert!(output["formula"] == formula);
   }
 }

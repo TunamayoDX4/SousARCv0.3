@@ -36,14 +36,13 @@ fn limits_charge_both_lines_and_reserve_the_error_lane() {
   for _ in 0..ERROR_SLOTS {
     queue.try_submit(error.clone()).unwrap();
   }
-  assert_eq!(
-    queue.try_submit(error.clone()),
-    Err(EmitFailure::Full)
+  assert!(
+    queue.try_submit(error.clone()) == Err(EmitFailure::Full)
   );
-  assert_eq!(
-    queue.status().operational_queue_bytes,
-    (MAX_OPS - ERROR_SLOTS) * normal.encoded_len()
-      + ERROR_SLOTS * error.encoded_len()
+  assert!(
+    queue.status().operational_queue_bytes
+      == (MAX_OPS - ERROR_SLOTS) * normal.encoded_len()
+        + ERROR_SLOTS * error.encoded_len()
   );
 
   let mut lane = Lane {
@@ -64,12 +63,11 @@ fn limits_charge_both_lines_and_reserve_the_error_lane() {
     Err(EmitFailure::Full)
   );
   lane.bytes = MAX_OP_BYTES - error.encoded_len() + 1;
-  assert_eq!(
+  assert!(
     lane.push(Item {
       data: error,
       receipt: None
-    }),
-    Err(EmitFailure::Full)
+    }) == Err(EmitFailure::Full)
   );
   let audit = item(Event::SecurityOperation, Level::Error);
   lane.bytes = MAX_AUDIT_BYTES - audit.encoded_len();

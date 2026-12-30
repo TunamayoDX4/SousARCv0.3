@@ -81,9 +81,9 @@ mod tests {
         panic!("private-startup");
       });
       let error = result.unwrap_err();
-      assert_eq!(
-        error.report("private-program"),
-        std::process::ExitCode::FAILURE
+      assert!(
+        error.report("private-program")
+          == std::process::ExitCode::FAILURE
       );
       assert!(
         panic::catch_unwind(|| panic!("private-later"))

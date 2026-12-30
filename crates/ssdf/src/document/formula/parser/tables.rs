@@ -50,7 +50,7 @@ impl Parser<'_> {
       Ok((table, area))
     })?;
     self.expect(')')?;
-    self.emit(start, Op::Aggregate(table, area, stat))?;
+    self.emit_op(start, Op::Aggregate(table, area, stat))?;
     Ok(Kind::Number)
   }
 
@@ -77,7 +77,7 @@ impl Parser<'_> {
       Ok(table)
     })?;
     self.expect(')')?;
-    self.emit(start, Op::List(table))?;
+    self.emit_op(start, Op::List(table))?;
     Ok(Kind::Blocks)
   }
 
@@ -112,7 +112,7 @@ impl Parser<'_> {
         ));
       }
       p.expect(')')?;
-      p.emit(start, Op::RowName(table))
+      p.emit_op(start, Op::RowName(table))
     })
   }
 
@@ -185,7 +185,7 @@ impl Parser<'_> {
       mode,
       unique,
     };
-    self.emit(
+    self.emit_op(
       start,
       Op::Lookup {
         table,

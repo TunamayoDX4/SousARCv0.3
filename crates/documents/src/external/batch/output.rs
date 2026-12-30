@@ -230,9 +230,9 @@ mod tests {
       append(&mut output).unwrap();
       // Allow the first document and just eight more bytes.
       output.index.limit = output.index.bytes.len() + 8;
-      assert_eq!(
-        append(&mut output).unwrap_err().0,
-        axum::http::StatusCode::PAYLOAD_TOO_LARGE
+      assert!(
+        append(&mut output).unwrap_err().0
+          == axum::http::StatusCode::PAYLOAD_TOO_LARGE
       );
     }
   }

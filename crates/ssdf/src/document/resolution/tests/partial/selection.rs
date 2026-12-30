@@ -172,10 +172,7 @@ fn a_selected_cell_reads_only_actual_inputs_in_the_full_manuscript()
   assert_eq!(view.render(&metadata(), "text").unwrap(), "16");
   for format in ["markdown", "html"] {
     let output = view.render(&metadata(), format).unwrap();
-    assert!(
-      output.contains("<tr><td>16</td></tr>"),
-      "{output}"
-    );
+    assert!(output.contains("<tr><td>16</td></tr>"));
     assert!(
       !output.contains("題名") && !output.contains("概要")
     );
@@ -229,14 +226,11 @@ fn selected_inline_replacement_keeps_remote_image_and_can_be_empty()
   );
   for format in ["markdown", "html", "text"] {
     let output = view.render(&metadata(), format).unwrap();
-    assert!(
-      output.contains("北港") && output.contains("帆船"),
-      "{output}"
-    );
+    assert!(output.contains("北港") && output.contains("帆船"));
     for excluded in
       ["開始", "末尾", "題名", "概要", "計算できません"]
     {
-      assert!(!output.contains(excluded), "{output}");
+      assert!(!output.contains(excluded));
     }
   }
   let doc = body(vec![line(cell_read(3, 2, 12))]);

@@ -305,9 +305,9 @@ async fn timeout_cannot_confirm_closure() -> Result<()> {
     .await
     .err()
     .unwrap();
-  assert_eq!(
-    error.downcast_ref::<DbFailure>().unwrap().code,
-    Code::StopTimeout
+  assert!(
+    error.downcast_ref::<DbFailure>().unwrap().code
+      == Code::StopTimeout
   );
   assert!(opened.store.get(PRIVATE).await.is_err());
   let rows = capture.0.lock().unwrap();

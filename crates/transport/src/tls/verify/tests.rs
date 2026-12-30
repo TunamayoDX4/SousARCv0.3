@@ -49,7 +49,7 @@ fn rejects(
 ) {
   let error = result.unwrap_err().to_string();
   for text in expected {
-    assert!(error.contains(text), "{error}");
+    assert!(error.contains(text));
   }
   for hidden in [
     DNS,
@@ -63,7 +63,7 @@ fn rejects(
     "MAMCAQE=",
     "InvalidCertificate",
   ] {
-    assert!(!error.contains(hidden), "{error}");
+    assert!(!error.contains(hidden));
   }
 }
 

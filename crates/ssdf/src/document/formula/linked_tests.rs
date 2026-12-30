@@ -270,10 +270,8 @@ fn failed_inputs_are_cached_and_never_become_lookup_misses() {
     ("lookupOne0A", "参照先を利用できません"),
     ("totalCell0A", "参照先を利用できません"),
   ] {
-    assert_eq!(
-      result.results.error_message(key(cell)),
-      Some(error),
-      "{cell}"
+    assert!(
+      result.results.error_message(key(cell)) == Some(error)
     );
   }
   let offline = doc.evaluate_functions();

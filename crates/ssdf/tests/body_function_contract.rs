@@ -442,7 +442,7 @@ fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
           "Revision",
           "説明",
         ] {
-          assert!(output.contains(expected), "{output}");
+          assert!(output.contains(expected));
         }
       }
     }
@@ -451,8 +451,7 @@ fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
       let output = resolved(format);
       assert!(
         output.contains("合計は72です。")
-          && !output.contains("sum("),
-        "{output}"
+          && !output.contains("sum(")
       );
     }
     assert!(view.render(&metadata, "json").is_err());
@@ -498,7 +497,7 @@ fn selected_regions_and_function_cells_keep_their_complete_formula_environment()
       [markdown, view.render(&metadata, "html").unwrap()]
     {
       for term in expected.split("\n\n") {
-        assert!(output.contains(term), "{output}");
+        assert!(output.contains(term));
       }
       for excluded in [
         "題名",
@@ -509,7 +508,7 @@ fn selected_regions_and_function_cells_keep_their_complete_formula_environment()
         "list_of",
         "sum(",
       ] {
-        assert!(!output.contains(excluded), "{output}");
+        assert!(!output.contains(excluded));
       }
     }
   }

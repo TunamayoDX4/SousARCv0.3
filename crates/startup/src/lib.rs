@@ -278,9 +278,9 @@ mod tests {
     .with_note("private-note");
     assert_eq!(error.code(), Code::StartupInvalid);
     assert_eq!(program_label("private-program"), "SousARC");
-    assert_eq!(
-      error.to_string(),
-      "工程　起動
+    assert!(
+      error.to_string()
+        == "工程　起動
 設定ファイル　（非表示）（3行、10列）
 対象　（非表示）
 原因　配備検証または起動条件に不一致

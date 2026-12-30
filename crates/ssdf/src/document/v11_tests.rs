@@ -249,8 +249,7 @@ fn reference_nodes_are_editable_leaves_and_only_show_local_markers()
       [(1, "輸入"), (2, "取寄"), (3, "目次"), (4, "スニペット")]
     {
       assert!(
-        output.contains(&format!("〔{label} {}〕", key(n))),
-        "{output}"
+        output.contains(&format!("〔{label} {}〕", key(n)))
       );
     }
     assert!(

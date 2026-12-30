@@ -298,9 +298,8 @@ fn roles_require_the_correct_verifier_and_error_codes_use_only_types()
   ] {
     let error =
       io::Error::other(rustls::Error::InvalidCertificate(err));
-    assert_eq!(
-      classify(&error),
-      (Stage::ClientCertificate, code)
+    assert!(
+      classify(&error) == (Stage::ClientCertificate, code)
     );
   }
   let alert = io::Error::other(rustls::Error::AlertReceived(

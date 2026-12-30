@@ -245,8 +245,8 @@ fn missing_is_not_a_generic_error_handler() {
     (format!(r#"if_missing(lookup_row(table("people0000A"), 0, {missing}, 1).text(), "?")"#), "一致するセルがありません"),
   ] {
     let error = run(formula(&expr));
-    assert_eq!(error["kind"], "error", "{expr}");
-    assert!(error["message"].as_str().unwrap().contains(fragment), "{expr}: {error}");
+    assert!(error["kind"] == "error");
+    assert!(error["message"].as_str().unwrap().contains(fragment));
     let (start, end) = (error["start"].as_u64().unwrap() as usize, error["end"].as_u64().unwrap() as usize);
     assert!(expr[start..end].starts_with("lookup_"));
   }
@@ -259,9 +259,8 @@ fn missing_is_not_a_generic_error_handler() {
       [1]["cols"][col];
     *cell = json!({"type":"function_cell","key":cell["key"],"formula":{"language_version":2,"source":missing.replace(", 0,", ", 2,")}});
     let error = run(data);
-    assert_eq!(
-      error["message"], "検索に一致するセルがありません",
-      "{col}: {error}"
+    assert!(
+      error["message"] == "検索に一致するセルがありません"
     );
   }
 }

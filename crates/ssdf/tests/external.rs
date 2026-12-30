@@ -803,10 +803,7 @@ fn inline_reference_subtree_exports_only_the_authored_marker() {
     let output =
       render(&Value::Null, Some(&part), "node", format)
         .unwrap();
-    assert!(
-      output.contains("〔輸入 AAAAAAAAAAI〕"),
-      "{output}"
-    );
+    assert!(output.contains("〔輸入 AAAAAAAAAAI〕"));
     assert!(!output.contains(DOC));
   }
   let text =

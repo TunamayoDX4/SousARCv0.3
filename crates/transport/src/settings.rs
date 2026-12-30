@@ -167,15 +167,11 @@ mod tests {
     let error =
       decode::<Config>(file, input).unwrap_err().to_string();
     assert!(
-      error.contains("設定ファイル　（非表示）（3行、10列）"),
-      "{error}"
+      error.contains("設定ファイル　（非表示）（3行、10列）")
     );
-    assert!(
-      error.contains("設定項目　authority.listen"),
-      "{error}"
-    );
-    assert!(error.contains("IP アドレスとポート"), "{error}");
-    assert!(!error.contains("private-value"), "{error}");
+    assert!(error.contains("設定項目　authority.listen"));
+    assert!(error.contains("IP アドレスとポート"));
+    assert!(!error.contains("private-value"));
 
     let error = decode::<Config>(file, "[authority]")
       .unwrap_err()

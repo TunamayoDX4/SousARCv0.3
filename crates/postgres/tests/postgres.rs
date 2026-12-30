@@ -191,7 +191,7 @@ async fn verify_rollback(
   let sqlx::Error::Database(error) = error.downcast()? else {
     anyhow::bail!("expected a PostgreSQL constraint violation");
   };
-  assert_eq!(error.code().as_deref(), Some("23514"));
+  assert!(error.code().as_deref() == Some("23514"));
   assert_eq!(store.get("gate").await?, Some(vec![7]));
   Ok(())
 }

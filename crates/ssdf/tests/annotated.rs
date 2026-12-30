@@ -598,11 +598,7 @@ fn selected_rows_and_cells_preserve_original_header_coordinates()
     for format in ["markdown", "html"] {
       let output =
         view.render(&json!({"title":"文書"}), format).unwrap();
-      assert_eq!(
-        output.contains("<th scope=\"row\""),
-        header,
-        "{output}"
-      );
+      assert!(output.contains("<th scope=\"row\"") == header);
       assert!(
         !output.contains("表題") && !output.contains("文書")
       );
