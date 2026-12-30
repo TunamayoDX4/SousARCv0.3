@@ -181,7 +181,7 @@ async fn protected_owner_works_without_echoing_the_account() {
     .collect::<Vec<_>>();
   assert_eq!(jobs.len(), 6);
   let mut traces = std::collections::HashSet::new();
-  for (pair, outcome) in jobs.chunks_exact(2).zip([
+  for (pair, outcome) in jobs.as_chunks::<2>().0.iter().zip([
     Outcome::Success,
     Outcome::Success,
     Outcome::Failure,

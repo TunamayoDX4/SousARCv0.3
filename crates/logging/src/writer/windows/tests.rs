@@ -116,6 +116,33 @@ fn enumeration_uses_independent_directory_cursors() {
 }
 
 #[test]
+fn handoff_only_counts_empty_directories_including_hidden_locks()
+ {
+  let root = Fixture::new();
+  let dir = root.open();
+  let mut child = dir.child("unexpected.ready").unwrap();
+  let used =
+    crate::writer::maintenance::usage(&dir, false).unwrap();
+  assert_eq!(used.count, 1);
+  assert_eq!(used.damaged, 1);
+  assert_eq!(
+    used.bytes,
+    native::check(&child.file, true).unwrap().len
+  );
+  assert!(used.ready.is_empty());
+  assert!(child.try_lock().unwrap());
+  // Directory::names intentionally omits the lock. An empty
+  // view is insufficient evidence that the child is empty.
+  assert!(child.names().unwrap().is_empty());
+  assert!(
+    crate::writer::maintenance::usage(&dir, false).is_err()
+  );
+  assert!(
+    crate::writer::maintenance::usage(&dir, true).is_err()
+  );
+}
+
+#[test]
 fn refuses_ambiguous_names_and_nonlocal_roots() {
   for name in [
     "",

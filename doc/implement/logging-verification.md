@@ -48,6 +48,9 @@
 - **Authority の本人照会**　開始時の DB 障害が WARN、原本読取の障害が INFO で終わっていた。[照会試験](../../crates/logging/src/audit/tests.rs) と [管理 CLI の実ファイル試験](../../crates/authority/src/admin/local/tests.rs) で両障害を ERROR として識別した。承認拒否は WARN、保存期間外は INFO。ERROR の原本に対応する抜粋は同じ ID で、対象の仮名や参照は含まない。
 - **受け付け終了後の欠落**　[別プロセスでの試験](../../crates/logging/src/writer/storage/tests.rs) で排出中と終了後に拒否された観測が無通知だった。発行元で固定通知を行い、同じ分類の連続拒否は集約する。再配送される予約は欠落に数えない。修正後に20回連続で成功した。
 - **書き込み経路の状態**　標準エラーとカウンターに加え、通常の書込担当が通知をまとめて `log.health` を記録する。[キュー](../../crates/logging/src/writer/queue/tests.rs) の2件の拒否に対して、要約を含む3行の欠落を区別した。[故障時](../../crates/logging/src/writer/storage/tests.rs) は通常行・抜粋・回復を突き合わせ、容量がない場合に二次通知や通知目的の削除をしないことを確認した。
+- **保守時の出力**　[Authority の保守](../../crates/authority/src/startup_tests/integration.rs) で、出力段階を制限すると `seed-sprites` 3回で6件のうち1件、稼働中の `reindex` で2件のうち1件しか残らなかった。開始と終了だけを例外にし、単独時の成功・失敗と稼働中の Fjall・PostgreSQL の各結果を確認した。失敗時には終了と同じ ID の抜粋が1件ある。
+- **保守の受け渡し領域**　[異常項目の試験](../../crates/logging/tests/maintenance.rs) で、空の子ディレクトリがあると通常行と抜粋を両方失っていた。安全に大きさを数えられる場合に限って、異常の通知、通常行と抜粋、既存の引き渡しの回収を両立した。リンク、他人が書ける子、内容のある子は拒否する。Windows では通常の一覧から除くロックファイルも含めて空を判定する。[Windows の試験](../../crates/logging/src/writer/windows/tests.rs) はクロスビルドのみ。
+- **並行試験の起動**　全機能試験で合成 CLI の正常系が1回失敗した。[捕捉器](../../crates/log-checks/src/process.rs) で作成直後の実行ファイルを書込用に開き、起動前の `ETXTBSY` で同じ失敗を再現した。この場合に限り、捕捉期限内で再試行する。起動後の終了値や出力は検査を1回だけ行う。修正後の捕捉と構文検査は20回連続で成功した。
 
 ## 計測方法と読み方
 

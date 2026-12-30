@@ -237,6 +237,25 @@ impl Directory {
     self.subdir(name, Access::Directory)
   }
 
+  // An unknown handoff directory is never opened for writing.
+  // Inspect the pinned directory without hiding lock files.
+  pub(super) fn empty_child_bytes(
+    &self,
+    name: &str,
+  ) -> Result<u64> {
+    let child = self.existing(name)?;
+    if !native::names(&child.file)?.is_empty() {
+      return Err(Failure::Io);
+    }
+    let entry = native::check(&child.file, true)?;
+    if entry.id.dev != self.id()?.dev
+      || entry.id != child.id()?
+    {
+      return Err(Failure::Io);
+    }
+    Ok(entry.len)
+  }
+
   fn lock_file(&self) -> Result<File> {
     self.id()?;
     let file = native::open(

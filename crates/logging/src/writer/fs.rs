@@ -158,6 +158,64 @@ impl Directory {
     Ok(dir)
   }
 
+  // An unexpected empty directory can be accounted for, but is
+  // never a handoff. Check only for emptiness on a pinned handle.
+  // Never follow a link, descend into the tree or open its files.
+  pub(super) fn empty_child_bytes(
+    &self,
+    name: &str,
+  ) -> Result<u64> {
+    Self::check_name(name)?;
+    let parent = stat::fstat(&self.file)?;
+    check(parent, true)?;
+    let before = stat::fstatat(
+      &self.file,
+      name,
+      AtFlags::AT_SYMLINK_NOFOLLOW,
+    )?;
+    if SFlag::from_bits_truncate(before.st_mode)
+      != SFlag::S_IFDIR
+      || before.st_uid != unistd::geteuid().as_raw()
+      || before.st_dev != parent.st_dev
+      || before.st_mode & 0o7022 != 0
+    {
+      return Err(Failure::Io);
+    }
+    #[cfg(target_os = "linux")]
+    let fd = {
+      use fcntl::{OpenHow, ResolveFlag};
+      let how = OpenHow::new().flags(DIRECTORY).resolve(
+        ResolveFlag::RESOLVE_BENEATH
+          | ResolveFlag::RESOLVE_NO_SYMLINKS
+          | ResolveFlag::RESOLVE_NO_XDEV,
+      );
+      fcntl::openat2(&self.file, name, how)?
+    };
+    #[cfg(target_os = "macos")]
+    let fd = fcntl::openat(
+      &self.file,
+      name,
+      DIRECTORY,
+      Mode::empty(),
+    )?;
+    let actual = stat::fstat(&fd)?;
+    if actual.st_dev != before.st_dev
+      || actual.st_ino != before.st_ino
+      || actual.st_uid != before.st_uid
+      || actual.st_mode != before.st_mode
+      || actual.st_size != before.st_size
+    {
+      return Err(Failure::Io);
+    }
+    for entry in nix::dir::Dir::from_fd(fd)?.iter() {
+      if !matches!(entry?.file_name().to_bytes(), b"." | b"..")
+      {
+        return Err(Failure::Io);
+      }
+    }
+    actual.st_size.try_into().map_err(|_| Failure::Io)
+  }
+
   pub fn try_lock(&mut self) -> Result<bool> {
     use std::fs::TryLockError;
     match self.file.try_lock() {

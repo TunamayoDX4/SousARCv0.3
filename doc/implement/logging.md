@@ -46,7 +46,7 @@ deleted_lookup_days = 180
 pre_delete_history_days = 30
 ```
 
-- `level`、`db_level`、`connection_level` はそれぞれアプリケーション、DB、接続に適用します。`ERROR`、`WARN`、`INFO`、`DEBUG`、`TRACE` の順で、指定した段階までを出力します。操作監査はこの絞り込みから独立しています。
+- `level`、`db_level`、`connection_level` はそれぞれアプリケーション、DB、接続に適用します。`ERROR`、`WARN`、`INFO`、`DEBUG`、`TRACE` の順で、指定した段階までを出力します。操作監査はこの絞り込みから独立しています。Authority の `seed-sprites` と `reindex` は、`WARN` や `ERROR` を指定していても `job.run` の開始と終了を記録します。
 - 日数は各1〜3,650日です。Authority は `audit_days >= deleted_lookup_days + pre_delete_history_days` を満たす必要があります。既定では削除前30日の事実を削除後180日間問い合わせられるよう、監査原本を210日保持します。保持を延ばしても、既に期限切れで消えた記録は戻りません。
 - 遅延閾値は1〜600,000ミリ秒、1区画は1〜1,024 MiB です。容量上限は各1,048,576 MiB 以下、運用は1区画の4倍以上、監査は2倍以上です。日数と容量は両方確認してください。既定の監査容量で210日を確保できる平均は約19.5 MiB/日で、実運用には区画切替と繁忙時の余裕が必要です。
 - 未知の設定項目、範囲外の値、Content の `[logging.authority]` は設定エラーです。[設定の読込](../../crates/config/src/logging.rs) と [既定値・制約](../../crates/log-schema/src/settings.rs) が基準です。
@@ -125,6 +125,7 @@ Authority だけがログ専用の32バイト鍵で `User.Key` の UUID 16バイ
 | 起動できない | 署名、設定、待受、実行 UID、保護ディレクトリの権限と二重起動を確認。初期化前の失敗は標準エラーの固定診断で確認する |
 | `LOG_QUEUE_FULL`、`LOG_DROPPED` | 受付と書込の件数、遅いディスク、運用の容量不足を確認。欠落した範囲を記録し、復旧を確認する |
 | `LOG_CAPACITY`、`AUDIT_BACKLOG` | 出力元と閲覧時のどちらで出たかを確認。保存先なら空き容量、保持設定と未配送の滞留を確認。閲覧時は許可期間や対象を絞る |
+| `LOG_INVALID` | 破損した行や `log-state/maintenance/` の想定外の項目を保全する。検証済みの空ディレクトリなら容量に算入し、既存分の回収と通常出力を継続する。新しい保守の受け渡しは拒否する。容量や権限を確認できない場合は運用ログの書込にも影響する |
 | `LOG_IO`、`LOG_ROTATION`、`AUDIT_INTEGRITY` | 書込みを止め、所有者、リンク、原本、区画管理情報とバックアップを保全する。不明な区画や途中行を削除して再開しない |
 | `AUDIT_KEY_FAILED`、`AUDIT_UNAVAILABLE` | 付与や新規発行を止め、DB と該当世代の鍵を照合。既存鍵を上書きせず、失効・ログアウト経路を確保する |
 | `DB_RESULT_UNKNOWN`、`AUDIT_EXPIRED` | DB の確定結果と未配送を照合。認証・付与を無条件で再実行せず、監査の欠落を通知する |
