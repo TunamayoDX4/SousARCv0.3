@@ -105,13 +105,14 @@ test('別ポートの HTTPS 前段で同居サイトと検出経路を分け、�
     const grant = await page.request.post(base + '/api/v1/search/delegations', { headers, data: { book: book.key } })
     expect(grant.ok()).toBe(true)
     const { token } = await grant.json()
-    const ping = (host: string, origin: string) => request.post(host + mount + mcp, {
-      headers: { Authorization: 'Bearer ' + token, Origin: origin },
+    const ping = (host: string, origin: string, scheme = 'Bearer ') => request.post(host + mount + mcp, {
+      headers: { Authorization: scheme + token, Origin: origin },
       data: { jsonrpc: '2.0', id: 1, method: 'ping' }, maxRedirects: 0,
     })
     const success = await ping(url, url)
     expect(success.status()).toBe(200)
     expect(await success.json()).toMatchObject({ id: 1, result: {} })
+    expect((await ping(url, url, 'bEaReR  ')).status()).toBe(200)
     expect((await ping(contentUrl, url)).status()).toBe(403)
     expect((await ping(url, contentUrl)).status()).toBe(403)
     await page.close()

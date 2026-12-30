@@ -385,11 +385,7 @@ impl Auth {
     let unauthorized = StatusCode::UNAUTHORIZED;
     let unavailable = |_| StatusCode::SERVICE_UNAVAILABLE;
     let token = only_header(headers, header::AUTHORIZATION)
-      .and_then(|header| header.split_once(' '))
-      .filter(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("Bearer")
-      })
-      .map(|(_, value)| value.trim_start_matches(' '))
+      .and_then(sousarc_model::external::bearer_token)
       .filter(|value| {
         value.strip_prefix(PREFIX).is_some_and(|secret| {
           secret.len() == 43 && is_token::<32>(secret)

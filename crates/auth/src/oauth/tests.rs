@@ -703,6 +703,18 @@ async fn code_pkce_client_resource_once_and_revocation_guards()
   let fresh = f.issue().await;
   let h = bearer(fresh["access_token"].as_str().unwrap());
   let access = f.auth.oauth_access(&h, REST).await.unwrap();
+  let spaced = bearer(&format!(
+    " {}",
+    fresh["access_token"].as_str().unwrap()
+  ));
+  assert_eq!(
+    f.auth
+      .oauth_access(&spaced, REST)
+      .await
+      .unwrap()
+      .grant_id,
+    access.grant_id
+  );
   assert!(access.read && access.write && !access.images);
   assert_eq!(access.session_name, None);
   assert_eq!(

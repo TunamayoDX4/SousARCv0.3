@@ -4,6 +4,17 @@ use serde::{Deserialize, Serialize};
 
 pub mod batch;
 
+/// Use the same scheme and space handling for dispatch and verification.
+/// The caller still has to check header count and validate the credential.
+pub fn bearer_token(value: &str) -> Option<&str> {
+  let (scheme, value) = value.split_once(' ')?;
+  let token = value.trim_start_matches(' ');
+  (scheme.eq_ignore_ascii_case("Bearer")
+    && !token.is_empty()
+    && !token.bytes().any(|b| b.is_ascii_whitespace()))
+  .then_some(token)
+}
+
 /// Budget for JSON mutation receipts, based on the configured document
 /// request limit. A legacy MessagePack title can grow to six times its
 /// original size through JSON escapes. Leave room for the receipt fields.
@@ -140,3 +151,28 @@ pub mod images;
 
 mod hops;
 pub use hops::{HopRange, Hops, default_max_relation_hops};
+
+#[test]
+fn bearer_dispatch_accepts_only_spaces_between_scheme_and_token()
+ {
+  for token in
+    ["sarc_oauth_test", "sarc_mcp_test", "sarc_pat_test"]
+  {
+    for scheme in ["Bearer ", "bEaReR  ", "BEARER    "] {
+      assert_eq!(
+        bearer_token(&format!("{scheme}{token}")),
+        Some(token)
+      );
+    }
+  }
+  for value in [
+    "Basic abc",
+    "Bearer",
+    "Bearer  ",
+    "Bearer\tabc",
+    "Bearer \tabc",
+    "Bearer abc def",
+  ] {
+    assert_eq!(bearer_token(value), None);
+  }
+}

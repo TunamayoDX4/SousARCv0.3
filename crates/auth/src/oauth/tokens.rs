@@ -539,11 +539,7 @@ impl Auth {
       return Err(unauthorized);
     }
     let raw = only_header(headers, header::AUTHORIZATION)
-      .and_then(|v| v.split_once(' '))
-      .filter(|(scheme, _)| {
-        scheme.eq_ignore_ascii_case("Bearer")
-      })
-      .map(|(_, v)| v.trim_start_matches(' '))
+      .and_then(sousarc_model::external::bearer_token)
       .ok_or(unauthorized)?;
     let id = access_id(raw).ok_or(unauthorized)?;
     let grant = load::<Grant>(&self.0.store, grant_key(id))

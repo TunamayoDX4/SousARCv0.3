@@ -190,12 +190,8 @@ async fn access(
     .ok_or(AccessFailure::MissingCredentials)?
     .to_str()
     .ok()
-    .and_then(|s| s.split_once(' '))
-    .filter(|(scheme, _)| {
-      scheme.eq_ignore_ascii_case("Bearer")
-        && values.next().is_none()
-    })
-    .map(|(_, token)| token)
+    .filter(|_| values.next().is_none())
+    .and_then(sousarc_model::external::bearer_token)
     .ok_or(AccessFailure::Status(StatusCode::UNAUTHORIZED))?;
   let result = if token.starts_with("sarc_oauth_") {
     auth.oauth_access(headers, channel.resource()).await
