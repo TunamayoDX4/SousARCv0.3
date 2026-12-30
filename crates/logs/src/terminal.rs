@@ -10,6 +10,13 @@ static PANIC: AtomicBool = AtomicBool::new(false);
 
 struct Emergency;
 
+#[cfg_attr(
+  unix,
+  expect(
+    clippy::disallowed_methods,
+    reason = "One fixed panic message on the standard error descriptor"
+  )
+)]
 fn panic_notice(_: Emergency) {
   if PANIC.swap(true, Ordering::Relaxed) {
     return;
@@ -17,18 +24,16 @@ fn panic_notice(_: Emergency) {
   #[cfg(unix)]
   {
     let message = "sousarc-logs: 内部障害\n".as_bytes();
-    // SAFETY: 静的なバイト列の範囲内で、標準エラーに一度だけ通知する。
-    unsafe {
-      nix::libc::write(
-        nix::libc::STDERR_FILENO,
-        message.as_ptr().cast(),
-        message.len(),
-      );
-    }
+    // A panic in a writer must not try to acquire the same lock.
+    let _ = nix::unistd::write(std::io::stderr(), message);
   }
 }
 
 pub fn run() -> ExitCode {
+  protected(start)
+}
+
+fn protected(start: fn() -> Result<(), Failure>) -> ExitCode {
   std::panic::set_hook(Box::new(|_| panic_notice(Emergency)));
   match std::panic::catch_unwind(start) {
     Ok(Ok(())) if !PANIC.load(Ordering::Relaxed) => {
@@ -50,6 +55,10 @@ pub(crate) enum Failure {
   Platform,
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only fixed diagnostics from Failure"
+)]
 fn diagnostic(error: Failure) -> ExitCode {
   let (code, message) = match error {
     Failure::Usage => (
@@ -82,6 +91,10 @@ fn start() -> Result<(), Failure> {
   }
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Static help and package version only"
+)]
 fn information(info: Parse) -> Result<(), Failure> {
   let text = match info {
     Parse::Usage => return Err(Failure::Usage),
@@ -140,6 +153,10 @@ use {
 };
 
 #[cfg(target_os = "linux")]
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Checked interactive TTY for the approved Ratatui view"
+)]
 fn session(options: Options) -> Result<(), Failure> {
   let output = std::io::stdout();
   let term = env::var("TERM").unwrap_or_default();
@@ -168,7 +185,7 @@ fn session(options: Options) -> Result<(), Failure> {
       .map_err(|_| Failure::Io)?;
   }
   let mut app = App::new(permit, &options, color)?;
-  let mut guard = Restore(output);
+  let mut guard = Restore::enter(output)?;
   let result = guard.run(&mut app, stop);
   drop(guard);
   result
@@ -179,20 +196,25 @@ struct Restore(Stdout);
 
 #[cfg(target_os = "linux")]
 impl Restore {
-  fn run(
-    &mut self,
-    app: &mut App,
-    stop: Arc<AtomicBool>,
-  ) -> Result<(), Failure> {
+  fn enter(output: Stdout) -> Result<Self, Failure> {
+    let mut guard = Self(output);
     terminal::enable_raw_mode().map_err(|_| Failure::Io)?;
     execute!(
-      self.0,
+      guard.0,
       EnterAlternateScreen,
       Hide,
       EnableBracketedPaste,
       Clear(ClearType::All)
     )
     .map_err(|_| Failure::Io)?;
+    Ok(guard)
+  }
+
+  fn run(
+    &mut self,
+    app: &mut App,
+    stop: Arc<AtomicBool>,
+  ) -> Result<(), Failure> {
     let mut area = viewport()?;
     let mut screen = Terminal::with_options(
       CrosstermBackend::new(&mut self.0),
@@ -259,5 +281,49 @@ impl Drop for Restore {
     let _ = execute!(self.0, LeaveAlternateScreen);
     let _ = execute!(self.0, Show);
     let _ = terminal::disable_raw_mode();
+  }
+}
+
+#[cfg(all(target_os = "linux", test))]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn panic_restores_tty_and_discards_payload() {
+    use std::process::Command;
+    const CHILD: &str = "SOUSARC_TEST_LOG_TTY_PANIC";
+    if std::env::var_os(CHILD).is_some() {
+      let status = protected(|| {
+        let _screen = Restore::enter(test_output())?;
+        panic!("private-panic-marker")
+      });
+      assert!(
+        status == ExitCode::FAILURE
+          && PANIC.load(Ordering::Relaxed)
+      );
+      return;
+    }
+    let result = Command::new("python3")
+      .args([
+        "-I",
+        "-B",
+        concat!(env!("CARGO_MANIFEST_DIR"), "/tests/panic.py"),
+      ])
+      .arg(std::env::current_exe().unwrap())
+      .output()
+      .unwrap();
+    assert!(
+      result.status.success()
+        && result.stdout.is_empty()
+        && result.stderr.is_empty()
+    );
+  }
+
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Child process PTY for testing Restore"
+  )]
+  fn test_output() -> Stdout {
+    std::io::stdout()
   }
 }
