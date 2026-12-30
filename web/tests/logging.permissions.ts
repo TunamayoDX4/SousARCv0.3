@@ -76,7 +76,7 @@ async function checkAccess(root: string, logs: string) {
 test('isolated audit administration and read-only TUI', async () => {
   const uid = process.getuid?.()
   if (process.platform !== 'linux' || !uid) throw new Error('test.permissions.linux_user_required')
-  const h = await startHarness('fjall', { emailDelivery: false, logInspection: true })
+  const h = await startHarness('fjall', { emailDelivery: false, logInspection: 'trace' })
   try {
     const browser = await chromium.launch()
     try {

@@ -111,46 +111,57 @@ async function exercise(page: Page, base: string, id: string, trace: string, par
   } catch { throw new Error('test.logging.request') }
 }
 
-test('監査事実と mTLS の区間を照合し、復旧の個別結果を出さない', async ({ page }, info) => {
-  const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0],
-    { publicPath: '/nested/', emailDelivery: false, logInspection: true })
-  try {
-    const id = 'private' + randomBytes(7).toString('hex')
-    const foreign = randomBytes(16).toString('hex')
-    const parent = randomBytes(8).toString('hex')
-    await register(page, harness.base + '/', id)
-    const cookies = (await page.context().cookies()).map(c => c.value)
-    const result = await exercise(page, harness.base, id, foreign, parent)
-    check(result.ok && cookies.length && typeof result.key === 'string', 'operation')
-    check(!result.internal && result.recoveries.every(Boolean), 'headers')
-    const traces = [result.trace, ...result.receipts]
-    check(traces.every(v => v && v !== foreign && /^[a-f0-9]{32}$/.test(v)) && new Set(traces).size === traces.length, 'receipts')
-    const logs = await harness.stopForLogInspection()
-    const secrets = [id, foreign, parent, ...cookies, result.key, result.key.replaceAll('-', '')]
-    const authority = await readRole(logs, 'authority', secrets)
-    const content = await readRole(logs, 'content', secrets)
-    for (const trace of traces) {
-      const local = content.filter(r => r.trace_id === trace)
-      const remote = authority.filter(r => r.trace_id === trace)
-      const send = local.filter(r => r.event === 'upstream.request')
-      const inbound = remote.filter(r => r.event === 'http.response')
-      check(send.length === 1 && inbound.length === 1 && inbound[0].parent_span_id === send[0].span_id, 'span')
-      check(local.some(r => r.event === 'http.response' && r.span_id === send[0].parent_span_id), 'parent')
+for (const logInspection of ['defaults', 'trace'] as const) {
+  test('監査事実と通常の読取り、復旧の秘匿を照合する ' + logInspection, async ({ page }, info) => {
+    const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0],
+      { publicPath: '/nested/', emailDelivery: false, logInspection })
+    try {
+      const id = 'private' + randomBytes(7).toString('hex')
+      const foreign = randomBytes(16).toString('hex')
+      const parent = randomBytes(8).toString('hex')
+      await register(page, harness.base + '/', id)
+      const cookies = (await page.context().cookies()).map(c => c.value)
+      const result = await exercise(page, harness.base, id, foreign, parent)
+      check(result.ok && cookies.length && typeof result.key === 'string', 'operation')
+      check(!result.internal && result.recoveries.every(Boolean), 'headers')
+      const traces = [result.trace, ...result.receipts]
+      check(traces.every(v => v && v !== foreign && /^[a-f0-9]{32}$/.test(v)) && new Set(traces).size === traces.length, 'receipts')
+      const logs = await harness.stopForLogInspection()
+      const secrets = [id, foreign, parent, ...cookies, result.key, result.key.replaceAll('-', '')]
+      const authority = await readRole(logs, 'authority', secrets)
+      const content = await readRole(logs, 'content', secrets)
+      if (logInspection === 'defaults') {
+        for (const rows of [authority, content]) {
+          check(rows.every(r => r.level !== 'DEBUG' && r.level !== 'TRACE'), 'default.level')
+          // A slow database or a genuinely new TLS connection may still be observable.
+          const reads = rows.filter(r => result.receipts.some(id => r.trace_id === id))
+          check(!reads.some(r => r.level === 'INFO' && r.event !== 'connection.tls'), 'default.noise')
+        }
+      } else {
+        for (const trace of traces) {
+          const local = content.filter(r => r.trace_id === trace)
+          const remote = authority.filter(r => r.trace_id === trace)
+          const send = local.filter(r => r.event === 'upstream.request')
+          const inbound = remote.filter(r => r.event === 'http.response')
+          check(send.length === 1 && inbound.length === 1 && inbound[0].parent_span_id === send[0].span_id, 'span')
+          check(local.some(r => r.event === 'http.response' && r.span_id === send[0].parent_span_id), 'parent')
+        }
+      }
+      const account = authority.filter(r => r.operation === 'account.create' && r.outcome === 'success')
+      const profile = authority.filter(r => r.trace_id === result.trace && r.operation === 'account.profile')
+      check(account.length === 1 && profile.length === 1 && profile[0].outcome === 'success', 'facts')
+      check(typeof account[0].actor_hash === 'string' && /^[0-9a-f]{64}$/.test(account[0].actor_hash)
+        && profile[0].actor_hash === account[0].actor_hash && !!profile[0].key_id, 'pseudonym')
+      check(content.some(r => r.trace_id === result.trace && r.operation === 'account.profile' && r.outcome === 'unknown'), 'relay')
+      const recovery = [...authority, ...content].filter(r => r.operation === 'recovery.start')
+      check(recovery.length === 4 && new Set(recovery.map(r => r.trace_id)).size === 4, 'recovery.count')
+      for (const row of recovery) {
+        check(row.event === 'security.operation' && row.stage === 'start' && row.outcome === 'unknown'
+          && Object.keys(row).length === header.length + 3, 'recovery.shape')
+        check([...authority, ...content].filter(r => r.trace_id === row.trace_id).length === 1, 'recovery.link')
+      }
+    } finally {
+      await harness.close()
     }
-    const account = authority.filter(r => r.operation === 'account.create' && r.outcome === 'success')
-    const profile = authority.filter(r => r.trace_id === result.trace && r.operation === 'account.profile')
-    check(account.length === 1 && profile.length === 1 && profile[0].outcome === 'success', 'facts')
-    check(typeof account[0].actor_hash === 'string' && /^[0-9a-f]{64}$/.test(account[0].actor_hash)
-      && profile[0].actor_hash === account[0].actor_hash && !!profile[0].key_id, 'pseudonym')
-    check(content.some(r => r.trace_id === result.trace && r.operation === 'account.profile' && r.outcome === 'unknown'), 'relay')
-    const recovery = [...authority, ...content].filter(r => r.operation === 'recovery.start')
-    check(recovery.length === 4 && new Set(recovery.map(r => r.trace_id)).size === 4, 'recovery.count')
-    for (const row of recovery) {
-      check(row.event === 'security.operation' && row.stage === 'start' && row.outcome === 'unknown'
-        && Object.keys(row).length === header.length + 3, 'recovery.shape')
-      check([...authority, ...content].filter(r => r.trace_id === row.trace_id).length === 1, 'recovery.link')
-    }
-  } finally {
-    await harness.close()
-  }
-})
+  })
+}
