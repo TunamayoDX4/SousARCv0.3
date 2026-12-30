@@ -31,5 +31,16 @@ authority-audit = ["dep:aws-lc-rs", "dep:blake3", "dep:uuid", "dep:zeroize", "de
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security",
+  "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_Threading",
+  "Win32_System_Memory", "Win32_System_SystemServices", "Win32_System_WindowsProgramming",
+  "Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices",
+] }
+
 [dev-dependencies]
 tempfile = "3"
