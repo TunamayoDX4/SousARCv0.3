@@ -2,6 +2,13 @@
 //! 旧表の解釈は端末下書きと同じ TypeScript に限定する。
 #![forbid(unsafe_code)]
 
+mod converter;
+mod output;
+use converter::convert;
+use output::{
+  Failure, LogWrapperMigration, diagnostic, progress,
+};
+
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, ValueEnum};
 use serde_json::Value;
@@ -13,8 +20,8 @@ use std::{
   collections::{BTreeMap, BTreeSet},
   env,
   io::Read,
-  path::{Path, PathBuf},
-  process::{Command, Stdio},
+  path::PathBuf,
+  process::ExitCode,
 };
 use uuid::Uuid;
 
@@ -29,6 +36,10 @@ enum Mode {
 }
 
 #[derive(Parser)]
+#[command(
+  name = "sousarc-ssdf-migrate",
+  bin_name = "sousarc-ssdf-migrate"
+)]
 struct Args {
   #[arg(value_enum, default_value = "check")]
   mode: Mode,
@@ -57,32 +68,6 @@ fn decode(bytes: &[u8], limit: usize) -> Result<Value> {
   decode_named(&raw)
 }
 
-// Pass one body through pipes only. The child never needs DB credentials.
-fn convert(
-  value: &Value,
-  converter: &Path,
-) -> Result<Document> {
-  let mut child = Command::new("node")
-    .arg(converter)
-    .arg("--require-upgrade")
-    .env_clear()
-    .env("PATH", env::var_os("PATH").context("missing PATH")?)
-    .stdin(Stdio::piped())
-    .stdout(Stdio::piped())
-    .spawn()
-    .context("start SSDF converter")?;
-  let mut input = child.stdin.take().context("child stdin")?;
-  let written = serde_json::to_writer(&mut input, value);
-  drop(input);
-  let output = child.wait_with_output()?;
-  ensure!(output.status.success(), "conversion failed");
-  written?;
-  let converted: Document =
-    serde_json::from_slice(&output.stdout)
-      .context("validate v9 body")?;
-  Ok(converted)
-}
-
 #[derive(Default)]
 struct Plan {
   batch: Batch,
@@ -106,11 +91,12 @@ async fn inspect(
     }
     plan.batch.checks.push((key, Some(revision)));
   }
-  for prefix in PREFIXES {
+  let mut counts = [0; 2];
+  for (index, prefix) in PREFIXES.into_iter().enumerate() {
     let records = store.scan(prefix).await?;
-    println!("{prefix} {}", records.len());
-    for (i, (key, bytes)) in records.into_iter().enumerate() {
-      let result = (|| -> Result<_> {
+    counts[index] = records.len();
+    for (key, bytes) in records {
+      let result: Result<Option<Vec<u8>>> = async {
         let value = decode(&bytes, args.max_bytes)?;
         let version = value["schema_version"]
           .as_u64()
@@ -140,7 +126,9 @@ async fn inspect(
           args.mode != Mode::Verify,
           "legacy SSDF v{version}"
         );
-        let document = convert(&value, &args.converter)?;
+        let document =
+          convert(&value, &args.converter, args.max_bytes)
+            .await?;
         let new_bytes =
           pack_with_limit(&document, args.max_bytes)?;
         ensure!(
@@ -148,65 +136,108 @@ async fn inspect(
           "SSDF round-trip failed"
         );
         Ok(Some(new_bytes))
-      })()
-      .with_context(|| format!("{prefix} record {}", i + 1))?;
-      if let Some(new_bytes) = result {
+      }
+      .await;
+      if let Some(new_bytes) = result? {
         plan.batch.writes.push((key.clone(), Some(new_bytes)));
       }
       plan.batch.checks.push((key, Some(bytes)));
     }
   }
-  println!(
-    "versions {:?}, to convert {}",
-    plan.versions,
-    plan.batch.writes.len()
-  );
+  progress(LogWrapperMigration::Counts(
+    args.mode,
+    counts[0],
+    counts[1],
+    plan.batch.writes.len(),
+  ));
+  for (&version, &count) in &plan.versions {
+    progress(LogWrapperMigration::Version(version, count));
+  }
   Ok(plan)
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
-  let args = Args::parse();
-  ensure!(args.max_bytes > 0, "max-bytes must be positive");
-  let url = env::var("SOUSARC_DATABASE_URL")
-    .context("set SOUSARC_DATABASE_URL")?;
-  let db = sousarc_postgres::open_existing(&url).await?;
-  run(&db, args).await
+fn main() -> ExitCode {
+  std::panic::set_hook(Box::new(|_| {
+    use std::io::Write;
+    let _ = std::io::stderr().write_all(b"SSDF PANIC\n");
+  }));
+  let args = match Args::try_parse() {
+    Ok(args) if args.max_bytes > 0 => args,
+    Err(e)
+      if e.kind() == clap::error::ErrorKind::DisplayHelp =>
+    {
+      progress(LogWrapperMigration::Usage);
+      return ExitCode::SUCCESS;
+    }
+    _ => {
+      diagnostic(LogWrapperMigration::Usage);
+      return ExitCode::from(2);
+    }
+  };
+  match execute(args) {
+    Ok(()) => ExitCode::SUCCESS,
+    Err(reason) => {
+      diagnostic(LogWrapperMigration::Failed(reason));
+      ExitCode::FAILURE
+    }
+  }
 }
 
-async fn run(db: &SharedStore, mut args: Args) -> Result<()> {
-  let plan = inspect(db, &args).await?;
+fn execute(args: Args) -> Result<(), Failure> {
+  let runtime = sousarc_transport::startup_runtime()
+    .map_err(|_| Failure::Runtime)?;
+  runtime.block_on(async {
+    let url = env::var("SOUSARC_DATABASE_URL")
+      .map_err(|_| Failure::Database)?;
+    let db = sousarc_postgres::open_existing(&url)
+      .await
+      .map_err(|_| Failure::Database)?;
+    run(&db, args).await
+  })
+}
+
+async fn run(
+  db: &SharedStore,
+  mut args: Args,
+) -> Result<(), Failure> {
+  let plan = inspect(db, &args).await.map_err(|err| {
+    err.downcast::<Failure>().unwrap_or(Failure::Inspect)
+  })?;
   if args.mode == Mode::Apply {
     let count = plan.versions.values().sum::<usize>();
-    ensure!(count > 0, "no document bodies found");
-    if !plan.batch.writes.is_empty() {
-      ensure!(
-        db.commit(plan.batch).await?,
-        "data changed since inspection, no writes committed"
-      );
+    if count == 0 {
+      return Err(Failure::Inspect);
+    }
+    if !plan.batch.writes.is_empty()
+      && !db
+        .commit(plan.batch)
+        .await
+        .map_err(|_| Failure::UnknownCommit)?
+    {
+      return Err(Failure::Conflict);
     }
     args.mode = Mode::Verify;
-    let actual = inspect(db, &args).await?;
-    ensure!(
-      actual.versions.values().sum::<usize>() == count
-        && actual
-          .versions
-          .range(10..)
-          .eq(plan.versions.range(10..)),
-      "body count changed"
-    );
+    let actual = inspect(db, &args)
+      .await
+      .map_err(|_| Failure::ReadBack)?;
+    if actual.versions.values().sum::<usize>() != count
+      || !actual
+        .versions
+        .range(10..)
+        .eq(plan.versions.range(10..))
+    {
+      return Err(Failure::ReadBack);
+    }
     for owner in plan.owners {
       sousarc_documents::prepare_search_index(
         db,
         owner,
         args.max_bytes,
       )
-      .await?;
+      .await
+      .map_err(|_| Failure::Index)?;
     }
-    println!(
-      "v9 through v{} verified, search indexes ready",
-      sousarc_ssdf::SCHEMA_VERSION
-    );
+    progress(LogWrapperMigration::Indexed);
   }
   Ok(())
 }
