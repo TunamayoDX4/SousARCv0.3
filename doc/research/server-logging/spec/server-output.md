@@ -1,6 +1,6 @@
 # サーバーとライブラリの出力経路
 
-調査基点は `3baee6554166d22441185fd2cb6553bdfbcf121c`。対象は `crates/` 配下の Rust コード 306 ファイル（installer・xtask・ssdf-migrate を除く）。両サーバー、管理 CLI、共通ライブラリの静的調査と未実装の移行仕様を示す。新規の計測箇所は別担当が決める。
+調査基点は `3baee6554166d22441185fd2cb6553bdfbcf121c`。対象は `crates/` 配下の Rust コード 306 ファイル（installer・xtask・ssdf-migrate を除く）。両サーバー、管理 CLI、共通ライブラリの静的調査と未実装の移行仕様を示す。[新規計測点](sites.md)と[周辺ツールの監査](tool-output.md)を併読する。
 
 **現行の本番コードには標準出力 3、標準エラー 15、未購読の `tracing` 12 の計 30 箇所がある。** うち標準エラー 4 箇所は監査 JSON。両サーバーとも [役割別のログディレクトリ](../../../../crates/layout/src/paths.rs#L66)を[起動時に検査](../../../../crates/layout/src/runtime.rs#L160)する。そこへの診断の書き込みは見当たらない。[旧版の実測](../verification.md)は限定した要求への観測結果。
 
@@ -16,7 +16,7 @@
 | [authority/src/main.rs L307](../../../../crates/authority/src/main.rs#L307)・[authority/src/main.rs L319](../../../../crates/authority/src/main.rs#L319) 標準出力 | `seed-sprites` の文書確認、`reindex` の索引更新。あり。[所有者検索](../../../../crates/auth/src/lib.rs#L174)後の `user.id` は[ログイン ID](../../../../crates/auth/src/flows.rs#L387) | 操作別の固定成功文に置換。対象所有者を操作者として扱わない。成功、未登録、処理失敗で終了値と ID の不在を確認 |
 | [authority/src/main.rs L117](../../../../crates/authority/src/main.rs#L117) 標準エラー | `StartupError` に変換できない `anyhow::Error` を `Debug` で表示。あり。管理 CLI の[投入時の題名](../../../../crates/documents/src/seed.rs#L249)・[競合キー](../../../../crates/documents/src/seed.rs#L335)・[索引再構築時の文書キー](../../../../crates/documents/src/index.rs#L438)などの文脈が届き得る | 操作ごとの固定診断と失敗終了。破損レコード・競合・DB 障害を注入し、原因列とバックトレースの不在を確認 |
 | [authority/src/main.rs L286](../../../../crates/authority/src/main.rs#L286)・[content/src/main.rs L611](../../../../crates/content/src/main.rs#L611) 標準エラー | HTTPS の待受アドレスとポート。可能。実際のソケットから取得する環境情報。 | 各 `application.log` に待受準備の成否。ポート自動割当でもアドレスを出さず、待受失敗と区別 |
-| [content/src/main.rs L613](../../../../crates/content/src/main.rs#L613)・[content/src/main.rs L615](../../../../crates/content/src/main.rs#L615) 標準エラー | 公開 URL 設定時は `url.base()` と末尾のスラッシュ（可能。ホスト・配置パス）。未設定時は固定のルート案内（なし） | `application.log` に公開パスの有無だけを記録。ルートと複数階層で各 1 件、URL 原文なしを確認 |
+| [content/src/main.rs L613](../../../../crates/content/src/main.rs#L613)・[content/src/main.rs L615](../../../../crates/content/src/main.rs#L615) 標準エラー | 公開 URL 設定時は `url.base()` と末尾のスラッシュ（可能。ホスト・配置パス）。未設定時は固定のルート案内（なし） | `application.log` に`public.root` または `public.prefix` だけを記録。ルートと複数階層で各 1 件、URL 原文なしを確認 |
 | [startup/src/lib.rs L85](../../../../crates/startup/src/lib.rs#L85) 標準エラー | `report` は起動失敗、工程・位置・原因・修正・補足を表示し終了値 1。可能。設定ファイルや対象の実パス、待受先を含む | 固定の日本語診断を 1 回。初期化後は該当分類の ERROR を記録。配備・設定・TLS・DB・待受失敗で各 1 回と終了値を照合 |
 | [startup/src/lib.rs L93](../../../../crates/startup/src/lib.rs#L93) 標準エラー | `warn` は同じ形式の起動警告。可能。[Content の辞書ミラー](../../../../crates/content/src/search_dictionary.rs#L46)で設定と辞書のパス、Authority への中継案内を出して続行 | `application.log` に固定の WARN。辞書破損で警告 1 件と中継継続、辞書未指定で警告なしを確認 |
 
@@ -29,7 +29,7 @@
 | 現行の出力元 | 出力内容と機密性 | 移行先・検証 |
 | --- | --- | --- |
 | [content/src/external.rs L147](../../../../crates/content/src/external.rs#L147) `external_document_response` | [外部ルートの middleware](../../../../crates/content/src/external.rs#L124)がチャネル・一致した経路・メソッド・状態と任意の利用者 UUID・委任 ID を出す。あり。[principal 取得後](../../../../crates/content/src/external/authority.rs#L337)に監査用の `OnceLock` を埋める | 監査専用の `AuditIdentity` と受け渡しを削除し、業務用の principal は維持。通常の応答は `application.log`、対象操作の受付・中継は該当監査へ。上流の確定結果が分からなければ `unknown`。成功・未認証・404・405 で固定経路、未知メソッドの分類と利用者・委任 ID の不在を確認 |
-| [authority/src/external.rs L265](../../../../crates/authority/src/external.rs#L265) `external_api` | [認可処理](../../../../crates/authority/src/external.rs#L204)でチャネルの資源・メソッド・動作・文書 UUID・状態、認証済みなら利用者キー・委任・[対象の種別とキー](../../../../crates/model/src/external.rs#L63)。あり。未認証でもパス断片が `action` に入り、文書 UUID を取得し得る。セッションの対象外は早期 404 | 認可結果は `user_security_ops.log`、重要操作は `user_important_ops.log` の確定記録と照合。REST・MCP・セッションの許可、拒否、早期終了を分け、経路の自由文字列と委任・対象・文書 ID を除く |
+| [authority/src/external.rs L265](../../../../crates/authority/src/external.rs#L265) `external_api` | [認可処理](../../../../crates/authority/src/external.rs#L204)でチャネルの資源・メソッド・動作・文書 UUID・状態、認証済みなら利用者キー・委任・[対象の種別とキー](../../../../crates/model/src/external.rs#L63)。あり。未認証でもパス断片が `action` に入り、文書 UUID を取得し得る。セッションの対象外は早期 404 | 認可結果は `user_security_ops.log`、文書・画像の確定は `application.log` の `resource.operation` と照合。REST・MCP・セッションの許可、拒否、早期終了を分け、経路の自由文字列と委任・対象・文書 ID を除く |
 | [auth/src/external/management.rs L111](../../../../crates/auth/src/external/management.rs#L111) `personal_api_token` | 操作、[利用者キー・委任 ID・対象](../../../../crates/auth/src/external/management.rs#L175)、読み書き・セッション・画像・一括出力の権限、状態。あり。発行・一括出力権限変更・失効の確定後 | Authority の `user_security_ops.log`。発行・変更・失効を各 1 件、競合再試行と API のトークン返却を分けて検証 |
 | [auth/src/oauth.rs L93](../../../../crates/auth/src/oauth.rs#L93) `oauth` | 操作、利用者キー、任意の接頭辞付き委任 ID と対象。あり。同意拒否でも利用者キーが残る。HTTP 状態は含まない | Authority の `user_security_ops.log`。同意・発行・更新・失効・再使用検出を区別。拒否と失効の成否、未確定時の扱いを確認 |
 
@@ -140,7 +140,7 @@ done
 
 ## 実装順と受入条件
 
-1. **共通出力担当**が [イベント形式](../events.md)の `trace_id`・`span_id`・`parent_span_id`・`log_event_id`・`connection_id`・`refs` を引き継ぐ `LogWrapper` 専用型を定義する。固定の操作・段階・原因と [`outcome`](../privacy.md#outcomes) の `success`・`denied`・`failure`・`unknown` を使う。接続 ID は観測できた側で発行し、業務 ID を流用しない。認証済みの本人を照合する Authority の監査だけに `User.key` 由来の `actor_hash` と `key_id` を組で許可する。
+1. **共通出力担当**が [イベント形式](contract.md)の `trace_id`・`span_id`・`parent_span_id`・`log_event_id`・`connection_id`・`refs` を引き継ぐ `LogWrapper` 専用型を定義する。固定の操作・段階・原因と [`outcome`](contract.md) の `success`・`denied`・`failure`・`unknown` を使う。接続 ID は観測できた側で発行し、業務 ID を流用しない。認証済みの本人を照合する Authority の監査だけに `User.key` 由来の `actor_hash` と `key_id` を組で許可する。
 2. **各出力元の担当**が旧出力を置換してから、両サーバーの入口で購読を有効にする。初期化前と出力障害時も固定診断に限定し、標準出力・標準エラー・journal を含む全経路で生のユーザー情報、認証情報、本文、DB 情報、生エラーを禁止する。汎用の `Debug`・`Display`・`Serialize` は渡さない。[`#[instrument(skip_all)]`](https://docs.rs/tracing/0.1.44/tracing/attr.instrument.html) と明示項目を使い、戻り値・エラーの自動記録を避ける。外部のイベント・親スパン・`log` 転送を既定で拒否し、許可した型と項目を出力直前にも検査する。
 3. **振り分け担当**が各役割に `application.log`（HTTP・公開側接続を含む）、`db.log`、内部接続の `conn_content.log`（Authority）または `conn_authority.log`（Content）、`user_important_ops.log`、`user_security_ops.log`、`error.log` の 6 ファイルを固定する。ERROR 抜粋は Authority の全 5 種と Content のアプリ・DB・内部接続の 3 種。元の `log_event_id` を維持し、仮名・鍵世代を抜粋から除く。
 4. **統合試験担当**が [Authority の CLI](../../../../crates/authority/tests/startup.rs#L8)・[Content の CLI](../../../../crates/content/tests/startup.rs#L74)・[起動時の入力検査](../../../../crates/content/src/startup_tests.rs#L15)を拡張する。引数、環境、パス、利用者、委任、ヘッダー、本文、DB、例外に異なる試験文字列を入れる。通常と TRACE、`RUST_LOG`・`RUST_BACKTRACE`・`RUST_LIB_BACKTRACE` 有効時に両プロセスの全出力を採取し、禁止値の不在、期待行の存在、重複、終了値を確認する。異常な出力先、パニック、再試行、認可拒否、片側だけの更新も試す。

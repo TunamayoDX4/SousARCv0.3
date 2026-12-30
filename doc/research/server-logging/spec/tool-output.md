@@ -7,9 +7,9 @@
 ## 共通の境界
 
 - サーバーが書くのは役割ごとの `application.log`（HTTP・公開側接続を含む）、`db.log`、相手側に応じた `conn_content.log`（Authority）または `conn_authority.log`（Content）、`user_important_ops.log`、`user_security_ops.log`、`error.log` の各 6 ファイル。ERROR 抜粋は Authority で元の 5 種、Content でアプリ・DB・内部接続の 3 種。既存の[追加案](../files.md)より今回の仕様を優先する。
-- [関連 ID](../events.md) の `trace_id`、`span_id`、`parent_span_id`、`log_event_id`、`connection_id`、`refs` と [outcome](../privacy.md#outcomes) はサーバー側で確定する。抜粋の `log_event_id` は元行と同じ。本人照合が必要な Authority 監査だけに `User.key` 由来の `actor_hash` と `key_id` を付ける。配備、ブラウザー、移行から監査行を補作しない。外部 API の業務 ID やプレビューの PID を関連 ID に転用しない。
+- [関連 ID](contract.md) の `trace_id`、`span_id`、`parent_span_id`、`log_event_id`、`connection_id`、`refs` と [outcome](contract.md) はサーバー側で確定する。抜粋の `log_event_id` は元行と同じ。本人照合が必要な Authority 監査だけに `User.key` 由来の `actor_hash` と `key_id` を付ける。配備、ブラウザー、移行から監査行を補作しない。外部 API の業務 ID やプレビューの PID を関連 ID に転用しない。
 - CLI の進捗、検査結果、TUI の失敗画面、試験の報告は各呼び出し元で完結させる。運用診断は `LogWrapper` 専用型から固定の工程、操作、成否、原因コード、対処、必要な件数・時間だけを描画する。計測する関数は `#[instrument(skip_all)]` とし、`ret`、`err`、親スパン、依存クレートの自動出力も点検する。[tracing 0.1.44](https://docs.rs/tracing/0.1.44/tracing/attr.instrument.html)
-- [禁止項目](../privacy.md)は全診断先で共通。利用者・文書・委任の識別子、認証情報、本文、DB キー・SQL・接続先、設定値、動的なパス・URL、未加工の例外や原因列を出さない。入力を正規表現で伏せる方式では、普通の文字列に見える秘密を判別できない。入力の分類時に値を捨て、未知の原因は固定文にする。
+- [禁止項目](safety.md)は全診断先で共通。利用者・文書・委任の識別子、認証情報、本文、DB キー・SQL・接続先、設定値、動的なパス・URL、未加工の例外や原因列を出さない。入力を正規表現で伏せる方式では、普通の文字列に見える秘密を判別できない。入力の分類時に値を捨て、未知の原因は固定文にする。
 - 設定編集・確認、文書表示、配布物の照合、変換用のパイプ、メール・HTTP の内容は機能に必要なデータ。用途を限定し、診断用の型へ流さない。例えば `--build-info` は [crates/layout/src/runtime.rs L40](../../../../crates/layout/src/runtime.rs#L40) から標準出力へ出す照合用データで、試験は [test-installer.sh L117](../../../../scripts/test-installer.sh#L117)・239 と [test-system-deployment.sh L93](../../../../scripts/test-system-deployment.sh#L93) でファイルと比較する。このストリームには進捗を混ぜない。
 
 ## 調査の再現
@@ -197,4 +197,4 @@ rg -n "${types[@]}" 'throw |\.message\b|\.stack\b|\.cause\b|\.error\b|\.onerror\
 4. **移行**　成功、未対応版、変換子の起動不能・不正 JSON・異常終了・過大出力、DB 競合、確定後の読戻し・索引失敗を試す。パイプ内の変換結果は一致し、親の両出力、例外、試験報告に本文や DB 情報が出ないことを確認する。
 5. **Web・試験**　文書移動の競合・失敗・応答喪失・再取得失敗を注入し、画面、コンソール、未捕捉エラー、FIDO2 のコピー・保存、試験報告を検査する。既存の通知、再取得、再試行、ダウンロード、認証、合成素材の照合が成立することも確認する。
 
-**残件。** 本案は元の機能が必要とする表示と内部パイプを用途限定で維持する前提。配布物の照合情報や復元に必要な退避場所をどの機能画面で確認できるか、同じ OS 利用者で動く場合の閲覧権限、旧版の journal を含む移行時の運用手順は親の共通設計と照合する。外部ツール、OS の journal メタデータ、ブラウザー内蔵の警告、実際の CI レポーターの挙動は実行試験で確認する。特にサービスの argv、環境、ブラウザーの要求 URL はアプリの出力制御外にも残り得るため、起動・通信・採取の設定を含めて検証する。
+**引き継ぎ**　照合・復元手順は[安全な診断](safety.md)、同一 UID と閲覧権限は[配備条件](runtime.md)、旧版の journal は[移行手順](work.md)に従う。外部ツール、OS の journal メタデータ、ブラウザー内蔵の警告、実際の CI レポーターの挙動は実行試験で確認する。特にサービスの argv、環境、ブラウザーの要求 URL はアプリの出力制御外にも残り得るため、起動・通信・採取の設定を含めて検証する。
