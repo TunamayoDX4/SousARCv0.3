@@ -29,3 +29,4 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 ## 受け渡しの補足
 
 - K09 は文書ダウンロードと画像原本のポーリング・中断を観測するため、両クレートから既存の `futures-util` に直接依存する。旧版の文書イベントを置換したコミットを取り込むときに `sousarc-documents` の `tracing` 直接依存を外す。資源本体の取得と HTTP 転送はそれぞれが観測した終端を記録する。
+- K12・K13 はサーバーで使う完成済みの Router を `sousarc_transport::observation::wrap(app, logger.clone(), mount)` で囲む。Authority の mount は空文字列、Content は末尾の / を含まない公開パス。K01 の受入成功後の Connection 拡張を信頼起点にする。wrap がヘッダーの処理、復旧2経路の唯一の行、要求文脈、応答・入出力本文を担当する。業務の成否は含めない。内側で公開要求の直接の原因を得たら `observation::caused_by(event_ref)`。同じ要求内で `observation::causes()` の結果を監査の refs に渡せる。正常な HTTP 応答は DEBUG、通常の本文終了は TRACE とし、4xx は INFO、429 は WARN、5xx は ERROR。生の値や転送先の応答内容を記録しない。

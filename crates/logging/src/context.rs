@@ -187,14 +187,26 @@ impl LogContext {
     })
   }
 
-  pub async fn scope<F: Future>(
-    mut self,
-    future: F,
-  ) -> F::Output {
+  /// Scope the synchronous poll of a response body. The
+  /// request future may already have completed.
+  pub fn sync_scope<T>(&self, f: impl FnOnce() -> T) -> T {
+    let mut ctx = self.clone();
+    ctx.inherit_privacy();
+    CURRENT.sync_scope(ctx, f)
+  }
+
+  fn inherit_privacy(&mut self) {
     let _ = CURRENT.try_with(|parent| {
       self.restricted |= parent.restricted;
       self.quiet_db |= parent.quiet_db;
     });
+  }
+
+  pub async fn scope<F: Future>(
+    mut self,
+    future: F,
+  ) -> F::Output {
+    self.inherit_privacy();
     let span =
       tracing::trace_span!(target:"sousarc::scope","operation");
     CURRENT.scope(self, future.instrument(span)).await
@@ -221,14 +233,16 @@ impl LogContext {
     strip_trace_headers(headers);
     if self.service() == Service::Content
       && !self.is_restricted()
-    {
-      if let (Ok(trace), Ok(span)) = (
+      && !CURRENT
+        .try_with(Self::is_restricted)
+        .unwrap_or_default()
+      && let (Ok(trace), Ok(span)) = (
         HeaderValue::from_str(self.trace.as_str()),
         HeaderValue::from_str(self.span.as_str()),
-      ) {
-        headers.insert(TRACE_HEADER, trace);
-        headers.insert(PARENT_HEADER, span);
-      }
+      )
+    {
+      headers.insert(TRACE_HEADER, trace);
+      headers.insert(PARENT_HEADER, span);
     }
   }
 
@@ -237,6 +251,9 @@ impl LogContext {
     strip_trace_headers(headers);
     if self.service() == Service::Content
       && !self.is_restricted()
+      && !CURRENT
+        .try_with(Self::is_restricted)
+        .unwrap_or_default()
       && let Ok(id) = HeaderValue::from_str(self.trace.as_str())
     {
       headers.insert(REQUEST_HEADER, id);
