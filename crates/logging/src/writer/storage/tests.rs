@@ -7,6 +7,7 @@ use std::{fs, io, os::unix::fs::PermissionsExt};
 use tempfile::TempDir;
 
 mod interruption;
+mod rolling;
 
 #[test]
 fn only_large_audit_snapshots_receive_a_larger_bounded_lease() {
@@ -44,10 +45,17 @@ fn settings() -> LoggingSettings {
 }
 
 fn open_backend(root: &TempDir) -> Backend {
-  let service = Service::Authority;
+  open_with(root, Service::Authority, settings())
+}
+
+fn open_with(
+  root: &TempDir,
+  service: Service,
+  settings: LoggingSettings,
+) -> Backend {
   Backend::open(
     service,
-    settings(),
+    settings,
     &root.path().join("log"),
     &root.path().join("data"),
     false,

@@ -1287,7 +1287,10 @@ secret_key_env = "SECRET"
   key(&mut editor, KeyCode::Enter);
   assert_eq!(
     confirm(&mut editor),
-    text.replace("86400", "900")
+    text.replace(
+      "session_idle_seconds = 86400",
+      "session_idle_seconds = 900",
+    )
   );
 }
 

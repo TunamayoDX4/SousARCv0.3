@@ -22,6 +22,28 @@ impl Default for AuthorityPolicy {
   }
 }
 
+/// UTC time windows apply to all destinations. Only operational
+/// archives can be removed before their retention deadline.
+#[derive(
+  Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize,
+)]
+#[serde(default, deny_unknown_fields)]
+pub struct RollingPolicy {
+  pub interval_seconds: u32,
+  /// Per destination, excluding the active file. Zero disables
+  /// the count limit for compatibility with existing deployments.
+  pub max_files: u32,
+}
+
+impl Default for RollingPolicy {
+  fn default() -> Self {
+    Self {
+      interval_seconds: 86_400,
+      max_files: 0,
+    }
+  }
+}
+
 /// Validated at the role boundary. An omitted TOML field
 /// inherits the role default, including audit retention.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -38,6 +60,7 @@ pub struct LoggingSettings {
   pub connection_days: u32,
   pub error_days: u32,
   pub audit_days: u32,
+  pub rolling: RollingPolicy,
   #[serde(skip_serializing_if = "Option::is_none")]
   pub authority: Option<AuthorityPolicy>,
 }
@@ -58,6 +81,7 @@ impl LoggingSettings {
       connection_days: 14,
       error_days: 90,
       audit_days: if authority { 210 } else { 30 },
+      rolling: RollingPolicy::default(),
       authority: authority.then(AuthorityPolicy::default),
     }
   }
@@ -67,6 +91,7 @@ impl LoggingSettings {
     if self.authority.is_some()
       != (service == Service::Authority)
       || !(1..=600_000).contains(&self.slow_db_ms)
+      || self.rolling.interval_seconds == 0
       || !(1..=1024).contains(&self.segment_mib)
       || !(self.segment_mib * 4..=1_048_576)
         .contains(&self.operational_cap_mib)

@@ -1,6 +1,6 @@
 # ログの設定、書き込みと配備
 
-初期実装の提案値を示す。現行版は[ログディレクトリを作成](../../../../crates/installer/src/distribution/plan.rs#L421)し、[起動時に検査](../../../../crates/layout/src/runtime.rs#L160)する。ここで定める TOML 項目、各6ファイルへの書き込み、保持・交代は未実装。
+この文書は初期実装の提案を記録したものです。現行版の [設定項目と既定値](../../../implement/logging.md#設定)、追加された [切替間隔と保持数](../../../implement/logging.md#rolling) は運用手順を参照してください。
 
 ## 設定
 

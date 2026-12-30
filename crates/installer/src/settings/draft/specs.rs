@@ -324,6 +324,16 @@ pub(super) fn logging(
   ] {
     field(key, label, Number("日", 1..=3650));
   }
+  field(
+    "logging.rolling.interval_seconds",
+    "ローリング間隔",
+    Number("秒", 1..=i64::from(u32::MAX)),
+  );
+  field(
+    "logging.rolling.max_files",
+    "運用ログの保持数",
+    Number("本", 0..=i64::from(u32::MAX)),
+  );
   if role == Role::Authority {
     for (key, label) in [
       ("logging.authority.key_rotation_days", "鍵の交代"),

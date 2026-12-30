@@ -681,6 +681,14 @@ mod tests {
     let content: Table = toml::from_str(&fs::read_to_string(
       Layout::new(&dest, Role::Content).config(),
     )?)?;
+    for table in [&authority, &content] {
+      let rolling = &table["logging"]["rolling"];
+      assert_eq!(
+        rolling["interval_seconds"].as_integer(),
+        Some(86400)
+      );
+      assert_eq!(rolling["max_files"].as_integer(), Some(0));
+    }
     assert_eq!(authority.len(), 5);
     assert_eq!(
       authority["storage"]["driver"].as_str(),

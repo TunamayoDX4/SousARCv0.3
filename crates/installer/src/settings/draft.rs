@@ -124,6 +124,7 @@ fn check_sections(role: Role, doc: &DocumentMut) -> Result<()> {
     Role::Authority => &[
       "logging",
       "logging.authority",
+      "logging.rolling",
       "authority",
       "storage",
       "auth",
@@ -131,9 +132,13 @@ fn check_sections(role: Role, doc: &DocumentMut) -> Result<()> {
       "images",
       "images.storages",
     ],
-    Role::Content => {
-      &["content", "authority", "images", "logging"]
-    }
+    Role::Content => &[
+      "content",
+      "authority",
+      "images",
+      "logging",
+      "logging.rolling",
+    ],
   };
   for key in sections {
     if let Ok(Some(item)) = Path::new(key).get(doc) {

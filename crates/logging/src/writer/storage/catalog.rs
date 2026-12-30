@@ -39,6 +39,12 @@ pub(super) fn day(time: Timestamp) -> i32 {
     + i32::from(d.day())
 }
 
+// UTC windows do not shift on restart or on a size roll.
+// In particular, 86400 preserves the midnight boundary.
+pub(super) fn window(time: Timestamp, seconds: u32) -> i64 {
+  time.millis().div_euclid(i64::from(seconds) * 1000)
+}
+
 pub(in crate::writer) fn deadline(
   time: Timestamp,
   days: u32,
@@ -67,6 +73,17 @@ pub(in crate::writer) struct Segment {
 }
 
 impl Segment {
+  pub(super) fn in_window(
+    &self,
+    at: Timestamp,
+    seconds: u32,
+  ) -> bool {
+    // Even a long interval must let this destination age out.
+    let age = at.millis() - self.opened.millis();
+    age < i64::from(self.keep_days) * DAY_MS
+      && window(self.opened, seconds) == window(at, seconds)
+  }
+
   pub fn name(&self) -> String {
     let fixed = self.dest.file_name();
     if self.closed.is_none() {
@@ -285,6 +302,38 @@ impl State {
     Ok(())
   }
 
+  fn next_serial(
+    &mut self,
+    dest: Destination,
+    opened: Timestamp,
+  ) -> Result<u32> {
+    let cursor = self.cursor(dest, day(opened))?;
+    let serial = cursor.serial + 1;
+    if serial > 999_999 {
+      return Err(Failure::Rotation);
+    }
+    cursor.serial = serial;
+    Ok(serial)
+  }
+
+  // No bytes were written in the previous window. Keep the
+  // same live file and generation, assigning its date and serial
+  // before the first write after an idle period.
+  pub(super) fn start_empty(
+    &mut self,
+    index: usize,
+    at: Timestamp,
+  ) -> Result<()> {
+    let s = &self.entries[index];
+    if day(at) != day(s.opened) {
+      self.entries[index].serial =
+        self.next_serial(s.dest, at)?;
+    }
+    let s = &mut self.entries[index];
+    s.opened = at;
+    s.retain(at, s.keep_days)
+  }
+
   pub fn add(
     &mut self,
     dest: Destination,
@@ -293,12 +342,7 @@ impl State {
     days: u32,
     length: u64,
   ) -> Result<usize> {
-    let cursor = self.cursor(dest, day(opened))?;
-    let serial = cursor.serial + 1;
-    if serial > 999_999 {
-      return Err(Failure::Rotation);
-    }
-    cursor.serial = serial;
+    let serial = self.next_serial(dest, opened)?;
     let generation = self.next;
     self.next =
       generation.checked_add(1).ok_or(Failure::Rotation)?;

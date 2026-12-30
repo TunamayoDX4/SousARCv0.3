@@ -195,6 +195,11 @@ fn validate_roles_caps_and_filters() {
         category.is_audit()
       );
     }
+    cfg.rolling.interval_seconds = 0;
+    assert_eq!(cfg.validate(*role), Err(Code::ConfigInvalid));
+    cfg.rolling.interval_seconds = 1;
+    cfg.rolling.max_files = 1;
+    assert_eq!(cfg.validate(*role), Ok(()));
     cfg.segment_mib = u32::MAX;
     assert_eq!(cfg.validate(*role), Err(Code::ConfigInvalid));
   }

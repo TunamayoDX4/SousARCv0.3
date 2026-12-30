@@ -7,8 +7,8 @@ use super::{
 };
 use crate::{
   Code, EmitFailure, Event, Level, Logger, LoggingSettings,
-  MAX_LINE, Outcome, Prepared, Record, Service, Timestamp,
-  record::LogLine,
+  MAX_LINE, Outcome, Prepared, Record, RollingPolicy, Service,
+  Timestamp, record::LogLine,
 };
 use std::{
   collections::BTreeMap,
@@ -21,7 +21,7 @@ use std::{
 use time::{Date, macros::format_description};
 
 pub(super) mod catalog;
-use catalog::{State, day, days};
+use catalog::{State, day, days, window};
 
 const MIB: u64 = 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
@@ -256,6 +256,18 @@ impl Backend {
           _ => self.health.notice_failed(),
         }
       }
+      // A final diagnostic can itself finish a segment after the
+      // last maintenance pass. Apply retention without evicting
+      // records to make room for a diagnostic.
+      if stopping
+        && disk.prune_due
+        && disk.settings.rolling.max_files != 0
+        && disk.can_prune()
+        && let Err(e) = disk.trim_archives(disk.state.high)
+      {
+        self.failed = true;
+        self.health.notice(None, e.code(), 1);
+      }
       disk.update_status(&self.health);
     }
   }
@@ -349,6 +361,7 @@ impl Disk {
 
   fn clock(&mut self, at: Timestamp, health: &mut Health) {
     if at < self.state.high {
+      self.dirty |= !self.state.incomplete;
       self.state.incomplete = true;
       health.notice(None, Code::LogRotation, 1);
     }
@@ -371,17 +384,16 @@ impl Disk {
       }
     }
     self.clock(at, health);
-    // Resolve interrupted deletion or closure with exact
-    // identity checks. A missing generation blocks pruning.
+    // Reconcile missing members of an interrupted removal batch
+    // in one pass. Any other missing generation blocks pruning.
+    self.state.entries.retain(|s| {
+      !s.removing || existing.contains_key(&s.name())
+    });
     let mut index = 0;
     while index < self.state.entries.len() {
       let s = &self.state.entries[index];
       let name = s.name();
       let mut entry = existing.remove(&name);
-      if entry.is_none() && s.removing {
-        self.state.entries.remove(index);
-        continue;
-      }
       if entry.is_none() && s.closed.is_some() {
         let fixed = s.dest.file_name();
         if existing
@@ -474,7 +486,9 @@ impl Disk {
     self.spool_bytes =
       maintenance::usage(&self.spool_dir.locked()?, false)?
         .bytes;
+    self.prune_due = false;
     if let Err(e) = self.prune(at, health) {
+      self.prune_due = true;
       health.notice(None, e.code(), 1);
     }
     self.publish(health);
@@ -544,7 +558,13 @@ impl Disk {
     at: Timestamp,
     bytes: u64,
   ) -> Result<usize> {
-    if day(at) < day(self.state.high) {
+    let rolling = self.settings.rolling;
+    let interval = rolling.interval_seconds;
+    if at < self.state.high
+      && (day(at) < day(self.state.high)
+        || window(at, interval)
+          < window(self.state.high, interval))
+    {
       return Err(Failure::Rotation);
     }
     if self.dirty {
@@ -553,24 +573,39 @@ impl Disk {
     if let Some(index) = self.state.active(dest) {
       let s = &self.state.entries[index];
       if !s.damaged
-        && day(s.opened) == day(at)
         && s.length.saturating_add(bytes)
           <= u64::from(self.settings.segment_mib) * MIB
       {
-        return Ok(index);
+        if s.in_window(at, interval) {
+          return Ok(index);
+        }
+        // Keep the historical daily behaviour with default settings.
+        // Short intervals must not fill the catalog with empty files
+        // or evict a real record merely because a service was idle.
+        if s.length == 0 && rolling != RollingPolicy::default()
+        {
+          if bytes != 0 {
+            self.log.verify(dest.file_name(), s.id, 0)?;
+            self.state.start_empty(index, at)?;
+            self.save()?;
+          }
+          return Ok(index);
+        }
       }
       self.sync(dest)?;
       let s = &mut self.state.entries[index];
       let end = at.max(s.opened);
       s.retain(end, days(self.settings, dest))?;
       s.closed = Some(end);
-      self.prune_due = true;
       self.files.remove(&dest);
       self.save()?;
     }
     self
       .finish_rotation(dest)
       .map_err(|_| Failure::Rotation)?;
+    // A failed rename can be retried on a later tick. Count the
+    // archive once its replacement can actually be opened.
+    self.prune_due = true;
     self.open_new(dest, at).map_err(|_| Failure::Rotation)
   }
 
@@ -628,20 +663,42 @@ impl Disk {
       && self.leases.is_empty()
   }
 
-  fn remove(&mut self, index: usize) -> Result<()> {
-    let s = &mut self.state.entries[index];
-    let name = s.name();
-    self.log.verify(&name, s.id, s.length)?;
-    s.removing = true;
+  // Checkpoint a whole batch before unlinking anything. On restart,
+  // recover() reconciles each intent with its original file identity.
+  fn remove(&mut self, indices: &[usize]) -> Result<()> {
+    if indices.is_empty() {
+      return Ok(());
+    }
+    for &index in indices {
+      let s = &self.state.entries[index];
+      if s.closed.is_none() {
+        return Err(Failure::Invalid);
+      }
+      self.log.verify(&s.name(), s.id, s.length)?;
+    }
+    for &index in indices {
+      self.state.entries[index].removing = true;
+    }
     self.save()?;
-    self.log.verify(
-      &name,
-      self.state.entries[index].id,
-      self.state.entries[index].length,
-    )?;
-    self.log.remove(&name)?;
-    self.state.entries.remove(index);
-    self.save()
+    let mut removed = Vec::with_capacity(indices.len());
+    let result = indices.iter().try_for_each(|&index| {
+      self.state.check_checkpoint(&self.state_dir)?;
+      let s = &self.state.entries[index];
+      let name = s.name();
+      self.log.verify(&name, s.id, s.length)?;
+      self.log.remove(&name)?;
+      removed.push(s.generation);
+      Ok(())
+    });
+    // Both sequences are oldest first. On partial failure only
+    // forget files whose removal was confirmed.
+    let mut removed = removed.into_iter().peekable();
+    self
+      .state
+      .entries
+      .retain(|s| removed.next_if_eq(&s.generation).is_none());
+    self.save()?;
+    result
   }
 
   fn prune(
@@ -652,19 +709,43 @@ impl Disk {
     if !self.can_prune() {
       return Ok(());
     }
-    let mut index = 0;
-    while index < self.state.entries.len() {
-      let s = &self.state.entries[index];
-      if s.closed.is_some() && at >= s.expires {
-        self.remove(index)?;
-      } else {
-        index += 1;
-      }
-    }
+    self.trim_archives(at)?;
     while self.used(false) > self.cap(false) {
       self.evict(health)?;
     }
     Ok(())
+  }
+
+  fn trim_archives(&mut self, at: Timestamp) -> Result<()> {
+    let limit = self.settings.rolling.max_files;
+    let mut kept = BTreeMap::new();
+    let mut remove = Vec::new();
+    // Generation order also distinguishes simultaneous size rolls.
+    for (index, s) in
+      self.state.entries.iter().enumerate().rev()
+    {
+      if s.closed.is_none() {
+        continue;
+      }
+      if at < s.expires {
+        // Don't shorten audit retention or count a closure whose
+        // replacement file has not yet been opened successfully.
+        if limit == 0
+          || s.dest.audit()
+          || !self.files.contains_key(&s.dest)
+        {
+          continue;
+        }
+        let count = kept.entry(s.dest).or_insert(0);
+        if *count < limit {
+          *count += 1;
+          continue;
+        }
+      }
+      remove.push(index);
+    }
+    remove.reverse();
+    self.remove(&remove)
   }
 
   fn evict(&mut self, health: &mut Health) -> Result<()> {
@@ -681,7 +762,7 @@ impl Disk {
       .map(|(i, _)| i)
       .ok_or(Failure::Capacity)?;
     let dest = self.state.entries[index].dest;
-    self.remove(index)?;
+    self.remove(&[index])?;
     let mut status =
       health.status.lock().unwrap_or_else(|e| e.into_inner());
     status.early_removals =
@@ -700,10 +781,16 @@ impl Disk {
   ) -> Result<()> {
     let dest = line.destination();
     let size = line.bytes().len() as u64;
+    let before = self.state.next;
     self.prepare(dest, at, size)?;
     let audit = dest.audit();
+    let rolled = self.state.next != before
+      && !audit
+      && self.settings.rolling.max_files != 0;
     if self.prune_due
-      && self.used(audit).saturating_add(size) > self.cap(audit)
+      && (rolled
+        || self.used(audit).saturating_add(size)
+          > self.cap(audit))
     {
       // Expire eligible generations before considering early
       // operational eviction. A different lane's failure must
@@ -868,9 +955,10 @@ impl Disk {
     stopping: bool,
     health: &mut Health,
   ) -> Result<()> {
+    let mut result = self.collect(health);
+    // A staged write may already have entered the next interval.
     let at = now()?;
     self.clock(at, health);
-    let mut result = self.collect(health);
     for dest in destinations(self.service) {
       let check = self.prepare(dest, at, 0).and_then(|_| {
         if stopping {
@@ -890,9 +978,14 @@ impl Disk {
       }
     }
     if self.prune_due || stopping || self.dirty {
-      self.save()?;
+      if stopping || self.dirty || self.leases.is_empty() {
+        self.save()?;
+      }
       self.prune(at, health)?;
-      self.prune_due = false;
+      // A snapshot postpones deletion, not the next attempt. Retry
+      // after the lease ends even if no further records arrive.
+      self.prune_due =
+        !self.state.incomplete && !self.leases.is_empty();
     }
     self.publish(health);
     result

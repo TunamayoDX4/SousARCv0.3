@@ -34,6 +34,11 @@ impl Path {
       {
         "logging.authority"
       }
+      [group, field, ..]
+        if group == "logging" && field == "rolling" =>
+      {
+        "logging.rolling"
+      }
       [group, ..] if group == "logging" => "logging",
       _ => "images",
     }

@@ -281,6 +281,61 @@ async fn live_writer_and_stopped_writer_feed_the_real_reader() {
 }
 
 #[tokio::test]
+async fn idle_ticks_roll_real_jsonl_and_withdraw_the_old_generation()
+ {
+  let mut layout = Layout::new(Service::Content);
+  layout.settings.rolling = RollingPolicy {
+    interval_seconds: 1,
+    max_files: 1,
+  };
+  let writer = layout.writer();
+  let ctx = writer.logger().root().unwrap();
+  layout.grant(&layout.policy(false, &["application.log"]));
+  let app = layout.published().join("application.log");
+  let job = layout.start();
+  wait_for(&app, |b| b.is_empty()).await;
+  let mut previous = None;
+  for event in [Event::ServiceStart, Event::ServiceStop] {
+    let id = ctx.event(event, Level::Info).emit().unwrap().id();
+    // No further writes, shutdown or manual cleanup to force a roll.
+    let archive = timeout(STOP, async {
+      loop {
+        let paths: Vec<_> = fs::read_dir(&layout.log)
+          .unwrap()
+          .map(|e| e.unwrap().path())
+          .filter(|p| {
+            p.file_name()
+              .unwrap()
+              .to_string_lossy()
+              .starts_with("application.")
+          })
+          .filter(|p| !p.ends_with("application.log"))
+          .collect();
+        if let [path] = &paths[..]
+          && let Ok(bytes) = fs::read(path)
+          && Record::from_line(&bytes)
+            .is_ok_and(|row| row.log_event_id == id)
+        {
+          break path.clone();
+        }
+        sleep(Duration::from_millis(20)).await;
+      }
+    })
+    .await
+    .unwrap();
+    if let Some(old) = previous.replace(archive.clone()) {
+      assert!(!old.exists());
+    }
+    let expected = fs::read(archive).unwrap();
+    wait_for(&app, |b| b == expected).await;
+  }
+  assert_eq!(writer.status().early_removals, 0);
+  assert_eq!(writer.status().lost_lines, 0);
+  layout.revoke(job).await;
+  writer.shutdown(STOP).await.unwrap();
+}
+
+#[tokio::test]
 async fn roles_share_the_view_without_overwriting_or_withdrawing_each_other()
  {
   let authority = Layout::new(Service::Authority);

@@ -70,6 +70,47 @@ fn logging_defaults_and_partial_tables_follow_the_role() {
 }
 
 #[test]
+fn rolling_is_optional_and_local_to_each_service() {
+  for (role, base) in
+    [(Role::Authority, AUTHORITY), (Role::Content, CONTENT)]
+  {
+    let read = |fields: &str| {
+      inspect(
+        role,
+        &format!("{base}\n[logging.rolling]\n{fields}"),
+      )
+      .logging
+    };
+    assert_eq!(read(""), inspect(role, base).logging);
+    let parsed =
+      read("interval_seconds = 3600\nmax_files = 24");
+    assert_eq!(parsed.rolling.interval_seconds, 3600);
+    assert_eq!(parsed.rolling.max_files, 24);
+    assert_eq!(
+      read("max_files = 1").rolling.interval_seconds,
+      86_400
+    );
+    assert_eq!(
+      read("interval_seconds = 1").rolling.max_files,
+      0
+    );
+    let upper = read(
+      "interval_seconds = 4294967295\nmax_files = 4294967295",
+    );
+    assert_eq!(upper.rolling.interval_seconds, u32::MAX);
+    assert_eq!(upper.rolling.max_files, u32::MAX);
+    invalid(
+      role,
+      &format!(
+        "{base}\n[logging.rolling]\ninterval_seconds = 0"
+      ),
+      "logging.rolling.interval_seconds",
+      "秒",
+    );
+  }
+}
+
+#[test]
 fn logging_rejects_unknown_keys_duplicates_and_invalid_ranges()
 {
   for (role, base) in
@@ -96,6 +137,16 @@ fn logging_rejects_unknown_keys_duplicates_and_invalid_ranges()
       "error_days = 3651",
       "application_days = 1.5",
       "audit_days = 9223372036854775807",
+      "rolling = [3600, 1]",
+      "rolling = 'private-value'",
+      "[logging.rolling]\nprivate-key = 'private-value'",
+      "[logging.rolling]\ninterval_seconds = -1",
+      "[logging.rolling]\ninterval_seconds = 1.5",
+      "[logging.rolling]\ninterval_seconds = 4294967296",
+      "[logging.rolling]\nmax_files = 'private-value'",
+      "[logging.rolling]\nmax_files = -1",
+      "[logging.rolling]\nmax_files = 4294967296",
+      "[logging.rolling]\nmax_files = 1\nmax_files = 2",
       "[logging.authority]\nprivate-key = 'private-value'",
       "[logging.authority]\nkey_rotation_days = 0",
       "[logging.authority]\npre_delete_history_days = 4294967295",

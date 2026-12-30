@@ -49,13 +49,17 @@ connection_days = 14
 error_days = 90
 audit_days = 210
 
+[logging.rolling]
+interval_seconds = 86400
+max_files = 0
+
 [logging.authority]
 key_rotation_days = 30
 deleted_lookup_days = 180
 pre_delete_history_days = 30
 ```
 
-Content は `[logging.authority]` を省き、`audit_days` の既定値は 30 日。検査範囲は [runtime.md](../../doc/research/server-logging/spec/runtime.md) に従う。
+Content は `[logging.authority]` を省き、`audit_days` の既定値は 30 日。両役割の `[logging.rolling]` で切替間隔（秒）と運用ログの種類ごとの保持数を設定する。保持数が 0 の場合も保持日数と容量上限は有効。[設定と自動削除の範囲](../../doc/implement/logging.md#rolling)
 
 `layout.log()` は役割別のログ置き場、`layout.log_state()` は管理情報、`layout.log_maintenance()` は保守用の引渡し先。鍵は `layout.log_keys()` が Authority で `Some(PathBuf)`、Content で `None` を返す。管理情報と鍵の配置は既存の `data` から導出する。旧配備で未作成の場合は起動時の配置検査を通す。配備側が専用ディレクトリを用意し、書込側と鍵管理側がそれぞれ所有者・権限・排他を検査する。
 

@@ -229,6 +229,10 @@ async fn invalid_settings_fail_before_tls_or_database() {
       "{CONTENT}\n[logging.authority]\nkey_rotation_days = 30"
     ),
     format!("{CONTENT}\n[logging]\nsegment_mib = 0"),
+    format!(
+      "{CONTENT}\n[logging.rolling]\ninterval_seconds = 0"
+    ),
+    format!("{CONTENT}\n[logging.rolling]\nmax_files = -1"),
     format!("{CONTENT}\n[authority]\nmax_document_bytes = 0"),
     format!("{CONTENT}\n[images]\nmax_upload_bytes = 0"),
     format!(

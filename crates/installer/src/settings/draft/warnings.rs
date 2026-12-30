@@ -135,7 +135,14 @@ fn rejected(
     "connection_days",
     "error_days",
     "audit_days",
+    "rolling",
   ];
+  unknown(
+    doc,
+    &logging.child("rolling"),
+    &["interval_seconds", "max_files"],
+    &mut result,
+  );
   if role == Role::Authority {
     known.push("authority");
     unknown(

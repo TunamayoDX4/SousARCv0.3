@@ -1,7 +1,13 @@
 //! Apply partial TOML tables to the defaults for the receiving service.
-use serde::{Deserialize, Deserializer, de::Error};
+use serde::{
+  Deserialize, Deserializer,
+  de::{
+    Error, MapAccess, Visitor, value::MapAccessDeserializer,
+  },
+};
 use sousarc_log_schema::{
-  AuthorityPolicy, Level, LoggingSettings, Service,
+  AuthorityPolicy, Level, LoggingSettings, RollingPolicy,
+  Service,
 };
 
 #[derive(Default, Deserialize)]
@@ -20,6 +26,34 @@ struct Overrides {
   error_days: Option<u32>,
   audit_days: Option<u32>,
   authority: Option<AuthorityPolicy>,
+  #[serde(deserialize_with = "rolling")]
+  rolling: RollingPolicy,
+}
+
+// A derived struct also accepts a positional array. Deleting
+// archives must require an explicit max_files key.
+fn rolling<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<RollingPolicy, D::Error> {
+  struct Table;
+  impl<'de> Visitor<'de> for Table {
+    type Value = RollingPolicy;
+    fn expecting(
+      &self,
+      f: &mut std::fmt::Formatter<'_>,
+    ) -> std::fmt::Result {
+      f.write_str("logging.rolling table")
+    }
+    fn visit_map<A: MapAccess<'de>>(
+      self,
+      map: A,
+    ) -> Result<Self::Value, A::Error> {
+      RollingPolicy::deserialize(MapAccessDeserializer::new(
+        map,
+      ))
+    }
+  }
+  input.deserialize_map(Table)
 }
 
 pub fn authority_default() -> LoggingSettings {
@@ -73,6 +107,7 @@ fn read<'de, D: Deserializer<'de>>(
       .unwrap_or(defaults.connection_days),
     error_days: table.error_days.unwrap_or(defaults.error_days),
     audit_days: table.audit_days.unwrap_or(defaults.audit_days),
+    rolling: table.rolling,
     authority: table.authority.or(defaults.authority),
   };
   settings.validate(service).map_err(|_| {
@@ -80,6 +115,10 @@ fn read<'de, D: Deserializer<'de>>(
       && settings.authority.is_some()
     {
       D::Error::custom("invalid setting logging.authority")
+    } else if settings.rolling.interval_seconds == 0 {
+      D::Error::custom(
+        "invalid setting logging.rolling.interval_seconds",
+      )
     } else {
       D::Error::custom("invalid setting logging")
     }

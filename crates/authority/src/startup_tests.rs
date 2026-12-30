@@ -137,6 +137,16 @@ async fn invalid_logging_precedes_service_and_maintenance_storage()
     settings("", FJALL, "")
   ));
   assert_failure(&config, "logging", "合計以上").await;
+  let config = TestConfig::from_toml(&format!(
+    "{}\n[logging.rolling]\ninterval_seconds = 0",
+    settings("", FJALL, "")
+  ));
+  assert_failure(
+    &config,
+    "logging.rolling.interval_seconds",
+    "秒",
+  )
+  .await;
 }
 
 #[tokio::test]

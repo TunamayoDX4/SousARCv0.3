@@ -1196,7 +1196,7 @@ fn logging_defaults_are_role_local_and_legacy_files_keep_their_bytes()
         .iter()
         .filter(|f| f.key.starts_with("logging."))
         .count(),
-      if tab == a { 15 } else { 12 }
+      if tab == a { 17 } else { 14 }
     );
   }
   assert!(
@@ -1215,6 +1215,17 @@ fn logging_defaults_are_role_local_and_legacy_files_keep_their_bytes()
   );
   assert!(draft.set(a, "logging.level", "trace").is_err());
   assert!(draft.set(c, "logging.slow_db_ms", "0").is_err());
+  assert!(
+    draft
+      .set(a, "logging.rolling.interval_seconds", "0")
+      .is_err()
+  );
+  assert!(
+    draft.set(c, "logging.rolling.max_files", "-1").is_err()
+  );
+  draft.set(a, "logging.rolling.interval_seconds", "3600")?;
+  draft.set(a, "logging.rolling.max_files", "24")?;
+  draft.set(c, "logging.rolling.max_files", "7")?;
   draft.set(a, "logging.audit_days", "209")?;
   assert!(
     crate::settings::operations::validate(
@@ -1237,6 +1248,22 @@ fn logging_defaults_are_role_local_and_legacy_files_keep_their_bytes()
   draft.set(c, "logging.operational_cap_mib", "4096")?;
   let review = draft.review()?;
   crate::settings::operations::validate(&review.files)?;
+  assert!(review.deletions.is_empty());
+  for (file, interval, count) in [
+    (&review.files[0], 3600, 24),
+    (&review.files[1], 86400, 7),
+  ] {
+    let parsed = sousarc_config::validate(
+      file.source.role,
+      &file.source.path,
+      &file.text,
+    )?;
+    assert_eq!(
+      parsed.logging.rolling.interval_seconds,
+      interval
+    );
+    assert_eq!(parsed.logging.rolling.max_files, count);
+  }
   let authority = &review.files[0].text;
   let content = &review.files[1].text;
   assert!(
@@ -1255,11 +1282,13 @@ fn logging_unknown_keys_require_consent_without_repeating_the_key()
   let mut doc: DocumentMut = template(Role::Content).parse()?;
   Path::new("logging.PrivateValue")
     .set(&mut doc, Some(Value::from("SecretValue")));
+  Path::new("logging.rolling.PrivateValue")
+    .set(&mut doc, Some(Value::from("SecretValue")));
   Path::new("logging.authority.key_rotation_days")
     .set(&mut doc, Some(Value::from(2)));
   let draft = existing(Role::Content, doc.to_string());
   let review = draft.review()?;
-  assert_eq!(review.deletions.len(), 2);
+  assert_eq!(review.deletions.len(), 3);
   for line in draft.warnings().iter().chain(&review.deletions) {
     assert!(
       line.contains("logging")
