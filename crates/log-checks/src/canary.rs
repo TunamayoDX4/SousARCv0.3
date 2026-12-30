@@ -102,6 +102,11 @@ pub struct Secrets {
 }
 
 impl Secrets {
+  /// 以前の起動時に投入した値の断片や変換後の表現も継続して検査する。
+  pub fn extend(&mut self, other: &Self) {
+    self.patterns.extend(other.patterns.iter().cloned());
+  }
+
   pub fn add(
     &mut self,
     value: impl AsRef<[u8]>,

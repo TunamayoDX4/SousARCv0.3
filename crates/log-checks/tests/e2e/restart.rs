@@ -1,4 +1,4 @@
-//! Exit without destructors at the edges of the actual Fjall commits.
+//! Exit without destructors at the edges of real Fjall and PostgreSQL commits.
 //! The only intercepted transactions are the synthetic account creation
 //! and removal of its pending delivery. Initial key setup is complete.
 use super::*;
@@ -80,11 +80,16 @@ fn halt() -> ! {
   std::process::exit(EXIT)
 }
 
-async fn child(root: &Path, point: Point, input: &Canaries) {
+async fn child(
+  root: &Path,
+  point: Point,
+  input: &Canaries,
+  backend: Driver,
+) {
   let paths = Paths::new(root, AUTH);
   let writer = paths.writer();
   let logger = writer.logger();
-  let opened = open_store(&paths, &logger, Driver::Fjall).await;
+  let opened = open_store(&paths, &logger, backend).await;
   let stop = Arc::new(Halt {
     store: opened.store.clone(),
     point,
@@ -97,7 +102,11 @@ async fn child(root: &Path, point: Point, input: &Canaries) {
   )
   .await
   .unwrap();
-  assert_eq!(audit.deliver_once().await.unwrap().delivered, 1);
+  // Only the first start creates a key and reserves its rotation.
+  assert_eq!(
+    audit.deliver_once().await.unwrap().delivered,
+    usize::from(point == Point::BeforeCommit)
+  );
   stop.armed.store(true, Ordering::Release);
   let ctx = logger.root().unwrap();
   let change = Change::Register(
@@ -120,11 +129,18 @@ async fn child(root: &Path, point: Point, input: &Canaries) {
   panic!("child missed the requested transaction boundary")
 }
 
-async fn verify(root: &Path, point: Point, input: &Canaries) {
+async fn verify(
+  root: &Path,
+  point: Point,
+  input: &Canaries,
+  backend: Driver,
+  previous: &mut Vec<Record>,
+  secrets: &Secrets,
+) {
   let paths = Paths::new(root, AUTH);
   let writer = paths.writer();
   let logger = writer.logger();
-  let opened = open_store(&paths, &logger, Driver::Fjall).await;
+  let opened = open_store(&paths, &logger, backend).await;
   let applied = point != Point::BeforeCommit;
   let (key, data) =
     business(input, "restart").writes.pop().unwrap();
@@ -157,18 +173,30 @@ async fn verify(root: &Path, point: Point, input: &Canaries) {
   assert_eq!(audit.deliver_once().await.unwrap().delivered, 0);
   drop(audit);
   close(opened, writer).await;
-  let captured = paths.capture(input.secrets());
-  let all = paths.records(&captured, input.secrets());
-  let facts: Vec<_> = all
-    .iter()
+  let captured = paths.capture(secrets);
+  let all = paths.records(&captured, secrets);
+  let rows: Vec<_> = all
+    .into_iter()
     .filter(|r| r.operation == Some(Operation::AccountCreate))
     .collect();
+  assert!(rows.starts_with(previous));
+  let facts = &rows[previous.len()..];
   assert_eq!(
     facts.len(),
     usize::from(applied)
       + usize::from(point == Point::BeforeAck)
   );
   assert!(facts.windows(2).all(|pair| pair[0] == pair[1]));
+  let unique = |events: &[Record]| {
+    events
+      .iter()
+      .map(|row| row.log_event_id)
+      .collect::<std::collections::BTreeSet<_>>()
+      .len()
+  };
+  let distinct = unique(&rows);
+  assert_eq!(distinct, unique(previous) + usize::from(applied));
+  *previous = rows;
   let mut view = reader(
     root,
     &[AUTH],
@@ -180,41 +208,74 @@ async fn verify(root: &Path, point: Point, input: &Canaries) {
   let progress = view.scan().unwrap();
   assert_eq!(
     (progress.matches, progress.issue_count),
-    (usize::from(applied), 0)
+    (distinct, 0)
   );
 }
 
 #[tokio::test]
 async fn durable_restart() {
+  restarts(
+    Driver::Fjall,
+    "audit_e2e::restart::durable_restart",
+  )
+  .await;
+}
+
+#[tokio::test]
+#[ignore = "requires an isolated empty PostgreSQL test database"]
+async fn postgres_durable_restart() {
+  restarts(
+    Driver::Postgresql,
+    "audit_e2e::restart::postgres_durable_restart",
+  )
+  .await;
+}
+
+// Use the same DB, files, and keys across all four restarts. Each
+// transaction has a distinct account so earlier failures stay visible.
+async fn restarts(backend: Driver, test: &str) {
   let points = [
     Point::BeforeCommit,
     Point::AfterCommit,
     Point::BeforeAck,
     Point::AfterAck,
   ];
-  let input = Canaries::new(75);
+  let canary = |index: usize| Canaries::new(75 + index as u64);
   if let Some(root) = std::env::var_os(CHILD) {
     let index: usize =
       std::env::var(POINT).unwrap().parse().unwrap();
-    child(Path::new(&root), points[index], &input).await;
+    child(
+      Path::new(&root),
+      points[index],
+      &canary(index),
+      backend,
+    )
+    .await;
     return;
   }
+  let root = tempfile::tempdir().unwrap();
+  let mut previous = Vec::new();
+  let mut secrets = Secrets::default();
   for (index, point) in points.into_iter().enumerate() {
-    let root = tempfile::tempdir().unwrap();
+    let input = canary(index);
+    secrets.extend(input.secrets());
     let mut cmd =
       Command::new(std::env::current_exe().unwrap());
     cmd
-      .args([
-        "--exact",
-        "audit_e2e::restart::durable_restart",
-        "--quiet",
-      ])
+      .args(["--exact", test, "--include-ignored", "--quiet"])
       .env_clear()
       .env(CHILD, root.path())
       .env(POINT, index.to_string())
       .env("RUST_LOG", "trace")
       .env("RUST_BACKTRACE", "full")
       .env("RUST_LIB_BACKTRACE", "1");
+    if backend == Driver::Postgresql {
+      let key = "SOUSARC_TEST_POSTGRES_URL";
+      let url = std::env::var(key)
+        .expect("dedicated empty test database required");
+      secrets.add(&url).unwrap();
+      cmd.env(key, url);
+    }
     let (status, captured) = capture_command(
       &mut cmd,
       Duration::from_secs(15),
@@ -222,10 +283,18 @@ async fn durable_restart() {
     )
     .unwrap();
     captured
-      .check(&["stdout", "stderr"], input.secrets(), &[])
+      .check(&["stdout", "stderr"], &secrets, &[])
       .unwrap();
     assert_eq!(status, EXIT);
     captured.exact("stderr", b"").unwrap();
-    verify(root.path(), point, &input).await;
+    verify(
+      root.path(),
+      point,
+      &input,
+      backend,
+      &mut previous,
+      &secrets,
+    )
+    .await;
   }
 }
