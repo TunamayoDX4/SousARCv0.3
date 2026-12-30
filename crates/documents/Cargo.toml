@@ -27,7 +27,6 @@ sousarc-search = { path = "../search" }
 sousarc-ssdf = { path = "../ssdf" }
 sousarc-store.workspace = true
 tokio.workspace = true
-tracing = "0.1"
 url = "2"
 uuid.workspace = true
 
