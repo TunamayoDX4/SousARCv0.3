@@ -437,18 +437,17 @@ fn cross_check(
 ) {
   super::check_public_url(report, configs);
   let content = configs.get(&Role::Content);
-  // The validated HTTPS origin has a host and a default port. A zero
-  // destination port is invalid even without a local authority.
+  // Configuration validation already rejects a zero destination port,
+  // including when no local authority is installed.
   let target = content.and_then(|c| {
     let url = c.authority_url.as_ref()?;
     let port = url.port_or_known_default()?;
-    if port == 0 {
-      report.fail("content.authority_url の接続先ポートに 0 は指定できません。ポートを省略するか、1〜65535 を指定してください。");
-      return None;
-    }
     // URL serialization brackets IPv6 addresses. A TLS server name uses
     // the literal itself, just like our listener comparison.
-    let host = url.host_str()?.trim_start_matches('[').trim_end_matches(']');
+    let host = url
+      .host_str()?
+      .trim_start_matches('[')
+      .trim_end_matches(']');
     Some((host, port))
   });
   let (Some(a), Some(c)) =
@@ -725,8 +724,7 @@ mod tests {
   }
 
   #[test]
-  fn rejects_zero_destination_even_without_a_fixed_listener()
-  -> Result<()> {
+  fn rejects_zero_destination_even_without_a_fixed_listener() {
     for (listen, target) in [
       (Some("127.0.0.1:0"), "localhost:0"),
       (Some("127.0.0.1:9443"), "127.0.0.1:0"),
@@ -734,18 +732,16 @@ mod tests {
       (Some("192.0.2.1:0"), "192.0.2.1:0"),
       (None, "relay.example.test:0"),
     ] {
-      let report =
-        connections(listen, target, "127.0.0.1:8443")?;
-      assert_eq!(report.failures, 1, "{listen:?} {target}");
-      let error =
-        connection_line(&report, "content.authority_url");
+      let error = connections(listen, target, "127.0.0.1:8443")
+        .err()
+        .expect("port zero must fail configuration validation")
+        .to_string();
       assert!(
-        error.starts_with("失敗")
+        error.contains("content.authority_url")
           && error.contains("ポートに 0")
       );
       assert!(!error.contains("relay.example.test"));
     }
-    Ok(())
   }
 
   #[test]

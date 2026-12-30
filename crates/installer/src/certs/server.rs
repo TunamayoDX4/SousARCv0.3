@@ -69,22 +69,11 @@ impl<'a> Host<'a> {
 
     // This value becomes part of an OpenSSL extension file. Accept
     // only DNS labels, including ASCII IDNs normalized by the URL parser.
-    let name = host.strip_suffix('.').unwrap_or(host);
     ensure!(
-      name.len() <= 253
-        && name.split('.').all(|label| {
-          (1..=63).contains(&label.len())
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-              .bytes()
-              .all(|b| b.is_ascii_alphanumeric() || b == b'-')
-        })
-        && name.rsplit('.').next().is_some_and(|last| {
-          last.bytes().any(|b| !b.is_ascii_digit())
-        }),
+      sousarc_config::valid_dns_name(host),
       "content.authority_url のホストには DNS 名または IP アドレスが必要です。"
     );
+    let name = host.strip_suffix('.').unwrap_or(host);
     Ok(Self {
       name,
       san: format!("DNS:{name}"),

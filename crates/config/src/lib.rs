@@ -62,7 +62,7 @@ pub use images::{
   IMAGE_REQUEST_OVERHEAD, ImageConfig, StorageConfig,
   default_max_upload_bytes, image_request_limit,
 };
-pub use public_url::PublicUrl;
+pub use public_url::{PublicUrl, valid_dns_name};
 pub use server::{
   Authority, AuthorityFile, ContentFile, Storage,
   authority_origin, database_failure, image_failure, validate,

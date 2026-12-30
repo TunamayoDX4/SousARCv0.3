@@ -93,6 +93,62 @@ fn public_urls_keep_the_origin_and_internal_destination_separate()
 }
 
 #[test]
+fn public_hosts_and_rp_ids_require_valid_dns_labels() {
+  let long = "a".repeat(64);
+  let too_long = format!("{}example.test", "abc.".repeat(61));
+  for host in [
+    "a..example.test",
+    "*.example.test",
+    "_app.example.test",
+    "-app.example.test",
+    "app-.example.test",
+    ".example.test",
+    &format!("{long}.example.test"),
+    &too_long,
+  ] {
+    let config = AUTHORITY
+      .replace(
+        "https://localhost:8443",
+        &format!("https://{host}"),
+      )
+      .replace("\"localhost\"", "\"example.test\"");
+    invalid(
+      Role::Authority,
+      &config,
+      "auth.public_origin",
+      "正規形式",
+    );
+    let public =
+      format!("https://{host}/apps/Arc-1.2_~/sousarcv3");
+    invalid(
+      Role::Content,
+      &format!("{CONTENT}public_url = {public:?}"),
+      "content.public_url",
+      "公開 URL",
+    );
+  }
+  for rp in ["-bad", "app..test", "Example.test", &long] {
+    invalid(
+      Role::Authority,
+      &AUTHORITY.replace("\"localhost\"", &format!("{rp:?}")),
+      "auth.rp_id",
+      "RP ID の形式",
+    );
+  }
+  let host = format!("{}.example.test", "a".repeat(63));
+  let config = AUTHORITY
+    .replace(
+      "https://localhost:8443",
+      &format!("https://{host}"),
+    )
+    .replace("\"localhost\"", "\"example.test\"");
+  let a = inspect(Role::Authority, &config).public_url.unwrap();
+  let c =
+    PublicUrl::parse(&format!("https://{host}:443/")).unwrap();
+  assert!(a.matches_content(Some(&c)));
+}
+
+#[test]
 fn malformed_public_mounts_are_rejected_before_normalization() {
   for path in [
     "//",
@@ -531,8 +587,23 @@ fn authority_rejects_invalid_auth_and_legacy_storage() {
 #[test]
 fn content_rejects_invalid_upstream_and_obsolete_settings() {
   for origin in [
+    "https://localhost/",
+    "https://127.0.0.1:9443",
+    "https://[::1]:9443/",
+  ] {
+    inspect(
+      Role::Content,
+      &CONTENT.replace("https://localhost:9443", origin),
+    );
+  }
+  for origin in [
     "http://localhost",
     "https://localhost/path",
+    "https://localhost/apps/..",
+    "https://localhost/%2E",
+    "https://localhost:0",
+    "https://localhost:",
+    "https://@localhost",
     "https://private-value:private-secret@localhost",
     "https://localhost?private-value",
     "https://localhost#private-value",

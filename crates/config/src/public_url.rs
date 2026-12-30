@@ -2,6 +2,44 @@ use sousarc_model::valid_public_path;
 use sousarc_startup::StartupError;
 use url::Url;
 
+/// Check an ASCII DNS host (after URL normalization for international names).
+/// The installer uses the same label limits for certificate names.
+pub fn valid_dns_name(host: &str) -> bool {
+  let name = host.strip_suffix('.').unwrap_or(host);
+  name.len() <= 253
+    && name.split('.').all(|label| {
+      (1..=63).contains(&label.len())
+        && !label.starts_with('-')
+        && !label.ends_with('-')
+        && label
+          .bytes()
+          .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    })
+    && name.rsplit('.').next().is_some_and(|last| {
+      last.bytes().any(|b| !b.is_ascii_digit())
+    })
+}
+
+// Keep the original path until its caller has checked it. Parsing the
+// entire URL first would erase dot segments and empty user information.
+pub(crate) fn https_endpoint(raw: &str) -> Option<(Url, &str)> {
+  let (scheme, rest) = raw.split_once("://")?;
+  let (host, path) =
+    rest.split_at(rest.find('/').unwrap_or(rest.len()));
+  if !scheme.eq_ignore_ascii_case("https")
+    || host.is_empty()
+    || host.ends_with(':')
+    || host.contains(['@', '?', '#', '%', '\\'])
+    || host
+      .chars()
+      .any(|ch| ch.is_control() || ch.is_whitespace())
+  {
+    return None;
+  }
+  let origin = Url::parse(&format!("https://{host}")).ok()?;
+  Some((origin, path))
+}
+
 /// Browser-visible HTTPS endpoint. Keep the origin separate for
 /// WebAuthn, signatures and request-origin checks.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,27 +65,13 @@ impl PublicUrl {
       ).with_setting("content.public_url")
     };
 
-    // Do not let URL preprocessing turn a malformed mount into another
-    // service's path, or silently erase an empty user-info component.
-    let (scheme, rest) =
-      raw.split_once("://").ok_or_else(invalid)?;
-    let boundary = rest.find('/').unwrap_or(rest.len());
-    let (host, path) = rest.split_at(boundary);
+    let (origin, path) =
+      https_endpoint(raw).ok_or_else(invalid)?;
     let path = path.strip_suffix('/').unwrap_or(path);
-    if !scheme.eq_ignore_ascii_case("https")
-      || host.is_empty()
-      || host.ends_with(':')
-      || host.contains(['@', '?', '#', '%', '\\'])
-      || host
-        .chars()
-        .any(|ch| ch.is_control() || ch.is_whitespace())
+    if !origin.domain().is_some_and(valid_dns_name)
+      || origin.port() == Some(0)
       || (!path.is_empty() && !valid_public_path(path))
     {
-      return Err(invalid());
-    }
-    let origin = Url::parse(&format!("https://{host}"))
-      .map_err(|_| invalid())?;
-    if origin.domain().is_none() || origin.port() == Some(0) {
       return Err(invalid());
     }
     Ok(Self::new(origin, path))
