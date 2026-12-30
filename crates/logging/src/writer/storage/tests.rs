@@ -5,6 +5,18 @@ use crate::{Category, Event, Logger, Operation, Outcome};
 use std::{fs, io, os::unix::fs::PermissionsExt};
 use tempfile::TempDir;
 
+#[test]
+fn only_large_audit_snapshots_receive_a_larger_bounded_lease() {
+  let seconds =
+    |bytes| crate::writer::snapshot_limit(bytes).as_secs();
+  assert_eq!(seconds(None), 30);
+  assert_eq!(seconds(Some(0)), 30);
+  assert_eq!(seconds(Some(30 * 64 * MIB)), 30);
+  assert_eq!(seconds(Some(30 * 64 * MIB + 1)), 31);
+  assert_eq!(seconds(Some(4096 * MIB)), 64);
+  assert_eq!(seconds(Some(u64::MAX)), 180);
+}
+
 fn paths() -> TempDir {
   let root = tempfile::tempdir().unwrap();
   for name in ["log", "data"] {

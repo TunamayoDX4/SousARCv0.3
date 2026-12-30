@@ -57,7 +57,8 @@
 //! 本人照会は予約を先に取得し、次に `handle.audit_snapshot().await`
 //! で監査原本を取得する。管理側の全列照合は `handle.snapshot()`。
 //! 各区画は `generation` 順の読取専用 FD と取得時の終端を持つ。
-//! 保留は最長30秒。開示前に `snapshot.check()`、権限、論理期限を
+//! 全列の保留は30秒。監査専用は容量に応じて30〜180秒。
+//! 開示前に `snapshot.check()`、権限、論理期限を
 //! 再検査する。閲覧用の複写には許可された項目だけを渡す。
 
 use crate::{
@@ -90,6 +91,16 @@ mod maintenance;
 mod queue;
 #[cfg(any(target_os = "linux", target_os = "macos", windows))]
 mod storage;
+
+/// Keep the standard short hold for general snapshots and small
+/// archives. A local audit lookup validates the entire archive twice.
+/// This bounds the physical hold only, never the right to disclose.
+pub(crate) fn snapshot_limit(
+  audit_bytes: Option<u64>,
+) -> Duration {
+  let seconds = audit_bytes.unwrap_or(0).div_ceil(64 << 20);
+  Duration::from_secs(seconds.clamp(30, 180))
+}
 
 #[derive(
   Clone,

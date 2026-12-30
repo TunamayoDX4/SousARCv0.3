@@ -190,11 +190,21 @@ impl Search {
     Ok(())
   }
 
-  pub(super) fn verify(&self, row: &Record) -> Result<()> {
-    if self
-      .seen
-      .get(&row.log_event_id)
-      .is_some_and(|previous| previous != row)
+  // Only used on the second, digest-checked pass. Every line,
+  // including non-matches, was fully validated on the first.
+  pub(super) fn verify_copy(
+    &self,
+    file: &'static str,
+    line: &[u8],
+  ) -> Result<()> {
+    #[derive(serde::Deserialize)]
+    struct IdentityOnly {
+      log_event_id: LogEventId,
+    }
+    let id: IdentityOnly = serde_json::from_slice(line)
+      .map_err(|_| Code::AuditIntegrity)?;
+    if let Some(previous) = self.seen.get(&id.log_event_id)
+      && previous != &original(file, line)?
     {
       return Err(Code::AuditIntegrity);
     }
@@ -215,6 +225,55 @@ impl Search {
     rows.sort_by_key(|row| (row.timestamp, row.log_event_id));
     rows
   }
+}
+
+#[test]
+fn recheck_uses_the_top_level_id_after_a_nested_ref() {
+  let at = Timestamp::now().unwrap();
+  let mut row = Record::new(
+    at,
+    Service::Authority,
+    Level::Info,
+    Event::SecurityOperation,
+    "1".repeat(32).parse().unwrap(),
+    "2".repeat(32).parse().unwrap(),
+    "3".repeat(16).parse().unwrap(),
+  );
+  row.operation = Some(Operation::LoginFinish);
+  row.outcome = Some(Outcome::Success);
+  let search = Search {
+    selection: Selection {
+      from: at,
+      to: at,
+      actors: HashMap::new(),
+      operations: HashSet::new(),
+    },
+    seen: HashMap::from([(row.log_event_id, row.clone())]),
+    bytes: 0,
+  };
+  let file = row.file_name();
+  let canonical = row.to_line().unwrap();
+  search.verify_copy(file, &canonical).unwrap();
+  // The first pass accepts reordered keys and JSON escapes. A
+  // conflicting copy cannot hide its own ID behind a link's ID.
+  let mut encoded = String::from_utf8(canonical)
+    .unwrap()
+    .replace("log_event_id", "log_event_\\u0069d");
+  let link = Link {
+    relation: Relation::RelatedTo,
+    log_event_id: "4".repeat(32).parse().unwrap(),
+  };
+  let refs = serde_json::to_string(&[link]).unwrap();
+  encoded.insert_str(1, &format!("\"refs\":{refs},"));
+  let line = encoded.as_bytes();
+  assert_eq!(
+    original(file, line).unwrap().log_event_id,
+    row.log_event_id
+  );
+  assert_eq!(
+    search.verify_copy(file, line),
+    Err(Code::AuditIntegrity)
+  );
 }
 
 impl AuditHandle {
@@ -503,7 +562,7 @@ impl AuditHandle {
             }
           };
         let source = time::timeout(
-          std::time::Duration::from_secs(30),
+          archive.search_limit(),
           self.search(request, auth, archive, &state),
         )
         .await

@@ -24,7 +24,6 @@ use catalog::{State, day, days};
 
 const MIB: u64 = 1024 * 1024;
 const TICK: Duration = Duration::from_secs(1);
-const LEASE: Duration = Duration::from_secs(30);
 
 trait Output: Write {
   fn sync(&self) -> std::io::Result<()>;
@@ -824,7 +823,9 @@ impl Disk {
     if self.state.incomplete || self.dirty {
       return Err(Failure::Invalid);
     }
-    let lease = Arc::new(Instant::now() + LEASE);
+    let limit =
+      super::snapshot_limit(audit.then(|| self.used(true)));
+    let lease = Arc::new(Instant::now() + limit);
     let mut segments = Vec::new();
     for s in &self.state.entries {
       if audit && !s.dest.audit() {

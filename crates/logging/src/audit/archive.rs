@@ -15,6 +15,15 @@ pub(super) enum Source<'a> {
 }
 
 impl Source<'_> {
+  pub(super) fn search_limit(self) -> std::time::Duration {
+    crate::writer::snapshot_limit(match self {
+      Self::Local(local) => {
+        Some(local.writer.status().audit_bytes)
+      }
+      Self::Custom(_) => None,
+    })
+  }
+
   pub(super) fn check_lease(self) -> Result<()> {
     match self {
       Self::Local(local) => local.check_lease(),
@@ -155,7 +164,7 @@ impl AuditHandle {
 fn scan(
   snapshot: &mut Snapshot,
   cancelled: impl Fn() -> bool,
-  mut visit: impl FnMut(Record, usize) -> Result<()>,
+  mut visit: impl FnMut(&'static str, &[u8]) -> Result<()>,
 ) -> Result<blake3::Hash> {
   let mut digest = blake3::Hasher::new();
   let mut line = Vec::new();
@@ -178,9 +187,8 @@ fn scan(
       if len > MAX_LINE || line.last() != Some(&b'\n') {
         return Err(Code::AuditIntegrity);
       }
-      let row = original(file, &line)?;
       digest.update(&line);
-      visit(row, len)?;
+      visit(file, &line)?;
     }
     if input.get_ref().position() != input.get_ref().end() {
       return Err(Code::AuditIntegrity);
@@ -213,14 +221,16 @@ impl LocalArchive {
         let first = scan(
           &mut snapshot,
           || tx.is_closed(),
-          |row, bytes| search.candidate(row, bytes),
+          |file, line| {
+            search.candidate(original(file, line)?, line.len())
+          },
         )?;
         // A conflicting copy may precede the matching one, or
         // differ only in a field that would exclude it.
         let second = scan(
           &mut snapshot,
           || tx.is_closed(),
-          |row, _| search.verify(&row),
+          |file, line| search.verify_copy(file, line),
         )?;
         if first != second {
           return Err(Code::AuditIntegrity);
