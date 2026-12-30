@@ -1,7 +1,8 @@
 #![cfg(all(target_os = "linux", feature = "log-view"))]
 
 use sousarc_log_reader::{
-  MAX_EVENTS, Mode, Permission, Query, Reader, Stop,
+  Error, Limits, MAX_EVENTS, Manifest, Mode, Permission, Query,
+  Reader, Stop,
 };
 use sousarc_logging::{
   writer::{Writer, transfer::serve_view},
@@ -236,7 +237,7 @@ async fn live_writer_and_stopped_writer_feed_the_real_reader() {
     );
     assert_eq!(
       fs::read_dir(layout.published()).unwrap().count(),
-      2
+      3
     );
     let permit = Permission::open(&layout.view).unwrap();
     let mut reader = Reader::open(
@@ -314,7 +315,36 @@ async fn roles_share_the_view_without_overwriting_or_withdrawing_each_other()
       layout.service
     );
   }
+  let permit = Permission::open(&authority.view).unwrap();
+  let mut reader = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Follow,
+  )
+  .unwrap();
+  assert_eq!(reader.scan().unwrap().matches, 2);
+  let id = reader
+    .page(0, 2)
+    .unwrap()
+    .rows
+    .iter()
+    .find(|e| e.record.service == Service::Authority)
+    .unwrap()
+    .record
+    .log_event_id;
+  reader.select(id).unwrap();
+  append(&content, &example(2));
+  wait_for(&content.published().join("application.log"), |b| {
+    b.iter().filter(|&&v| v == b'\n').count() == 2
+  })
+  .await;
+  assert_eq!(reader.poll().unwrap().matches, 3);
+  assert_eq!(
+    reader.selected().unwrap().record.log_event_id,
+    id
+  );
   fs::remove_file(authority.view.join("grant.json")).unwrap();
+  assert!(matches!(reader.page(0, 1), Err(Error::Revoked)));
   for job in [a, c] {
     assert_eq!(
       timeout(STOP, job).await.unwrap().unwrap(),
@@ -748,12 +778,14 @@ async fn never_replaces_existing_or_foreign_files_and_withdraws_on_catalog_loss(
 #[tokio::test]
 async fn retention_withdraws_expired_rows_and_republishes_survivors()
  {
-  let layout = Layout::new(Service::Content);
+  let mut layout = Layout::new(Service::Content);
+  layout.settings.application_days = 1;
   layout.writer().shutdown(STOP).await.unwrap();
   let mut expiring = example(2);
   let mut remaining = example(9);
   expiring.refs = None;
-  remaining.refs = None;
+  remaining.refs.as_mut().unwrap()[0].log_event_id =
+    expiring.log_event_id;
   expiring.timestamp = Timestamp::from_millis(
     remaining.timestamp.millis()
       - i64::from(layout.settings.application_days)
@@ -766,12 +798,175 @@ async fn retention_withdraws_expired_rows_and_republishes_survivors()
   layout.grant(&layout.policy(false, &["application.log"]));
   let job = layout.start();
   let path = layout.published().join("application.log");
+  let both = [
+    expiring.to_line().unwrap(),
+    remaining.to_line().unwrap(),
+  ]
+  .concat();
+  remaining.refs = None;
   let expected = remaining.to_line().unwrap();
-  let both =
-    [expiring.to_line().unwrap(), expected.clone()].concat();
   wait_for(&path, |b| b == both).await;
+  let permit = Permission::open(&layout.view).unwrap();
+  let mut reader = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Snapshot,
+  )
+  .unwrap();
+  assert_eq!(reader.scan().unwrap().matches, 2);
+  reader.select(expiring.log_event_id).unwrap();
+  let permit = Permission::open(&layout.view).unwrap();
+  let mut related = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Follow,
+  )
+  .unwrap();
+  related.scan().unwrap();
+  related.select(expiring.log_event_id).unwrap();
+  related.visit(remaining.log_event_id).unwrap();
+  let old = reader.publication();
   wait_for(&path, |b| b == expected).await;
+  assert!(!old.current());
+  assert_eq!(related.poll().unwrap().matches, 1);
+  assert_eq!(
+    related.selected().unwrap().record.log_event_id,
+    remaining.log_event_id
+  );
+  assert_eq!(related.back(), Err(Error::Absent));
+  assert!(
+    related
+      .references(remaining.log_event_id)
+      .unwrap()
+      .is_empty()
+  );
+  assert!(matches!(reader.selected(), Err(Error::Absent)));
+  let page = reader.page(0, 2).unwrap();
+  assert_eq!((page.total, page.selected), (1, None));
+  assert_eq!(
+    page.rows[0].record.log_event_id,
+    remaining.log_event_id
+  );
+  assert!(reader.progress().unwrap().selection_lost);
+  assert!(matches!(
+    reader.references(expiring.log_event_id),
+    Err(Error::Absent)
+  ));
+  assert!(matches!(
+    reader.walk(expiring.log_event_id),
+    Err(Error::Absent)
+  ));
+  assert!(
+    reader
+      .trace(expiring.trace_id)
+      .unwrap()
+      .iter()
+      .all(|s| s.event != expiring.log_event_id)
+  );
   layout.revoke(job).await;
+}
+
+#[tokio::test]
+async fn atomic_append_keeps_the_cursor_selection_and_reference_history()
+ {
+  let layout = Layout::new(Service::Content);
+  layout.writer().shutdown(STOP).await.unwrap();
+  let source = example(2);
+  let target = example(0);
+  append(&layout, &source);
+  append(&layout, &target);
+  layout.grant(
+    &layout.policy(
+      false,
+      &["application.log", "conn_authority.log"],
+    ),
+  );
+  let job = layout.start();
+  let path = layout.published().join("application.log");
+  let initial = wait_for(&path, |b| !b.is_empty()).await;
+  let permit = Permission::open(&layout.view).unwrap();
+  let mut reader = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Follow,
+  )
+  .unwrap()
+  .with_limits(Limits {
+    lines: 2,
+    ..Limits::default()
+  })
+  .unwrap();
+  assert_eq!(reader.scan().unwrap().matches, 2);
+  reader.select(source.log_event_id).unwrap();
+  reader.visit(target.log_event_id).unwrap();
+  let previous = reader.publication();
+  for i in 1..=3 {
+    let mut row = source.clone();
+    row.log_event_id = format!("{i:032x}").parse().unwrap();
+    append(&layout, &row);
+    wait_for(&path, |b| {
+      b.len()
+        == initial.len() + i * row.to_line().unwrap().len()
+    })
+    .await;
+  }
+  assert!(previous.current());
+  let progress = reader.poll().unwrap();
+  assert_eq!((progress.lines, progress.stop), (4, Stop::Lines));
+  assert_eq!(
+    reader.selected().unwrap().record.log_event_id,
+    target.log_event_id
+  );
+  assert_eq!(reader.history().unwrap(), [source.log_event_id]);
+  assert_eq!(reader.resume().unwrap().matches, 5);
+  reader.back().unwrap();
+  assert_eq!(
+    reader.selected().unwrap().record.log_event_id,
+    source.log_event_id
+  );
+  layout.revoke(job).await;
+}
+
+#[tokio::test]
+async fn missing_manifest_or_foreign_file_invalidates_the_managed_copy()
+ {
+  for name in [Manifest::NAME, "application.log"] {
+    let layout = Layout::new(Service::Content);
+    layout.writer().shutdown(STOP).await.unwrap();
+    append(&layout, &example(2));
+    layout.grant(&layout.policy(false, &["application.log"]));
+    let job = layout.start();
+    let path = layout.published().join(name);
+    let bytes = wait_for(&path, |b| !b.is_empty()).await;
+    let permit = Permission::open(&layout.view).unwrap();
+    let mut reader = Reader::open(
+      move || permit.current(),
+      Query::default(),
+      Mode::Follow,
+    )
+    .unwrap();
+    assert_eq!(reader.scan().unwrap().matches, 1);
+    let old = reader.publication();
+    if name == Manifest::NAME {
+      fs::remove_file(&path).unwrap();
+    } else {
+      let other = layout.view.join("other");
+      fs::write(&other, bytes).unwrap();
+      fs::set_permissions(
+        &other,
+        Permissions::from_mode(0o440),
+      )
+      .unwrap();
+      fs::rename(&other, &path).unwrap();
+    }
+    assert!(!old.current());
+    assert!(matches!(reader.poll(), Err(Error::Incomplete)));
+    assert_eq!(reader.page(0, 1).unwrap().total, 0);
+    assert_eq!(
+      timeout(STOP, job).await.unwrap().unwrap(),
+      Err(Code::LogIo)
+    );
+  }
 }
 
 #[tokio::test]

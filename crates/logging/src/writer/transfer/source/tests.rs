@@ -189,7 +189,9 @@ async fn old_publication_deadline_interrupts_a_streaming_replacement()
   let mut output = View::open(&session, SERVICE).unwrap();
   let first = source.refresh(&session).unwrap().unwrap();
   output
-    .publish(&session, first, || source.verify(&session))
+    .publish(&session, first, source.expires(), || {
+      source.verify(&session)
+    })
     .unwrap();
   let path = root.path().join("view/var/log/sousarc");
   let published = path.join("content/application.log");
@@ -200,14 +202,19 @@ async fn old_publication_deadline_interrupts_a_streaming_replacement()
   // verification. The new snapshot itself is still valid.
   source.candidates = None;
   let replacement = source.refresh(&session).unwrap().unwrap();
-  let result = output.publish(&session, replacement, || {
-    session
-      .published_until
-      .set(Some(Timestamp::now().unwrap()));
-    source.verify(&session)
-  });
+  let result = output.publish(
+    &session,
+    replacement,
+    source.expires(),
+    || {
+      session
+        .published_until
+        .set(Some(Timestamp::now().unwrap()));
+      source.verify(&session)
+    },
+  );
   assert_eq!(result, Err(Code::LogRotation));
-  assert!(!path.join(".content").exists());
+  assert!(!path.join(".content/next").exists());
   output.close().unwrap();
   assert!(!published.exists());
 }

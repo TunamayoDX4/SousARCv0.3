@@ -118,22 +118,38 @@ pub(crate) fn root(path: &Path) -> Result<OwnedFd, Failure> {
 pub(crate) fn directory(
   source: &Source,
 ) -> Result<OwnedFd, Failure> {
-  let mut fd = root(&source.root)?;
-  for name in ["var", "log", "sousarc", source.service.as_str()]
-  {
-    fd = openat(&fd, name, DIRECTORY, Mode::empty())?;
-    if source.published {
-      let stat = fstat(&fd)?;
-      if stat.st_uid != source.owner
-        || !matches!(stat.st_mode & 0o7777, 0o700 | 0o750)
-      {
-        return Err(Failure::Unreadable);
-      }
-    }
-  }
+  let parent = parent(source)?;
+  let fd = child(&parent, source.service.as_str(), source)?;
   let stat = fstat(&fd)?;
   if stat.st_uid != source.owner || stat.st_mode & 0o022 != 0 {
     return Err(Failure::Unreadable);
+  }
+  Ok(fd)
+}
+
+pub(crate) fn parent(
+  source: &Source,
+) -> Result<OwnedFd, Failure> {
+  let mut fd = root(&source.root)?;
+  for name in ["var", "log", "sousarc"] {
+    fd = child(&fd, name, source)?;
+  }
+  Ok(fd)
+}
+
+pub(crate) fn child(
+  parent: &OwnedFd,
+  name: &str,
+  source: &Source,
+) -> Result<OwnedFd, Failure> {
+  let fd = openat(parent, name, DIRECTORY, Mode::empty())?;
+  if source.publication.is_some() {
+    let stat = fstat(&fd)?;
+    if stat.st_uid != source.owner
+      || !matches!(stat.st_mode & 0o7777, 0o700 | 0o750)
+    {
+      return Err(Failure::Unreadable);
+    }
   }
   Ok(fd)
 }
@@ -175,7 +191,7 @@ pub(crate) fn inspect(
 }
 
 pub(crate) fn open_log(
-  dir: &OwnedFd,
+  dir: &impl std::os::fd::AsFd,
   source: &Source,
   file: LogFile,
   generation: Generation,
@@ -184,7 +200,7 @@ pub(crate) fn open_log(
   let fd = openat(dir, name.as_str(), FLAGS, Mode::empty())?;
   let file = File::from(fd);
   let info = inspect(&file, source.owner)?;
-  if source.published
+  if source.publication.is_some()
     && !matches!(fstat(&file)?.st_mode & 0o7777, 0o400 | 0o440)
   {
     return Err(Failure::Unreadable);

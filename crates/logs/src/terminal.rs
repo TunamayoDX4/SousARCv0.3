@@ -231,7 +231,6 @@ impl Restore {
     while !stop.load(Ordering::Relaxed)
       && !PANIC.load(Ordering::Relaxed)
     {
-      app.check()?;
       redraw |= app.tick()?;
       if redraw {
         app.check()?;

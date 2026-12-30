@@ -196,7 +196,7 @@ fn run(
         let old =
           session.published_until.get().unwrap_or(expires);
         session.published_until.set(Some(old.min(expires)));
-        output.publish(&session, export, || {
+        output.publish(&session, export, expires, || {
           source.verify(&session)
         })?;
         session.published_until.set(Some(expires));

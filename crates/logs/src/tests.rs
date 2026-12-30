@@ -196,6 +196,13 @@ fn related_detail_and_trace_can_return_to_filtered_row() {
   assert!(text.contains("証明書の対象名が一致しない"));
   assert!(text.contains("content.authority_url"));
   assert!(text.contains("原本1 / 要約1"));
+  let referenced =
+    app.detail.as_ref().unwrap().record.log_event_id;
+  key(&mut app, KeyCode::Char('f'));
+  assert_eq!(
+    app.detail.as_ref().unwrap().record.log_event_id,
+    referenced
+  );
   key(&mut app, KeyCode::Char('t'));
   let trace = screen(&draw(&mut app, 100, 18));
   assert!(trace.contains("根 → 1111111111111111"));

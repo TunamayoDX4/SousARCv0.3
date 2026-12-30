@@ -1135,6 +1135,39 @@ fn crossed_permissions_revoke_even_with_same_revision() {
 }
 
 #[test]
+fn late_older_row_cannot_displace_a_newer_selection() {
+  let tree = Tree::new();
+  for n in [2, 3] {
+    tree.write(&event(n));
+  }
+  let mut reader = tree
+    .open(Mode::Follow)
+    .with_limits(Limits {
+      events: 2,
+      ..Limits::default()
+    })
+    .unwrap();
+  reader.scan().unwrap();
+  reader.select(id(2)).unwrap();
+  tree.write(&event(1));
+  let result = reader.poll().unwrap();
+  assert_eq!(
+    (result.lines, result.evicted, result.selection_lost),
+    (3, 1, false)
+  );
+  let page = reader.page(0, 2).unwrap();
+  assert_eq!(page.selected, Some(id(2)));
+  assert_eq!(
+    page
+      .rows
+      .iter()
+      .map(|e| e.record.log_event_id)
+      .collect::<Vec<_>>(),
+    [id(3), id(2)]
+  );
+}
+
+#[test]
 fn follow_window_uses_authorized_rows_only() {
   let tree = Tree::new();
   tree.write(&event(2));

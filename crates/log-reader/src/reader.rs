@@ -1,6 +1,6 @@
 use crate::{
   Error, Generation, Grant, MAX_BYTES, MAX_EVENTS, MAX_LINES,
-  MAX_MEMORY, Query, Target,
+  MAX_MEMORY, Publication, Query, Target,
   group::Group,
   inventory::{self, Segment},
   lines::{self, Frame},
@@ -186,6 +186,8 @@ const RESERVED: usize = 16 << 20;
 #[derive(Default)]
 pub(crate) struct Window {
   rows: BTreeMap<LogEventId, Stored>,
+  by_time:
+    BTreeSet<(sousarc_log_schema::Timestamp, LogEventId)>,
   locations: usize,
   pub selected: Option<LogEventId>,
   pub history: Vec<LogEventId>,
@@ -210,23 +212,25 @@ impl Window {
     self.history.retain(|&v| v != id);
   }
 
-  fn evict(&mut self) {
-    let Some(id) = self
-      .entries()
-      .min_by_key(|e| {
-        (e.record.timestamp, e.record.log_event_id)
-      })
-      .map(|e| e.record.log_event_id)
-    else {
-      return;
+  fn evict(&mut self, incoming: &Record) -> bool {
+    let Some(&(timestamp, id)) = self.by_time.first() else {
+      return false;
     };
+    if (incoming.timestamp, incoming.log_event_id)
+      < (timestamp, id)
+    {
+      self.evicted += 1;
+      return false;
+    }
     if let Some(entry) =
       self.rows.remove(&id).and_then(|s| s.entry)
     {
+      self.by_time.remove(&(timestamp, id));
       self.locations -= entry.locations.len();
       self.evicted += 1;
       self.remove_selection(id);
     }
+    true
   }
 
   fn memory(&self) -> usize {
@@ -249,6 +253,7 @@ impl Window {
     stored.group.add(&row)?;
     if stored.group.conflict {
       if let Some(entry) = stored.entry.take() {
+        self.by_time.remove(&(entry.record.timestamp, id));
         self.locations -= entry.locations.len();
       }
       self.remove_selection(id);
@@ -256,6 +261,7 @@ impl Window {
     }
     let row = visible(row, grant.fields.as_ref());
     let incomplete = stored.group.incomplete();
+    self.by_time.insert((row.timestamp, id));
     let entry = stored.entry.get_or_insert_with(|| Entry {
       record: row.clone(),
       locations: Vec::new(),
@@ -274,6 +280,8 @@ impl Window {
 #[derive(Default)]
 struct State {
   segments: Vec<Segment>,
+  publication: Publication,
+  navigation: Option<(LogEventId, Vec<LogEventId>)>,
   pub window: Window,
   issues: Vec<Issue>,
   issue_count: u64,
@@ -282,6 +290,41 @@ struct State {
 }
 
 impl State {
+  fn reset(&mut self) {
+    let navigation = self.navigation.take().or_else(|| {
+      self.window.selected.map(|id| {
+        (id, std::mem::take(&mut self.window.history))
+      })
+    });
+    *self = Self {
+      navigation,
+      ..Self::default()
+    };
+  }
+
+  fn restore(&mut self) {
+    let Some((id, mut history)) = self.navigation.take() else {
+      return;
+    };
+    let window = &mut self.window;
+    if window.get(id).is_some() {
+      window.selected = Some(id);
+      history.retain(|&id| window.get(id).is_some());
+      window.history = history;
+    } else if self
+      .segments
+      .iter()
+      .any(|s| s.state == FileState::Missing)
+      || self.stop == Some(Stop::Cancelled)
+    {
+      // 公開撤去から次の公開まで、選択候補の ID だけを保持する。
+      // 再度読めた行だけを選択・履歴に戻す。
+      self.navigation = Some((id, history));
+    } else {
+      window.lost = true;
+    }
+  }
+
   fn rename(&mut self, rotated: &BTreeMap<Target, Generation>) {
     if rotated.is_empty() {
       return;
@@ -394,22 +437,13 @@ impl Reader {
     &mut self,
     mode: Mode,
   ) -> Result<Progress, Error> {
-    self.check()?;
+    self.authorize()?;
     if self.mode == mode {
       return self.progress();
     }
-    let selected = self.state.window.selected;
     self.mode = mode;
-    let mut progress = self.scan()?;
-    if let Some(id) = selected {
-      if self.state.window.get(id).is_some() {
-        self.state.window.selected = Some(id);
-      } else {
-        self.state.window.lost = true;
-        progress.selection_lost = true;
-      }
-    }
-    Ok(progress)
+    self.state.reset();
+    self.run(true)
   }
 
   pub(crate) fn grant(&self) -> Result<&Grant, Error> {
@@ -428,6 +462,19 @@ impl Reader {
   }
 
   pub fn check(&mut self) -> Result<(), Error> {
+    self.authorize()?;
+    if !self.state.publication.current() {
+      self.advance(true)?;
+    }
+    Ok(())
+  }
+
+  /// 表示用に複製した行・詳細・経過を再検証するための公開範囲。
+  pub fn publication(&self) -> Publication {
+    self.state.publication.clone()
+  }
+
+  fn authorize(&mut self) -> Result<(), Error> {
     if self
       .grant()?
       .verify((self.authorize)().as_ref())
@@ -445,7 +492,7 @@ impl Reader {
     &mut self,
     query: Query,
   ) -> Result<Progress, Error> {
-    self.check()?;
+    self.authorize()?;
     let filter = Filter::new(query, self.grant()?)?;
     let previous = &self.filter()?.query;
     let same = previous.sources == filter.query.sources
@@ -461,13 +508,13 @@ impl Reader {
   }
 
   pub fn scan(&mut self) -> Result<Progress, Error> {
-    self.check()?;
+    self.authorize()?;
     self.state = State::default();
     self.run(true)
   }
 
   pub fn resume(&mut self) -> Result<Progress, Error> {
-    self.check()?;
+    self.authorize()?;
     self.interrupt.0.store(false, Ordering::Relaxed);
     if matches!(
       self.state.stop,
@@ -482,6 +529,7 @@ impl Reader {
       };
     }
     let refresh = self.state.segments.is_empty()
+      || self.state.segments.iter().any(|s| s.managed)
       || (self.mode == Mode::Follow
         && self.state.stop == Some(Stop::Cancelled)
         && !self.state.segments.iter().any(Segment::remaining));
@@ -489,17 +537,24 @@ impl Reader {
   }
 
   pub fn poll(&mut self) -> Result<Progress, Error> {
-    self.check()?;
+    self.authorize()?;
     if self.mode != Mode::Follow {
       return Err(Error::InvalidQuery);
     }
     self.run(
       self.state.stop == Some(Stop::Waiting)
-        || self.state.segments.is_empty(),
+        || self.state.segments.is_empty()
+        || self.state.segments.iter().any(|s| s.managed),
     )
   }
 
   fn run(&mut self, refresh: bool) -> Result<Progress, Error> {
+    self.advance(refresh)?;
+    self.report()
+  }
+
+  fn advance(&mut self, refresh: bool) -> Result<(), Error> {
+    let refresh = refresh || !self.state.publication.current();
     let result = self.read(refresh);
     match result {
       Err(Error::Revoked) => {
@@ -518,16 +573,29 @@ impl Reader {
           .find(|s| s.remaining())
           .or_else(|| self.state.segments.first())
           .map(|s| s.position);
-        self.state = State::default();
+        self.state.reset();
         if let Some(position) = position {
           self.state.issue(position, IssueKind::Changed);
         }
         return Err(Error::Incomplete);
       }
-      Err(error) => return Err(error),
+      Err(error) => {
+        self.state.reset();
+        return Err(error);
+      }
       Ok(stop) => self.state.stop = Some(stop),
     }
-    self.progress()
+    self.state.restore();
+    self.validate()
+  }
+
+  fn validate(&mut self) -> Result<(), Error> {
+    self.authorize()?;
+    if !self.state.publication.current() {
+      self.state.reset();
+      return Err(Error::Incomplete);
+    }
+    Ok(())
   }
 
   fn read(&mut self, refresh: bool) -> Result<Stop, Error> {
@@ -540,6 +608,11 @@ impl Reader {
     };
     let state = &mut self.state;
     if refresh {
+      let (publication, mut pinned) =
+        Publication::capture(grant, query)?;
+      if !publication.covers(&state.publication) {
+        state.reset();
+      }
       let mut segments = Vec::new();
       let mut identities = BTreeSet::new();
       for source in &grant.sources {
@@ -549,8 +622,14 @@ impl Reader {
           check()?;
           let order =
             self.order.as_ref().and_then(|f| f(target));
-          let next =
-            inventory::inventory(source, target, order, check)?;
+          let next = inventory::inventory(
+            source,
+            target,
+            order,
+            &publication,
+            pinned.remove(&target),
+            check,
+          )?;
           if segments.len() + next.len() > 16_384 {
             return Err(Error::Limit);
           }
@@ -589,6 +668,7 @@ impl Reader {
           state.issue(segment.position, reason);
         }
       }
+      state.publication = publication;
       state.segments = segments;
     }
     let mut budget = Budget {
@@ -630,6 +710,10 @@ impl Reader {
 
   pub fn progress(&mut self) -> Result<Progress, Error> {
     self.check()?;
+    self.report()
+  }
+
+  fn report(&mut self) -> Result<Progress, Error> {
     let filter = self.filter()?;
     let mut files = Vec::new();
     let mut cursor = None;
@@ -664,7 +748,7 @@ impl Reader {
       evicted: self.state.window.evicted,
       selection_lost: self.state.window.lost,
     };
-    self.check()?;
+    self.validate()?;
     Ok(result)
   }
 
@@ -695,7 +779,7 @@ impl Reader {
       .take(count)
       .map(|e| e.record.log_event_id)
       .collect();
-    self.check()?;
+    self.validate()?;
     let rows = ids
       .into_iter()
       .filter_map(|id| self.state.window.get(id))
@@ -716,7 +800,7 @@ impl Reader {
   }
 
   pub(crate) fn checkpoint(&mut self) -> Result<(), Error> {
-    self.check()?;
+    self.validate()?;
     self.interrupt.check()
   }
 }
@@ -764,15 +848,16 @@ fn read_segment(
   // 再オープン用の枠を一つ残す。64本目の追従も区画の識別と
   // 読取済みプレフィックスの照合は必要なので、次回の走査で開き直す。
   let segment = &mut state.segments[i];
-  let pin = budget.pinned < crate::MAX_FILES - 1
-    || segment.handle.is_some();
+  let pin = !segment.managed
+    && (budget.pinned < crate::MAX_FILES - 1
+      || segment.handle.is_some());
   let Some(info) = segment.info else {
     return Ok(None);
   };
   let live = mode == Mode::Follow
     && segment.position.generation == Generation::Active;
   if !segment.remaining() && (live || !segment.pending()) {
-    if !live {
+    if !live || segment.managed {
       segment.handle = None;
     }
     return Ok(None);
@@ -814,7 +899,7 @@ fn read_segment(
     }
     let reason = match value {
       Frame::Row(row) => {
-        if source.published
+        if source.publication.is_some()
           && (row.actor_hash.is_some() || row.key_id.is_some())
         {
           return Err(Error::Revoked);
@@ -843,17 +928,26 @@ fn read_segment(
               break;
             };
             if mode == Mode::Snapshot
-              || window.entries().next().is_none()
+              || window.by_time.is_empty()
             {
               frame.defer(row);
               return Ok(Some(stop));
             }
-            window.evict();
+            if !window.evict(&row) {
+              break;
+            }
           }
           state.lines += 1;
-          window
-            .add(*row, position, grant)?
-            .then_some(IssueKind::Collision)
+          if window.memory() + cost > limits.memory
+            || (window.rows.len() >= limits.events
+              && !window.rows.contains_key(&row.log_event_id))
+          {
+            None
+          } else {
+            window
+              .add(*row, position, grant)?
+              .then_some(IssueKind::Collision)
+          }
         } else {
           None
         }

@@ -30,7 +30,7 @@
 //! [Reader::interrupt] は別スレッドから使える。画面移動・更新の直前にも
 //! [Reader::check] を呼び、失効時は画面、通知、外部の履歴も破棄する。
 //! [Mode::Follow] は500 msごとに [Reader::poll] を呼ぶ。休止中は
-//! [Reader::check] だけを呼び、再開時に poll する。上限・中断時の
+//! [Reader::check] を呼び、再開時に poll する。上限・中断時の
 //! [Reader::resume] は同じセッション内の続きから読む。
 //! バイト数・行数の上限は走査単位、保持数・容量の上限は表示区間単位。
 //! 保持上限での再開は新しい区間を作る。衝突検出と重複排除は区間内限定。
@@ -39,7 +39,11 @@
 //! 日付逆行のある配備では管理側の作成順を [Reader::with_order] から渡す。
 //! 管理情報を取得できないときは区画の作成時刻を使い、順序が曖昧なら
 //! 診断を付ける。作成時刻を保持しない複写では順序情報も引き渡す。
-//! 追従時は変更された区画の読取済み部分を再照合する。一つの区画で
+//! [Permission] による公開入力では、[Reader::publication] で表示用の
+//! 複製に対応する公開範囲を取得し、許可と [Publication::current] を
+//! 再表示前に確認する。期限切れや置換時は旧表示を破棄して取得し直す。
+//! [Manifest] の系列が継続している場合は追従時に追加分だけを読む。
+//! 通常の区画では追従時に変更された区画の読取済み部分を再照合する。一つの区画で
 //! 照合範囲が [MAX_BYTES] を超える場合は [Error::Incomplete] を返す。
 //! [Progress::lines] は許可範囲内の有効行数、[Progress::matches] は現在の
 //! 表示区間の論理件数。未検査、欠落、保留は [Progress::files] で確認する。
@@ -68,6 +72,8 @@ mod lines;
 #[cfg(target_os = "linux")]
 mod permission;
 #[cfg(target_os = "linux")]
+mod publication;
+#[cfg(target_os = "linux")]
 mod reader;
 #[cfg(target_os = "linux")]
 mod related;
@@ -78,6 +84,8 @@ pub use extract::*;
 pub use files::Generation;
 #[cfg(target_os = "linux")]
 pub use permission::Permission;
+#[cfg(target_os = "linux")]
+pub use publication::{Manifest, Publication};
 #[cfg(target_os = "linux")]
 pub use reader::*;
 #[cfg(target_os = "linux")]

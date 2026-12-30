@@ -10,7 +10,7 @@ use nix::{
   },
   unistd::{Gid, UnlinkatFlags, fchown, geteuid, unlinkat},
 };
-use sousarc_log_reader::Export;
+use sousarc_log_reader::{Export, Manifest};
 use std::{fs::File, io::Write};
 
 const DIR: OFlag = OFlag::O_DIRECTORY
@@ -131,6 +131,7 @@ struct Area {
   name: &'static str,
   dir: File,
   files: Vec<PublishedFile>,
+  manifest: Option<Manifest>,
   removed: bool,
 }
 
@@ -145,6 +146,7 @@ impl Area {
       name,
       dir,
       files: Vec::new(),
+      manifest: None,
       removed: false,
     })
   }
@@ -155,42 +157,78 @@ impl Area {
     rights: &Rights,
     service: Service,
     export: Export,
+    until: crate::Timestamp,
+    previous: Option<&Manifest>,
   ) -> Result<()> {
     for target in
       session.grant.targets().filter(|t| t.service == service)
     {
-      session.check()?;
-      let name = target.file.name();
-      let fd = openat(
-        &self.dir,
-        name,
-        NEW,
-        Mode::from_bits_truncate(0o600),
-      )
-      .map_err(|_| Code::LogIo)?;
-      let mut file = File::from(fd);
-      let before = fstat(&file).map_err(|_| Code::LogIo)?;
-      self.files.push(PublishedFile {
-        name,
-        id: id(&before),
-        stamp: stamp(&before),
-      });
-      if before.st_nlink != 1
-        || before.st_uid != geteuid().as_raw()
-      {
-        return Err(Code::LogIo);
-      }
-      for row in
-        export.lines.iter().filter(|row| row.target == target)
-      {
-        session.check()?;
-        file.write_all(&row.line).map_err(|_| Code::LogIo)?;
-      }
-      rights.set(&file, rights.file)?;
-      let after = fstat(&file).map_err(|_| Code::LogIo)?;
-      self.files.last_mut().ok_or(Code::LogIo)?.stamp =
-        stamp(&after);
+      self.write_file(
+        session,
+        rights,
+        target.file.name(),
+        export
+          .lines
+          .iter()
+          .filter(|row| row.target == target)
+          .map(|row| row.line.as_slice()),
+      )?;
     }
+    let manifest = Manifest::prepare(
+      &session.permit,
+      service,
+      &self.dir,
+      until,
+      &export,
+      previous,
+    )
+    .map_err(|_| Code::LogIo)?;
+    let bytes = manifest.encode().map_err(|_| Code::LogIo)?;
+    self.write_file(
+      session,
+      rights,
+      Manifest::NAME,
+      [bytes.as_slice()],
+    )?;
+    self.manifest = Some(manifest);
+    Ok(())
+  }
+
+  fn write_file<'a>(
+    &mut self,
+    session: &Session,
+    rights: &Rights,
+    name: &'static str,
+    lines: impl IntoIterator<Item = &'a [u8]>,
+  ) -> Result<()> {
+    session.check()?;
+    let fd = openat(
+      &self.dir,
+      name,
+      NEW,
+      Mode::from_bits_truncate(0o600),
+    )
+    .map_err(|_| Code::LogIo)?;
+    let mut file = File::from(fd);
+    let before = fstat(&file).map_err(|_| Code::LogIo)?;
+    self.files.push(PublishedFile {
+      name,
+      id: id(&before),
+      stamp: stamp(&before),
+    });
+    if before.st_nlink != 1
+      || before.st_uid != geteuid().as_raw()
+    {
+      return Err(Code::LogIo);
+    }
+    for line in lines {
+      session.check()?;
+      file.write_all(line).map_err(|_| Code::LogIo)?;
+    }
+    rights.set(&file, rights.file)?;
+    let after = fstat(&file).map_err(|_| Code::LogIo)?;
+    self.files.last_mut().ok_or(Code::LogIo)?.stamp =
+      stamp(&after);
     Ok(())
   }
 
@@ -269,6 +307,7 @@ pub(super) struct View {
   parents: Vec<Parent>,
   service: Service,
   public: Option<Area>,
+  stage: Option<Area>,
 }
 
 impl View {
@@ -305,6 +344,7 @@ impl View {
       parents: Vec::new(),
       service,
       public: None,
+      stage: None,
     };
     for name in ["var", "log", "sousarc"] {
       session.check()?;
@@ -332,6 +372,13 @@ impl View {
     if entry(view.parent(), service.as_str())?.is_some() {
       return Err(Code::LogIo);
     }
+    let stage = match service {
+      Service::Authority => ".authority",
+      Service::Content => ".content",
+    };
+    let private = Area::create(view.parent(), stage)?;
+    view.rights.set(&private.dir, 0o700)?;
+    view.stage = Some(private);
     lock.unlock().map_err(|_| Code::LogIo)?;
     Ok(view)
   }
@@ -354,6 +401,14 @@ impl View {
       self.rights.check(&stat, self.rights.dir)?;
       parent = &item.dir;
     }
+    let stage = self.stage.as_ref().ok_or(Code::LogIo)?;
+    let stat = entry(parent, stage.name)?.ok_or(Code::LogIo)?;
+    if id(&stat)
+      != id(&fstat(&stage.dir).map_err(|_| Code::LogIo)?)
+    {
+      return Err(Code::LogIo);
+    }
+    self.rights.check(&stat, 0o700)?;
     if let Some(area) = &self.public {
       area.check(&self.rights)?;
     }
@@ -364,19 +419,22 @@ impl View {
     &mut self,
     session: &Session,
     export: Export,
+    until: crate::Timestamp,
     verify: impl FnOnce() -> Result<()>,
   ) -> Result<()> {
     let name = self.service.as_str();
-    let stage = match self.service {
-      Service::Authority => ".authority",
-      Service::Content => ".content",
-    };
-    let mut next = Area::create(self.parent(), stage)?;
+    let stage = self.stage.as_ref().ok_or(Code::LogIo)?;
+    let mut next = Area::create(&stage.dir, "next")?;
     next.stage_rows(
       session,
       &self.rights,
       self.service,
       export,
+      until,
+      self
+        .public
+        .as_ref()
+        .and_then(|area| area.manifest.as_ref()),
     )?;
     self.check()?;
     verify()?;
@@ -388,11 +446,17 @@ impl View {
     } else {
       RenameFlags::RENAME_NOREPLACE
     };
-    renameat2(self.parent(), stage, self.parent(), name, flags)
+    let parent =
+      self.parent().try_clone().map_err(|_| Code::LogIo)?;
+    let stage_parent =
+      stage.dir.try_clone().map_err(|_| Code::LogIo)?;
+    renameat2(&stage.dir, "next", &parent, name, flags)
       .map_err(|_| Code::LogIo)?;
     next.name = name;
+    next.parent = parent;
     if let Some(mut previous) = self.public.replace(next) {
-      previous.name = stage;
+      previous.name = "next";
+      previous.parent = stage_parent;
       previous.remove()?;
     }
     session.check()?;
@@ -408,6 +472,9 @@ impl View {
 
   pub fn close(&mut self) -> Result<()> {
     let result = self.withdraw();
+    if let Some(mut stage) = self.stage.take() {
+      stage.remove()?;
+    }
     if self.parents.is_empty() {
       return result;
     }

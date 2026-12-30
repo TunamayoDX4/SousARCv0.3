@@ -1,5 +1,5 @@
 use crate::{
-  Error, Generation, Grant, Source, Target,
+  Error, Generation, Grant, Publication, Source, Target,
   files::{self, Failure, Identity, Info},
   lines::Framer,
   reader::{FileState, IssueKind, Position},
@@ -17,6 +17,7 @@ pub(crate) struct Segment {
   pub handle: Option<File>,
   pub frame: Option<Box<Framer>>,
   pub issue: Option<IssueKind>,
+  pub managed: bool,
 }
 
 impl Segment {
@@ -25,6 +26,7 @@ impl Segment {
     owner: u32,
     generation: Generation,
     file: Result<(File, Info), Failure>,
+    managed: bool,
   ) -> Self {
     let position = Position {
       target,
@@ -40,9 +42,13 @@ impl Segment {
       handle: None,
       frame: None,
       issue: None,
+      managed,
     };
     match file {
-      Ok((_, info)) => {
+      Ok((file, info)) => {
+        if managed {
+          segment.handle = Some(file);
+        }
         segment.info = Some(info);
         segment.state = if info.length == 0 {
           FileState::Empty
@@ -83,6 +89,13 @@ impl Segment {
     source: &Source,
     check: &impl Fn() -> Result<(), Error>,
   ) -> Result<File, Error> {
+    if self.managed
+      && let Some(file) = self.handle.take()
+    {
+      // The inventory verified the immutable file before the exchange.
+      // Its FD can finish this bounded read even after unlink.
+      return Ok(file);
+    }
     let dir = files::directory(source)
       .map_err(|_| Error::Incomplete)?;
     let (file, info) = files::open_log(
@@ -93,7 +106,12 @@ impl Segment {
     )
     .map_err(|_| Error::Incomplete)?;
     let expected = self.info.ok_or(Error::Incomplete)?;
-    if info.id != expected.id || info.length < expected.length {
+    if info.id != expected.id
+      || info.length < expected.length
+      || (self.managed
+        && (info.length != expected.length
+          || info.changed != expected.changed))
+    {
       return Err(Error::Incomplete);
     }
     if info.changed != expected.changed
@@ -174,7 +192,9 @@ impl Segment {
 
   fn continue_from(&mut self, old: &mut Segment) {
     let generation = self.position.generation;
-    self.handle = old.handle.take();
+    if !self.managed {
+      self.handle = old.handle.take();
+    }
     self.position = Position {
       generation,
       ..old.position
@@ -254,9 +274,29 @@ pub(crate) fn inventory(
   source: &Source,
   target: Target,
   order: Option<Vec<Generation>>,
+  publication: &Publication,
+  pinned: Option<(File, Info)>,
   check: impl Fn() -> Result<(), Error>,
 ) -> Result<Vec<Segment>, Error> {
   check()?;
+  if publication.missing(target) {
+    return Ok(vec![Segment::new(
+      target,
+      source.owner,
+      Generation::Active,
+      Err(Failure::Missing),
+      false,
+    )]);
+  }
+  if let Some(file) = pinned {
+    return Ok(vec![Segment::new(
+      target,
+      source.owner,
+      Generation::Active,
+      Ok(file),
+      true,
+    )]);
+  }
   let dir = match files::directory(source) {
     Ok(dir) => dir,
     Err(reason) => {
@@ -265,6 +305,7 @@ pub(crate) fn inventory(
         source.owner,
         Generation::Active,
         Err(reason),
+        false,
       )]);
     }
   };
@@ -285,6 +326,7 @@ pub(crate) fn inventory(
       source.owner,
       generation,
       file,
+      false,
     ));
   }
   sort_segments(&mut segments, order)?;
@@ -307,7 +349,18 @@ pub(crate) fn refresh(
   let mut matches = Vec::new();
   for (index, segment) in segments.iter().enumerate() {
     check()?;
-    if let Some(info) = segment.info
+    if segment.managed
+      && let Some(prior) = previous.iter().position(|s| {
+        s.managed
+          && s.position.target == segment.position.target
+      })
+    {
+      // Publication::covers has established the prefix for every file.
+      let info =
+        previous[prior].info.ok_or(Error::Incomplete)?;
+      old.remove(&(segment.position.target, info.id));
+      matches.push((index, prior));
+    } else if let Some(info) = segment.info
       && let Some(prior) =
         old.remove(&(segment.position.target, info.id))
     {

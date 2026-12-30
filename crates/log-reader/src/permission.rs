@@ -72,10 +72,8 @@ impl Policy {
             .find(|file| file.name() == name)?,
         );
       }
-      let mut source =
-        Source::new(id, root, input.service, owner)
-          .with_files(files);
-      source.published = true;
+      let source = Source::new(id, root, input.service, owner)
+        .with_files(files);
       sources.push(source);
     }
     let make = if self.audit {
@@ -111,7 +109,7 @@ impl Policy {
 
 // An atomic replacement, permission change or a move to a different
 // root must invalidate the session, even with an identical revision.
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq, Eq, serde::Serialize)]
 struct Stamp {
   directory: (u64, u64),
   rights: (u32, u32),
@@ -188,10 +186,16 @@ impl Permission {
     {
       return Err(Error::Denied);
     }
-    let grant = serde_json::from_slice::<Policy>(&bytes)
+    let mut grant = serde_json::from_slice::<Policy>(&bytes)
       .ok()
       .and_then(|policy| policy.grant(root, stamp.owner))
       .ok_or(Error::Denied)?;
+    let fingerprint = crate::original_fingerprint(
+      &serde_json::to_vec(&stamp).map_err(|_| Error::Denied)?,
+    );
+    for source in &mut grant.sources {
+      source.publication = Some(fingerprint);
+    }
     let view = Self(Arc::new(Session {
       root: root.to_owned(),
       stamp,

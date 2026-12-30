@@ -64,11 +64,18 @@ impl Reader {
       .ok_or(Error::Absent)
   }
 
+  /// 現在の表示範囲に残っている参照元だけを返す。
+  pub fn history(&mut self) -> Result<Vec<LogEventId>, Error> {
+    self.check()?;
+    Ok(self.window().history.clone())
+  }
+
   /// 読取範囲内の前方・逆引き。参照先のために追加のファイルを開かない。
   pub fn references(
     &mut self,
     id: LogEventId,
   ) -> Result<Vec<Reference>, Error> {
+    self.check()?;
     self.checkpoint()?;
     let window = self.window();
     let entry = window.get(id).ok_or(Error::Absent)?;
@@ -109,6 +116,7 @@ impl Reader {
     &mut self,
     target: LogEventId,
   ) -> Result<(), Error> {
+    self.check()?;
     self.checkpoint()?;
     let current =
       self.window().selected.ok_or(Error::Absent)?;
@@ -132,6 +140,7 @@ impl Reader {
   }
 
   pub fn back(&mut self) -> Result<(), Error> {
+    self.check()?;
     self.checkpoint()?;
     let window = self.window_mut();
     window.selected =
@@ -144,6 +153,7 @@ impl Reader {
     &mut self,
     root: LogEventId,
   ) -> Result<Walk, Error> {
+    self.check()?;
     self.checkpoint()?;
     let mut visited = BTreeSet::from([root]);
     let mut queue = VecDeque::from([(root, 0)]);
@@ -178,6 +188,7 @@ impl Reader {
     &mut self,
     trace: TraceId,
   ) -> Result<Vec<Span>, Error> {
+    self.check()?;
     self.checkpoint()?;
     let can_read_parent =
       self.grant()?.fields.as_ref().is_none_or(|fields| {

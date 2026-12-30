@@ -157,7 +157,7 @@ class Session:
                 self.position = len(self.record)
                 return
             assert self.child.poll() is None
-        raise AssertionError("表示待ちの時間超過")
+        raise AssertionError("表示待ちの時間超過 " + text)
 
     def send(self, data):
         os.write(self.master, data)
@@ -278,7 +278,37 @@ def failures(root):
             termios.tcflow(tty.slave, termios.TCOON)
 
 
+def retention(root, mode):
+    base = root / "var/log/sousarc"
+    with Session(root, "--no-color") as tty:
+        tty.ready()
+        if mode == "paused":
+            tty.send(b"f")
+            tty.wait("待機")
+            tty.send(b"f")
+            tty.wait("休止")
+        tty.send(b"\r")
+        tty.wait("閲覧範囲に参照先なし")
+        # The first directory remains in place past its deadline.
+        # Even without input, the old detail must disappear.
+        tty.wait("未作成")
+        (base / "content").rename(base / ".content/old")
+        (base / ".content/next").rename(base / "content")
+        empty = "追記待ち" if mode == "paused" else "該当0件"
+        tty.wait(empty)
+        tty.send(b"\x1b")
+        tty.send(b"\r")
+        tty.resize(110, 22)
+        tty.wait(empty)
+        tty.send(b"q")
+        tty.finish()
+        assert b"HTTP_5XX" not in tty.record[tty.position:]
+
+
 def main():
+    if len(sys.argv) == 4:
+        retention(Path(sys.argv[3]), sys.argv[2])
+        return
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         base = fixture(root)

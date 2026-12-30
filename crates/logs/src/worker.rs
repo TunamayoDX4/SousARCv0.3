@@ -1,7 +1,7 @@
 //! Reader の所有権は読取スレッドに限定する。画面へ渡すのは型付きの表示項目だけ。
 use sousarc_log_reader::{
   Entry, Error, Interrupt, LogFile, Mode, Permission, Progress,
-  Query, Reader, Reference, Span, Stop,
+  Publication, Query, Reader, Reference, Span, Stop,
 };
 use sousarc_log_schema::{
   Code, Event, Level, LogEventId, Outcome, Record, Service,
@@ -65,6 +65,8 @@ pub struct Detail {
 
 pub struct Snapshot {
   pub progress: Progress,
+  pub publication: Publication,
+  pub history: Vec<LogEventId>,
   pub rows: Vec<Row>,
   pub detail: Option<Detail>,
   pub trace: Vec<Span>,
@@ -81,17 +83,12 @@ pub enum Action {
   Search(Box<Query>, Mode),
   Follow,
   Poll,
+  Refresh,
   Resume,
   Select(LogEventId),
   Visit(LogEventId),
   Back,
   Trace(TraceId),
-}
-
-pub enum Reply {
-  Data(Box<Snapshot>),
-  Detail(Box<Detail>),
-  Trace(Vec<Span>),
 }
 
 #[derive(Default)]
@@ -128,7 +125,7 @@ struct Job {
   cancel: Arc<Cancel>,
 }
 
-type ResultMessage = (u64, Result<Reply, Error>);
+type ResultMessage = (u64, Result<Box<Snapshot>, Error>);
 
 pub struct Worker {
   sender: Option<SyncSender<Job>>,
@@ -209,7 +206,7 @@ impl Worker {
 
   pub fn receive(
     &mut self,
-  ) -> Result<Option<Result<Reply, Error>>, Error> {
+  ) -> Result<Option<Result<Box<Snapshot>, Error>>, Error> {
     loop {
       match self
         .receiver
@@ -254,8 +251,8 @@ fn process(
   current: &mut Option<Reader>,
   cancel: &Cancel,
   action: Action,
-  view: OpenView,
-) -> Result<Reply, Error> {
+  mut view: OpenView,
+) -> Result<Box<Snapshot>, Error> {
   if permit.current().is_none() {
     return Err(Error::Revoked);
   }
@@ -280,27 +277,33 @@ fn process(
     Some(Action::Follow) => reader.set_mode(Mode::Follow),
     Some(Action::Poll) => reader.poll(),
     Some(Action::Resume) => reader.resume(),
+    Some(Action::Refresh) => reader.progress(),
     Some(Action::Select(id)) => {
       reader.select(id)?;
-      return Ok(Reply::Detail(Box::new(detail(reader)?)));
+      view.detail = true;
+      reader.progress()
     }
     Some(Action::Visit(id)) => {
       reader.visit(id)?;
-      return Ok(Reply::Detail(Box::new(detail(reader)?)));
+      reader.progress()
     }
     Some(Action::Back) => {
       reader.back()?;
-      return Ok(Reply::Detail(Box::new(detail(reader)?)));
+      reader.progress()
     }
     Some(Action::Trace(id)) => {
-      return Ok(Reply::Trace(reader.trace(id)?));
+      view.trace = Some(id);
+      reader.progress()
     }
     Some(Action::Search(..)) => {
       return Err(Error::InvalidQuery);
     }
   };
   let changed = matches!(result, Err(Error::Incomplete));
-  let progress = if changed { reader.scan()? } else { result? };
+  let progress =
+    if changed { reader.resume()? } else { result? };
+  let publication = reader.publication();
+  let history = reader.history()?;
   let page = reader.page(0, progress.matches)?;
   let rows =
     page.rows.into_iter().map(Row::from_entry).collect();
@@ -316,13 +319,18 @@ fn process(
     _ => Vec::new(),
   };
   reader.check()?;
-  Ok(Reply::Data(Box::new(Snapshot {
+  if !publication.current() {
+    return Err(Error::Incomplete);
+  }
+  Ok(Box::new(Snapshot {
+    publication,
+    history,
     progress,
     rows,
     detail,
     trace,
     changed,
-  })))
+  }))
 }
 
 fn detail(reader: &mut Reader) -> Result<Detail, Error> {
