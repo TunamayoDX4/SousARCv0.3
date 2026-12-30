@@ -103,4 +103,4 @@ curl -sS -o /dev/null -w '%{http_code}\n' "$base/api/v1/auth/me"
 
 ブラウザーでキャッシュを使わずに読み込み、JS と CSS が `/sousarcv3/assets/` から取得されることを確認する。外部 API は [`verify-external-api --public-url`](verify-external-api.md) で確認できる。
 
-同じ配布物を使った[検証結果と再試験の手順](verification.md#public-url)も参照。
+[複数階層と配布物の検証結果](verification.md#public-url-merge)と[再試験の手順](verification.md#public-url)も参照。

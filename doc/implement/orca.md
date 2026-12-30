@@ -1,5 +1,23 @@
 # Orca Run 台帳
 
+<a id="public-url-merge"></a>
+## 指定パスへの配備のマージ前検証（2026年12月30日）
+
+Run `run_0cbae51e3bbe`。比較元の `master` は `037186573526fbf90bfbd90e9de61643d86f79da`。6件の読取専用レビューを `05a8c8f7df53324795e600a6ce1cef54ec30ec46` から別々の作業ツリーで並行実施した。親は配布物による再現、修正、回帰試験、[統合結果の確認](verification.md#public-url-merge)とマージ判定を担当した。
+
+| 調査範囲 | Task ／ Dispatch | 子作業ツリー | 調査結果と親の確認 |
+| --- | --- | --- | --- |
+| 設定・URL 検査 | `task_e3d0beddafe9` ／ `ctx_20dcbc8d9133` | `arc-audit-cfg-0cba` | 直下、省略、末尾のスラッシュ、複数階層と不正なパスを比較。空の DNS ラベル、ワイルドカード、正規化で内部のパスが消える入力を設定検査に追加 |
+| HTTP 配信 | `task_5b82c6b00984` ／ `ctx_42686cce3dbf` | `arc-audit-http-0cba` | 模擬ルーターで15種類の配置を確認。親が実配信で文書と画像の HEAD、未知の外部 API への応答を再現して修正 |
+| Web・Worker | `task_f7a4a6a399f9` ／ `ctx_d8543e205a0e` | `arc-audit-web-0cba` | 単体試験73件。API、辞書、参照、共有、画面遷移、保存領域を調査。親が実辞書とブラウザーによる確認を補った |
+| 認証・認可 | `task_55bbe1223409` ／ `ctx_296660618cb9` | `arc-audit-auth-0cba` | 単体試験48件と模擬通信でオリジンと発行者の使い分けを確認。親が旧 MCP の空白2個での誤判定を再現し、OAuth と共通の処理に修正 |
+| 文書・索引・転送 | `task_d41cf8195aaf` ／ `ctx_3279db3ef49e` | `arc-audit-data-0cba` | パスと文字検査を抽出した29件とソースで順引き、逆引き、重複排除、履歴、カーソルと転送を確認。親が両 DB で文書転送と一括出力を検証 |
+| 配備・起動・手順書 | `task_20a726f6dbc5` ／ `ctx_c3bb29b0abc1` | `arc-audit-ops-0cba` | 設定の連動、単独検査、更新、切戻し、プレビューを調査。シェルの構文を確認。前段での OPTIONS、REST 画像 URI、貼り付け時の配置一致を手順書に追記 |
+
+全員の指定値と実効値は agent が `codex`、model と effort が `null`。具体的なモデル名と推論強度は起動記録から特定できない。各 Dispatch の `input_accepted` と `worker_done`、子の HEAD と差分がないことを親が照合した。子コミットはない。
+
+既存の調査文書4件は `1bbc0eb3e9006900ff6d06f5425edd99e41c8824` として独立して収録した。親が設定（`e1cbbbe`）、HEAD（`62751c3`）、外部 API（`9cdff23`）、Bearer 認証（`d1c1eff`）を順に修正した。多階層の試験を含む `77c69fa9ab28cf4d5f4b92653cc112aa21e8b33f` から通常用とシステム用をビルドし、プレビューの診断を確かめる試験を `3645af5c27c3b918ceece49851a955d298bd130c` で更新した。
+
 <a id="public-url-implementation"></a>
 ## 指定パスでの公開に対応する実装と検証（2026年12月30日）
 
