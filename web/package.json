@@ -14,6 +14,7 @@
     "typecheck:test": "node scripts/build.mjs test",
     "test": "node --test --test-reporter=./scripts/test-reporter.mjs tests/*.test.ts",
     "test:e2e": "playwright test",
+    "test:log-permissions": "node --test --test-reporter=./scripts/test-reporter.mjs tests/logging.permissions.ts",
     "test:book-search-browser": "npm run build:wasm && node --test --test-reporter=./scripts/test-reporter.mjs tests/book-search.browser.ts"
   },
   "dependencies": {
