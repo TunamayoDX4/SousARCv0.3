@@ -8,6 +8,7 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
+| Content と Authority の障害や利用者の問い合わせを、機密情報を残さずに追うには | [サーバーログの調査と設計案](research/server-logging/README.md) ・ [仮名化と出力の監査](research/server-logging/privacy.md) ・ [実測・試作と受入条件](research/server-logging/verification.md) |
 | ドメイン直下と `/sousarcv3/` などの指定パスで同じ Web 配布物を使うには | [指定パスでの公開と移行手順](implement/public-url.md) ・ [設定項目](implement/config.md) ・ [設計時の調査](research/public-url/README.md) |
 | YubiKey で登録・ログインを試し、診断ログを保存するには | [実機での操作手順](research/fido2/preflight.md) ・ [実装方針と自動試験](research/fido2/implementation.md) |
 | YubiKey などの FIDO2 セキュリティキーをアカウント作成とログインに追加するには | [事前調査と推奨案](research/fido2/README.md) ・ [Rust と RSA 拒否の方針](research/fido2/rust.md) ・ [仮想認証器での確認と実機試験案](research/fido2/verification.md) |
