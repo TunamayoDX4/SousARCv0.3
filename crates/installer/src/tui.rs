@@ -6,7 +6,6 @@ use ratatui::{
   Frame, Terminal,
   backend::CrosstermBackend,
   crossterm::{
-    Command,
     cursor::Show,
     event::{
       self, DisableBracketedPaste, EnableBracketedPaste, Event,
@@ -28,9 +27,16 @@ pub(crate) use selection::{Selection, moved_index};
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only probes whether stdout is a terminal"
+)]
+pub fn has_terminal() -> bool {
+  io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
 pub fn available() -> bool {
-  io::stdin().is_terminal()
-    && io::stdout().is_terminal()
+  has_terminal()
     && !std::env::var_os("TERM")
       .is_some_and(|term| term == "dumb")
 }
@@ -72,7 +78,6 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
     let mut state = S::default();
     // Retain the form across attempts. The ordinary terminal only receives
     // approved progress and the fixed failure notice.
-    // across attempts. Returning to the form lets the user change arguments.
     loop {
       let error = match perform(view, &action, &mut state) {
         Ok(Flow::Done | Flow::Cancel) => return Ok(()),
@@ -99,13 +104,17 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
   }
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Interactive alternate-screen backend for reviewed views"
+)]
 pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
   anyhow::ensure!(available(), "対話端末が必要です。");
   let mut restore = RestoreTerminal(true);
   let result = (|| -> io::Result<_> {
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
-    bracketed_paste(EnableBracketedPaste)?;
+    bracketed_paste(true)?;
     let mut terminal =
       Terminal::new(CrosstermBackend::new(io::stdout()))?;
     loop {
@@ -128,8 +137,17 @@ pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
   result.context("Run the interactive terminal")
 }
 
-fn bracketed_paste(command: impl Command) -> io::Result<()> {
-  match execute!(io::stdout(), command) {
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only fixed bracketed-paste commands"
+)]
+fn bracketed_paste(enable: bool) -> io::Result<()> {
+  let result = if enable {
+    execute!(io::stdout(), EnableBracketedPaste)
+  } else {
+    execute!(io::stdout(), DisableBracketedPaste)
+  };
+  match result {
     Err(error)
       if error.kind() == io::ErrorKind::Unsupported =>
     {
@@ -142,8 +160,12 @@ fn bracketed_paste(command: impl Command) -> io::Result<()> {
 struct RestoreTerminal(bool);
 
 impl RestoreTerminal {
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only fixed terminal restoration commands"
+  )]
   fn restore(&mut self) -> io::Result<()> {
-    let paste = bracketed_paste(DisableBracketedPaste);
+    let paste = bracketed_paste(false);
     let raw_mode = disable_raw_mode();
     let screen =
       execute!(io::stdout(), LeaveAlternateScreen, Show);
@@ -168,19 +190,18 @@ enum Recovery {
   Logs,
 }
 
-struct Failure {
-  details: String,
+struct Failure<'a> {
+  details: crate::diagnostic::Diagnostic<'a>,
   scroll: Scroll,
 }
 
-impl Failure {
-  fn new(error: &anyhow::Error) -> Self {
+impl<'a> Failure<'a> {
+  fn new(error: &'a anyhow::Error) -> Self {
     Self {
       details: crate::diagnostic::Diagnostic::new(
         crate::diagnostic::Stage::Menu,
         error,
-      )
-      .to_string(),
+      ),
       scroll: Scroll::default(),
     }
   }
@@ -194,6 +215,10 @@ impl Failure {
     output.flush()
   }
 
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only the closed diagnostic view is printed"
+  )]
   fn show_logs(&self) -> io::Result<()> {
     self.write_details(io::stdout().lock())?;
     let _echo = crate::interactive::disable_echo()?;
@@ -204,7 +229,7 @@ impl Failure {
   }
 }
 
-impl View for Failure {
+impl View for Failure<'_> {
   type Output = Recovery;
 
   fn draw(&self, frame: &mut Frame<'_>) {
@@ -218,7 +243,7 @@ impl View for Failure {
     self.scroll.draw(
       frame,
       body,
-      &self.details,
+      &self.details.to_string(),
       Color::LightRed,
     );
     draw_controls(
@@ -524,7 +549,7 @@ mod tests {
           && !text.contains('\x1b')
       );
     }
-    assert!(details.contains(&failure.details));
+    assert!(details.contains(&failure.details.to_string()));
     assert!(matches!(
       failure.event(key(KeyCode::Enter, KeyModifiers::NONE)),
       Some(Recovery::Retry)

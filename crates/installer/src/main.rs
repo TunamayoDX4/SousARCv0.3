@@ -6,11 +6,7 @@ use sousarc_installer::{
   diagnostic::{self, Diagnostic, Stage},
   execute, menu, tui,
 };
-use std::{
-  env,
-  io::{self, IsTerminal},
-  process::ExitCode,
-};
+use std::{env, process::ExitCode};
 
 fn command() -> Command {
   let all = Task::augment_subcommands(Command::new(
@@ -75,10 +71,7 @@ fn run(stage: &mut Stage) -> Result<ExitCode> {
   let perform = |task: &Task, state: &mut Submission| {
     execute(task, state, Some(&payload))
   };
-  if env::args_os().nth(1).is_none()
-    && io::stdin().is_terminal()
-    && io::stdout().is_terminal()
-  {
+  if env::args_os().nth(1).is_none() && tui::has_terminal() {
     ensure!(
       tui::available(),
       "対話端末が必要です。sousarc-installer --help で引数を確認してください。"

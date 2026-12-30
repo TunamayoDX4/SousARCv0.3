@@ -154,10 +154,32 @@ struct Dialog<R, W> {
   output: W,
 }
 
+enum Prompt {
+  Number,
+  Setting {
+    label: &'static str,
+    default: &'static str,
+  },
+}
+
+impl std::fmt::Display for Prompt {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    match self {
+      Self::Number => f.write_str("番号"),
+      Self::Setting { label, default } => {
+        write!(f, "{label} [Enter: {default}]")
+      }
+    }
+  }
+}
+
 impl<R: BufRead, W: Write> Dialog<R, W> {
   fn ask(
     &mut self,
-    prompt: &str,
+    prompt: Prompt,
   ) -> io::Result<Option<String>> {
     write!(self.output, "{prompt} > ")?;
     self.output.flush()?;
@@ -173,10 +195,10 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
 
   fn with_default(
     &mut self,
-    prompt: &str,
-    default: &str,
+    label: &'static str,
+    default: &'static str,
   ) -> io::Result<Option<String>> {
-    Ok(self.ask(&format!("{prompt} [Enter: {default}]"))?.map(
+    Ok(self.ask(Prompt::Setting { label, default })?.map(
       |value| {
         if value.is_empty() {
           default.to_owned()
@@ -189,7 +211,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
 
   fn select<T: Copy>(
     &mut self,
-    title: &str,
+    title: &'static str,
     choices: &[Choice<T>],
   ) -> io::Result<Option<T>> {
     writeln!(self.output, "\n{title}")?;
@@ -198,7 +220,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
       writeln!(self.output, "  {}. {label}", choice.number)?;
     }
     writeln!(self.output, "  0. 終了")?;
-    while let Some(answer) = self.ask("番号")? {
+    while let Some(answer) = self.ask(Prompt::Number)? {
       if let Ok(number) = answer.trim().parse::<usize>() {
         if number == 0 {
           return Ok(None);

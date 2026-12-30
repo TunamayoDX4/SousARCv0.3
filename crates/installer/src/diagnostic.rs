@@ -152,6 +152,10 @@ impl<'a> Diagnostic<'a> {
     Self { stage, error }
   }
 
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only the closed diagnostic formatter writes to stderr"
+  )]
   pub fn report(&self) -> ExitCode {
     let _ = writeln!(io::stderr().lock(), "{self}");
     ExitCode::FAILURE
@@ -210,33 +214,102 @@ impl fmt::Display for Diagnostic<'_> {
   }
 }
 
-/// Only generated help and version data may cross the parser boundary.
-/// The binary name comes from the command definition, never argv[0].
+#[derive(Clone, Copy)]
+enum Program {
+  Installer,
+  Xtask,
+}
+
+impl Program {
+  fn name(self) -> &'static str {
+    match self {
+      Self::Installer => "sousarc-installer",
+      Self::Xtask => "cargo xtask",
+    }
+  }
+
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Fixed parser usage with a closed program name"
+  )]
+  fn invalid(self) -> ExitCode {
+    let _ = writeln!(
+      io::stderr().lock(),
+      "引数が不正です。入力値は非表示です。{} --help で使用法を確認してください。",
+      self.name()
+    );
+    ExitCode::from(2)
+  }
+}
+
+struct GeneratedHelp(String);
+
+impl GeneratedHelp {
+  fn render(mut command: Command, version: bool) -> Self {
+    // Select a static subcommand definition. Neither the parser
+    // error nor option values are used to render the text.
+    command.build();
+    let mut selected = &command;
+    for word in std::env::args_os().skip(1) {
+      if word == "help" {
+        continue;
+      }
+      let Some(next) = selected.find_subcommand(&word) else {
+        break;
+      };
+      selected = next;
+    }
+    let mut definition = selected.clone();
+    Self(if version {
+      definition.render_version()
+    } else {
+      definition.render_long_help().to_string()
+    })
+  }
+
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Generated command documentation only"
+  )]
+  fn publish(self) -> ExitCode {
+    if io::stdout().lock().write_all(self.0.as_bytes()).is_ok()
+    {
+      ExitCode::SUCCESS
+    } else {
+      Diagnostic::new(
+        Stage::Tool,
+        &anyhow::anyhow!("help output"),
+      )
+      .report()
+    }
+  }
+}
+
+/// Never render argv[0], clap errors or errors returned by a custom parser.
 pub fn parse<T: FromArgMatches>(
-  mut command: Command,
+  command: Command,
 ) -> Result<T, ExitCode> {
-  let name = command.get_name().to_owned();
+  let program = match command.get_name() {
+    "sousarc-installer" => Program::Installer,
+    "cargo xtask" => Program::Xtask,
+    _ => return Err(ExitCode::from(2)),
+  };
   let matches = command
-    .try_get_matches_from_mut(
-      std::iter::once(std::ffi::OsString::from(&name))
+    .clone()
+    .try_get_matches_from(
+      std::iter::once(std::ffi::OsString::from(program.name()))
         .chain(std::env::args_os().skip(1)),
     )
-    .and_then(|args| T::from_arg_matches(&args));
-  matches.map_err(|error| {
-    match error.kind() {
-      ErrorKind::DisplayHelp | ErrorKind::DisplayVersion => {
-        if io::stdout().lock().write_all(error.to_string().as_bytes()).is_ok() {
-          ExitCode::SUCCESS
-        } else {
-          Diagnostic::new(Stage::Tool, &anyhow::anyhow!("help output")).report()
-        }
+    .map_err(|error| match error.kind() {
+      ErrorKind::DisplayHelp => {
+        GeneratedHelp::render(command, false).publish()
       }
-      _ => {
-        let _ = writeln!(io::stderr().lock(), "引数が不正です。入力値は非表示です。{name} --help で使用法を確認してください。");
-        ExitCode::from(2)
+      ErrorKind::DisplayVersion => {
+        GeneratedHelp::render(command, true).publish()
       }
-    }
-  })
+      _ => program.invalid(),
+    })?;
+  T::from_arg_matches(&matches).map_err(|_| program.invalid())
 }
 
 pub fn stage<T>(result: Result<T>, stage: Stage) -> Result<T> {
@@ -249,8 +322,27 @@ impl fmt::Display for Stage {
   }
 }
 
-/// Fixed progress notices. Only the role, a boolean result or a checked
-/// digest can be provided by a caller.
+/// Public artifact fingerprints must consist of exactly 32 bytes in hex.
+pub struct Fingerprint<'a>(&'a str);
+
+impl<'a> Fingerprint<'a> {
+  pub fn new(value: &'a str) -> Result<Self> {
+    anyhow::ensure!(
+      value.len() == 64
+        && value.bytes().all(|b| b.is_ascii_hexdigit()),
+      Cause::InvalidOutput
+    );
+    Ok(Self(value))
+  }
+}
+
+impl fmt::Display for Fingerprint<'_> {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    f.write_str(self.0)
+  }
+}
+
+/// Fixed progress notices. Only typed public values can be provided.
 pub enum Progress<'a> {
   Installed(sousarc_layout::Role),
   Config(sousarc_layout::Role, bool),
@@ -263,9 +355,12 @@ pub enum Progress<'a> {
   DevCertificates,
   KeyPair,
   Compiled,
-  Index(&'a str),
-  Bundle(&'a str),
-  Archive { archive: &'a str, index: &'a str },
+  Index(Fingerprint<'a>),
+  Bundle(Fingerprint<'a>),
+  Archive {
+    archive: Fingerprint<'a>,
+    index: Fingerprint<'a>,
+  },
   PreviewBackup,
   PreviewReady,
   PreviewUnchecked,
@@ -285,16 +380,12 @@ pub enum PreviewState {
 }
 
 impl Progress<'_> {
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only closed progress notices and validated public fingerprints"
+  )]
   pub fn send(self) -> Result<()> {
     use Progress::*;
-    let digest = |value: &str| -> Result<()> {
-      anyhow::ensure!(
-        value.len() == 64
-          && value.bytes().all(|b| b.is_ascii_hexdigit()),
-        Cause::InvalidOutput
-      );
-      Ok(())
-    };
     let mut out = io::stdout().lock();
     match self {
       Installed(role) => writeln!(
@@ -345,19 +436,15 @@ impl Progress<'_> {
         writeln!(out, "コンパイル成果物を配置しました。")?
       }
       Index(hash) => {
-        digest(hash)?;
         writeln!(out, "準備物の SHA-256  {hash}")?;
       }
       Bundle(hash) => {
-        digest(hash)?;
         writeln!(
           out,
           "システム用の準備物\nSHA-256  {hash}\n管理者は信頼できる xtask で deploy または update --dest / --from DIR --sha256 HEX を実行してください。"
         )?;
       }
       Archive { archive, index } => {
-        digest(archive)?;
-        digest(index)?;
         writeln!(
           out,
           "インストーラ\nアーカイブ SHA-256  {archive}\n索引 SHA-256  {index}"
@@ -401,5 +488,25 @@ impl Progress<'_> {
       )?,
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+
+  #[test]
+  fn public_fingerprints_have_a_fixed_size_and_alphabet() {
+    let valid = "3e".repeat(32);
+    let fingerprint = Fingerprint::new(&valid).unwrap();
+    assert!(fingerprint.to_string() == valid);
+    for value in [
+      "3".repeat(63),
+      "4".repeat(65),
+      "z".repeat(64),
+      format!("{}\n", "e".repeat(63)),
+    ] {
+      assert!(Fingerprint::new(&value).is_err());
+    }
   }
 }

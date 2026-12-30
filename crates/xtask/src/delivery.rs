@@ -34,8 +34,10 @@ pub(crate) fn prepare(
   let digest = bundle::write(stage.path(), roles)?;
   crate::check_absent(&out)?;
   fs::rename(stage.path(), &out)?;
-  sousarc_installer::diagnostic::Progress::Bundle(&digest)
-    .send()?;
+  sousarc_installer::diagnostic::Progress::Bundle(
+    sousarc_installer::diagnostic::Fingerprint::new(&digest)?,
+  )
+  .send()?;
   Ok(())
 }
 

@@ -416,7 +416,10 @@ async fn forward(up: Upstream, req: Request) -> Response {
       let mut failure =
         api_error(StatusCode::BAD_GATEWAY, "unavailable");
       if parts.uri.path().starts_with("/api/v1/auth/") {
-        auth_gateway::diagnose(&mut failure, &error);
+        auth_gateway::attach_failure_header(
+          &mut failure,
+          &error,
+        );
       }
       return failure;
     }

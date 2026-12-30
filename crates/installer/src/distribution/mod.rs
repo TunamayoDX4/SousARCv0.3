@@ -149,6 +149,10 @@ pub(crate) fn verified<T>(
   inspect(&root, &found)
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Validated public build metadata and fixed version label only"
+)]
 fn report(
   server: Option<Role>,
   info: &BuildInfo,

@@ -54,6 +54,17 @@ fn parse_and_operation_failures_are_fixed_and_help_is_separate()
   assert!(help.status.success() && help.stderr.is_empty());
   let text = String::from_utf8_lossy(&help.stdout);
   assert!(text.contains("--dest") && !text.contains("Private"));
+  for args in [
+    &["verify", "--dest", "PrivateArgument", "--help"][..],
+    &["help", "verify"],
+  ] {
+    let help = installer().args(args).output().unwrap();
+    assert!(help.status.success() && help.stderr.is_empty());
+    let text = String::from_utf8_lossy(&help.stdout);
+    assert!(
+      text.contains("--dest") && !text.contains("Private")
+    );
+  }
 }
 
 #[cfg(target_os = "linux")]

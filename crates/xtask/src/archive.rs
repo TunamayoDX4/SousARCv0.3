@@ -76,8 +76,12 @@ pub(crate) fn create(
   pack(archive.as_file_mut(), &root, &executables)?;
   let digest = publish(archive, &workspace, &out)?;
   sousarc_installer::diagnostic::Progress::Archive {
-    archive: &digest,
-    index: &index,
+    archive: sousarc_installer::diagnostic::Fingerprint::new(
+      &digest,
+    )?,
+    index: sousarc_installer::diagnostic::Fingerprint::new(
+      &index,
+    )?,
   }
   .send()?;
   Ok(())

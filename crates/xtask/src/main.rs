@@ -21,7 +21,6 @@ use sousarc_installer::{
 use sousarc_startup::{StartupError, io_cause};
 use std::{
   env,
-  io::{self, IsTerminal},
   path::{Path, PathBuf},
   process::{Command, ExitCode},
 };
@@ -115,9 +114,7 @@ fn main() -> ExitCode {
       if let Some(report) =
         error.downcast_ref::<check_log_output::Report>()
       {
-        use std::io::Write;
-        let _ = write!(io::stderr().lock(), "{report}");
-        return ExitCode::FAILURE;
+        return report_violations(report);
       }
       Diagnostic::new(stage, &error).report()
     }
@@ -125,10 +122,21 @@ fn main() -> ExitCode {
   }
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only file locations and fixed output rule names"
+)]
+fn report_violations(
+  report: &check_log_output::Report,
+) -> ExitCode {
+  use std::io::Write;
+  let _ = write!(std::io::stderr().lock(), "{report}");
+  ExitCode::FAILURE
+}
+
 fn run_cli(stage: &mut Stage) -> Result<ExitCode> {
-  let interactive = env::args_os().nth(1).is_none()
-    && io::stdin().is_terminal()
-    && io::stdout().is_terminal();
+  let interactive =
+    env::args_os().nth(1).is_none() && tui::has_terminal();
   let task = if interactive {
     *stage = Stage::Menu;
     ensure!(tui::available(), "対話端末が必要です。");

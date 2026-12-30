@@ -278,6 +278,10 @@ pub(crate) fn check_output_paths(
   Ok(paths)
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Interactive configuration prompts with echo disabled"
+)]
 pub fn generate(
   root: &Path,
   dir: &Path,

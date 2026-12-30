@@ -6,7 +6,7 @@ use std::{error::Error, io};
 
 const HEADER: &str = "x-sousarc-upstream-error";
 
-pub(super) fn diagnose(
+pub(super) fn attach_failure_header(
   response: &mut Response,
   error: &reqwest::Error,
 ) {

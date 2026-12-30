@@ -599,8 +599,10 @@ pub(super) fn import(
   }
   let contents =
     check_metadata(stage, &selection, &index, digest)?;
-  crate::diagnostic::Progress::Index(&contents.digest)
-    .send()?;
+  crate::diagnostic::Progress::Index(
+    crate::diagnostic::Fingerprint::new(&contents.digest)?,
+  )
+  .send()?;
   Ok(contents)
 }
 
