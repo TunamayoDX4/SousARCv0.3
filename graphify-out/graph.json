@@ -77563,7 +77563,7 @@
       "file_type": "code",
       "norm_label": "a_process_that_dies_after_exec_is_not_ready_without_https()",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1294"
+      "source_location": "L1312"
     },
     {
       "id": "crates_xtask_tests_preview_startup_authority",
@@ -229168,7 +229168,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1295",
+      "source_location": "L1313",
       "weight": 1.0
     },
     {
@@ -229180,7 +229180,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1296",
+      "source_location": "L1314",
       "weight": 1.0
     },
     {
@@ -229192,7 +229192,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1297",
+      "source_location": "L1315",
       "weight": 1.0
     },
     {
@@ -229204,7 +229204,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1305",
+      "source_location": "L1323",
       "weight": 1.0
     },
     {
@@ -229216,7 +229216,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1314",
+      "source_location": "L1332",
       "weight": 1.0
     },
     {
@@ -230716,7 +230716,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1262",
+      "source_location": "L1264",
       "weight": 1.0
     },
     {
@@ -230728,7 +230728,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1271",
+      "source_location": "L1273",
       "weight": 1.0
     },
     {
@@ -230740,7 +230740,7 @@
       "confidence_score": 1.0,
       "context": "call",
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1286",
+      "source_location": "L1304",
       "weight": 1.0
     },
     {
@@ -541749,7 +541749,7 @@
       "confidence": "EXTRACTED",
       "confidence_score": 1.0,
       "source_file": "crates/xtask/tests/preview_startup.rs",
-      "source_location": "L1294",
+      "source_location": "L1312",
       "weight": 1.0
     },
     {
@@ -625044,5 +625044,5 @@
     }
   ],
   "hyperedges": [],
-  "built_at_commit": "77c69fa9ab28cf4d5f4b92653cc112aa21e8b33f"
+  "built_at_commit": "3645af5c27c3b918ceece49851a955d298bd130c"
 }
