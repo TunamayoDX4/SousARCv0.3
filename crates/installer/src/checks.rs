@@ -1,4 +1,14 @@
 //! Read-only diagnostics for the installed services and their settings.
+//!
+//! The installer calls `inspect` for the menu and `run` for the CLI.
+//! On Linux, preview uses `preview_preflight(root, authority, content)`
+//! with the validated inspections. If `report.failures() == 0`, call
+//! `report.write_warnings()?`. Otherwise attach the report to the
+//! startup failure. The menu uses `report.lines()` in inspection order.
+//!
+//! Add findings in `detail` using only fixed labels and closed types.
+//! Keep input values and upstream errors in the checks that use them.
+mod detail;
 mod startup;
 #[cfg(target_os = "linux")]
 pub use startup::preview_preflight;
@@ -8,7 +18,11 @@ use crate::display::{config_error, path_error};
 use crate::{
   commands::Check, diagnostic::Cause, distribution, settings,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
+use detail::{
+  Component, Detail, EnvironmentKey, EnvironmentStatus, Label,
+  Problem,
+};
 use sousarc_config::Inspection;
 use sousarc_layout::{BuildInfo, Role};
 use std::io::Write;
@@ -34,6 +48,7 @@ pub(crate) fn inspect(check: &Check) -> Result<Report> {
   }
 }
 
+/// Ordered findings shared by the installer menu, CLI and Linux preview.
 #[derive(Default)]
 pub struct Report {
   findings: Vec<Finding>,
@@ -52,7 +67,7 @@ enum Outcome {
 
 struct Finding {
   outcome: Outcome,
-  detail: String,
+  detail: Detail,
 }
 
 impl std::fmt::Display for Finding {
@@ -100,13 +115,25 @@ impl Report {
   #[cfg(test)]
   pub(crate) fn example() -> Self {
     let mut report = Self::default();
-    report.pass("署名");
-    report.fail("authority.listen");
+    report.pass(Detail::ExampleSignature);
+    report.fail(Detail::ExampleListener);
     report
   }
 
+  /// Write only warning findings, including their repair guidance.
   pub fn write_warnings(&self) -> Result<()> {
-    let mut output = std::io::stderr().lock();
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "Preview writes only typed check warnings to stderr"
+    )]
+    let output = std::io::stderr().lock();
+    self.write_warnings_to(output)
+  }
+
+  fn write_warnings_to(
+    &self,
+    mut output: impl Write,
+  ) -> Result<()> {
     for finding in &self.findings {
       if finding.outcome == Outcome::Warning {
         writeln!(output, "{finding}")?;
@@ -115,77 +142,64 @@ impl Report {
     Ok(())
   }
 
+  /// Count failed checks. Warnings and unchecked items are separate.
   pub fn failures(&self) -> usize {
     self.failures
   }
 
+  /// Render one entry per finding, including any nested diagnostic lines.
   pub fn lines(&self) -> Vec<String> {
     self.findings.iter().map(ToString::to_string).collect()
   }
 
-  fn record(
-    &mut self,
-    outcome: Outcome,
-    detail: impl AsRef<str>,
-  ) {
+  fn record(&mut self, outcome: Outcome, detail: Detail) {
     if self.problems_only
       && matches!(outcome, Outcome::Pass | Outcome::Unchecked)
     {
       return;
     }
     self.failures += usize::from(outcome == Outcome::Failure);
-    self.findings.push(Finding {
-      outcome,
-      detail: detail.as_ref().to_owned(),
-    });
+    self.findings.push(Finding { outcome, detail });
   }
 
-  fn pass(&mut self, message: impl AsRef<str>) {
-    self.record(Outcome::Pass, message);
+  fn pass(&mut self, detail: Detail) {
+    self.record(Outcome::Pass, detail);
   }
 
-  fn fail(&mut self, message: impl AsRef<str>) {
-    self.record(Outcome::Failure, message);
+  fn fail(&mut self, detail: Detail) {
+    self.record(Outcome::Failure, detail);
   }
 
-  fn unchecked(&mut self, message: impl AsRef<str>) {
-    self.record(Outcome::Unchecked, message);
+  fn unchecked(&mut self, detail: Detail) {
+    self.record(Outcome::Unchecked, detail);
   }
 
-  fn warn(&mut self, message: impl AsRef<str>) {
-    self.record(Outcome::Warning, message);
+  fn warn(&mut self, detail: Detail) {
+    self.record(Outcome::Warning, detail);
   }
 
   fn check<T>(
     &mut self,
-    label: &str,
-    result: Result<T>,
+    label: Label,
+    result: Result<T, Problem>,
   ) -> Option<T> {
     match result {
       Ok(value) => {
-        self.pass(label);
+        self.pass(Detail::Checked(label, None));
         Some(value)
       }
-      Err(error) => {
-        let detail = if let Some(diagnostic) =
-          error.downcast_ref::<sousarc_startup::StartupError>()
-        {
-          diagnostic.to_string()
-        } else if let Some(io) =
-          error.downcast_ref::<std::io::Error>()
-        {
-          sousarc_startup::io_cause(io)
-        } else {
-          "対象の配置・設定と読取権限を確認してください。"
-            .to_owned()
-        };
-        self.fail(format!("{label}\n{detail}"));
+      Err(problem) => {
+        self.fail(Detail::Checked(label, Some(problem)));
         None
       }
     }
   }
 
   fn finish(self) -> Result<()> {
+    #[expect(
+      clippy::disallowed_methods,
+      reason = "The check CLI writes typed findings to stdout"
+    )]
     let mut out = std::io::stdout().lock();
     for finding in self.findings {
       writeln!(out, "{finding}")?;
@@ -199,16 +213,12 @@ fn validate_source(
   report: &mut Report,
   source: &settings::Source,
 ) -> Option<Inspection> {
-  let label = format!(
-    "{} の設定ファイル（構文・型・意味）",
-    source.role.name()
-  );
   report.check(
-    &label,
+    Label::Config(source.role),
     source
       .original
       .as_deref()
-      .context("設定ファイルがありません。")
+      .ok_or(Problem::Unavailable)
       .and_then(|text| {
         sousarc_config::validate(
           source.role,
@@ -216,7 +226,7 @@ fn validate_source(
           text,
         )
         .map_err(|error| {
-          config_error(error, &source.path).into()
+          Problem::Startup(config_error(error, &source.path))
         })
       }),
   )
@@ -228,23 +238,34 @@ fn environment(
   config: &Inspection,
   check_process: bool,
 ) {
-  let role = role.name();
   for (name, settings) in &config.environment {
-    let keys =
-      settings.iter().copied().collect::<Vec<_>>().join("、");
-    let label = format!("{role} {keys} 環境変数");
+    let keys: Vec<_> = settings
+      .iter()
+      .copied()
+      .map(EnvironmentKey::from_name)
+      .collect();
     if !crate::display::visible_env(name) {
-      report.warn(format!(
-        "{role} {keys} 環境変数名を確認してください。"
+      report.warn(Detail::Environment(
+        role,
+        keys.clone(),
+        EnvironmentStatus::CheckName,
       ));
     }
     if !check_process {
       continue;
     }
     if std::env::var_os(name).is_some() {
-      report.pass(format!("{label}（現在のプロセスに存在）"));
+      report.pass(Detail::Environment(
+        role,
+        keys,
+        EnvironmentStatus::Present,
+      ));
     } else {
-      report.unchecked(format!("{label}（現在のプロセスに未設定。サービス起動時の環境を確認してください。）"));
+      report.unchecked(Detail::Environment(
+        role,
+        keys,
+        EnvironmentStatus::Unset,
+      ));
     }
   }
 }
@@ -260,9 +281,7 @@ fn config(path: &Path, role: Option<Role>) -> Result<Report> {
     }
   }
   check_public_url(&mut report, &configs);
-  report.unchecked(
-    "サービスの稼働状態、起動時のファイル・通信・DB・実行環境",
-  );
+  report.unchecked(Detail::ConfigRuntime);
   Ok(report)
 }
 
@@ -275,72 +294,65 @@ fn check_public_url(
     configs.get(&Role::Content),
   ) else {
     if let Some(&role) = configs.keys().next() {
-      report.unchecked(settings::public_url_guidance(role));
+      report.unchecked(Detail::PublicUrlGuidance(role));
     }
     return;
   };
   match settings::validate_public_url(a, c) {
-    Ok(()) if c.public_url.is_none() => report.pass(
-      "両サービスの配置パスは直下（content.public_url 省略）",
-    ),
-    Ok(()) => report.pass(
-      "content.public_url の公開オリジンと配置パスが両サービスで一致",
-    ),
+    Ok(()) if c.public_url.is_none() => {
+      report.pass(Detail::PublicRoot)
+    }
+    Ok(()) => report.pass(Detail::PublicUrlMatch),
     Err(error) => {
-      let reason = error.downcast_ref::<Cause>().unwrap_or(&Cause::PublicOrigin);
-      report.fail(reason.to_string());
+      report.fail(match error.downcast_ref::<Cause>() {
+        Some(Cause::PublicPath) => Detail::PublicPathMismatch,
+        _ => Detail::PublicOriginMismatch,
+      })
     }
   }
 }
 
 fn schema_version(
   report: &mut Report,
-  component: &str,
+  component: Component,
   info: &BuildInfo,
 ) {
   let expected = sousarc_ssdf::SCHEMA_VERSION;
   match info.ssdf_schema_version {
-    Some(version) if version == expected => report.pass(format!(
-      "{component} SSDF スキーマ版 {version}（一致）"
-    )),
-    Some(_) => report.fail(format!(
-      "{component} SSDF スキーマ版（検証ツールと不一致）"
-    )),
-    None => report.fail(format!(
-      "{component} SSDF スキーマ版 不明（ビルド情報 v1、比較不可）"
-    )),
+    Some(version) if version == expected => {
+      report.pass(Detail::SchemaMatch(component))
+    }
+    Some(_) => report.fail(Detail::SchemaMismatch(component)),
+    None => report.fail(Detail::SchemaUnknown(component)),
   }
 }
 
 fn ssdf(dest: &Path) -> Result<Report> {
   distribution::verified(dest, |_, found| {
     let mut report = Report::default();
-    report.pass(
-      "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
-    );
-    report.pass(format!(
-      "検証ツール SSDF スキーマ版 {}",
-      sousarc_ssdf::SCHEMA_VERSION
-    ));
+    report.pass(Detail::Artifacts);
+    report.pass(Detail::ToolSchema);
     for role in Role::ALL {
       match found.roles.get(&role) {
-        Some(info) => {
-          schema_version(&mut report, role.binary(), info)
-        }
-        None => report.unchecked(format!(
-          "{}（このルートには未配備）",
-          role.binary()
+        Some(info) => schema_version(
+          &mut report,
+          Component::Service(role),
+          info,
+        ),
+        None => report.unchecked(Detail::NotInstalled(
+          Component::Service(role),
         )),
       }
       if role == Role::Content {
         if let Some(web) = &found.web {
-          schema_version(&mut report, "web", web);
+          schema_version(&mut report, Component::Web, web);
         } else {
-          report.unchecked("web（このルートには未配備）");
+          report
+            .unchecked(Detail::NotInstalled(Component::Web));
         }
       }
     }
-    report.unchecked("既存 DB・保存済み文書のスキーマ版");
+    report.unchecked(Detail::StoredSchema);
     Ok(report)
   })
 }

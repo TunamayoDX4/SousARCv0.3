@@ -12,11 +12,11 @@ pub(super) fn run(_: &Systemd) -> Result<Report> {
 #[cfg(target_os = "linux")]
 mod linux {
   use super::*;
-  use crate::commands::Scope;
+  use crate::{checks::detail::Detail, commands::Scope};
   use anyhow::{Context, bail, ensure};
   use sousarc_layout::Role;
   use sousarc_startup::io_cause;
-  use std::ffi::OsStr;
+  use std::{ffi::OsStr, fmt};
 
   pub(in super::super) fn run(
     options: &Systemd,
@@ -61,59 +61,114 @@ mod linux {
     options: &Systemd,
     program: &OsStr,
   ) {
-    let scope_name = match options.scope {
-      Scope::Preview => "ユーザーユニット（preview）",
-      Scope::System => "システムユニット（system）",
-    };
     for role in Role::ALL {
       if options.role.is_some_and(|selected| selected != role) {
         continue;
       }
       let name = unit_name(options, role);
-      if !valid_unit(name) {
-        report.fail(format!(
-          "{} {scope_name} ユニット名が不正です。",
-          role.name()
-        ));
-        continue;
-      }
-      let label = format!("{} {scope_name}", role.name());
-      match query(program, options.scope, name) {
-        Ok(State::Active) => {
-          report.pass(format!("{label} 稼働中（active）"))
-        }
-        Ok(State::Inactive) => {
-          report.fail(format!("{label} 停止中（inactive）"))
-        }
-        Ok(State::Failed) => {
-          report.fail(format!("{label} 異常終了（failed）"))
-        }
-        Ok(State::Missing) => {
-          report.fail(format!("{label} 未導入（not-found）"))
-        }
-        Ok(State::LoadError(state)) => report.fail(format!(
-          "{label} 読込不可（LoadState={state}）"
-        )),
-        Ok(State::Transition(state)) => report.fail(format!(
-          "{label} 状態遷移中または不明（ActiveState={state}）"
-        )),
-        Err(_) => {
-          report.fail(format!("{label} 照会失敗。ユーザーセッションと systemctl の応答を確認してください。"))
-        }
+      let state = if valid_unit(name) {
+        query(program, options.scope, name)
+          .unwrap_or(State::QueryFailed)
+      } else {
+        State::InvalidName
+      };
+      let active = state == State::Active;
+      let detail = Detail::Unit(Unit {
+        role,
+        scope: options.scope,
+        state,
+      });
+      if active {
+        report.pass(detail);
+      } else {
+        report.fail(detail);
       }
     }
-    report
-      .unchecked("サービスの応答・起動構成・実際の処理状態");
+    report.unchecked(Detail::ServiceResponse);
   }
 
-  #[derive(Debug, PartialEq, Eq)]
+  pub(in crate::checks) struct Unit {
+    role: Role,
+    scope: Scope,
+    state: State,
+  }
+
+  impl fmt::Display for Unit {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      let scope = match self.scope {
+        Scope::Preview => "ユーザーユニット（preview）",
+        Scope::System => "システムユニット（system）",
+      };
+      write!(f, "{} {scope} ", self.role.name())?;
+      match self.state {
+        State::Active => f.write_str("稼働中（active）"),
+        State::Inactive => f.write_str("停止中（inactive）"),
+        State::Failed => f.write_str("異常終了（failed）"),
+        State::Missing => f.write_str("未導入（not-found）"),
+        State::InvalidName => f.write_str("ユニット名が不正です。"),
+        State::QueryFailed => f.write_str("照会失敗。ユーザーセッションと systemctl の応答を確認してください。"),
+        State::LoadError(state) => write!(f, "読込不可（LoadState={state}）"),
+        State::Transition(state) => write!(f, "状態遷移中または不明（ActiveState={state}）"),
+      }
+    }
+  }
+
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
   enum State {
     Active,
     Inactive,
     Failed,
     Missing,
-    LoadError(&'static str),
-    Transition(&'static str),
+    InvalidName,
+    QueryFailed,
+    LoadError(LoadError),
+    Transition(Transition),
+  }
+
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  enum LoadError {
+    Masked,
+    Error,
+    BadSetting,
+    Stub,
+    Merged,
+    Unknown,
+  }
+
+  impl fmt::Display for LoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      f.write_str(match self {
+        Self::Masked => "masked",
+        Self::Error => "error",
+        Self::BadSetting => "bad-setting",
+        Self::Stub => "stub",
+        Self::Merged => "merged",
+        Self::Unknown => "不明",
+      })
+    }
+  }
+
+  #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+  enum Transition {
+    Activating,
+    Deactivating,
+    Reloading,
+    Refreshing,
+    Maintenance,
+    Unknown,
+  }
+
+  impl fmt::Display for Transition {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+      f.write_str(match self {
+        Self::Activating => "activating",
+        Self::Deactivating => "deactivating",
+        Self::Reloading => "reloading",
+        Self::Refreshing => "refreshing",
+        Self::Maintenance => "maintenance",
+        Self::Unknown => "不明",
+      })
+    }
   }
 
   fn query(
@@ -186,53 +241,70 @@ mod linux {
         "active" => Ok(State::Active),
         "inactive" => Ok(State::Inactive),
         "failed" => Ok(State::Failed),
-        "activating" => Ok(State::Transition("activating")),
-        "deactivating" => Ok(State::Transition("deactivating")),
-        "reloading" => Ok(State::Transition("reloading")),
-        "refreshing" => Ok(State::Transition("refreshing")),
-        "maintenance" => Ok(State::Transition("maintenance")),
-        _ => Ok(State::Transition("不明")),
+        "activating" => {
+          Ok(State::Transition(Transition::Activating))
+        }
+        "deactivating" => {
+          Ok(State::Transition(Transition::Deactivating))
+        }
+        "reloading" => {
+          Ok(State::Transition(Transition::Reloading))
+        }
+        "refreshing" => {
+          Ok(State::Transition(Transition::Refreshing))
+        }
+        "maintenance" => {
+          Ok(State::Transition(Transition::Maintenance))
+        }
+        _ => Ok(State::Transition(Transition::Unknown)),
       },
-      "masked" => Ok(State::LoadError("masked")),
-      "error" => Ok(State::LoadError("error")),
-      "bad-setting" => Ok(State::LoadError("bad-setting")),
-      "stub" => Ok(State::LoadError("stub")),
-      "merged" => Ok(State::LoadError("merged")),
-      _ => Ok(State::LoadError("不明")),
+      "masked" => Ok(State::LoadError(LoadError::Masked)),
+      "error" => Ok(State::LoadError(LoadError::Error)),
+      "bad-setting" => {
+        Ok(State::LoadError(LoadError::BadSetting))
+      }
+      "stub" => Ok(State::LoadError(LoadError::Stub)),
+      "merged" => Ok(State::LoadError(LoadError::Merged)),
+      _ => Ok(State::LoadError(LoadError::Unknown)),
     }
   }
 
   #[cfg(test)]
   mod tests {
     use super::*;
+    use crate::checks::tests::TestFailure;
     use std::{fs, os::unix::fs::PermissionsExt};
 
     #[test]
-    fn distinguishes_statuses_and_rejects_ambiguous_output() {
+    fn distinguishes_statuses_and_rejects_ambiguous_output()
+    -> Result<(), TestFailure> {
       for (active, state) in [
         ("active", State::Active),
         ("inactive", State::Inactive),
         ("failed", State::Failed),
-        ("activating", State::Transition("activating")),
-        ("private-value", State::Transition("不明")),
+        (
+          "activating",
+          State::Transition(Transition::Activating),
+        ),
+        (
+          "private-value",
+          State::Transition(Transition::Unknown),
+        ),
       ] {
         assert_eq!(
           parse(&format!(
             "ActiveState={active}\nLoadState=loaded\n"
-          ))
-          .unwrap(),
+          ))?,
           state
         );
       }
       assert_eq!(
-        parse("LoadState=not-found\nActiveState=inactive\n")
-          .unwrap(),
+        parse("LoadState=not-found\nActiveState=inactive\n")?,
         State::Missing
       );
       assert_eq!(
-        parse("LoadState=masked\nActiveState=inactive\n")
-          .unwrap(),
-        State::LoadError("masked")
+        parse("LoadState=masked\nActiveState=inactive\n")?,
+        State::LoadError(LoadError::Masked)
       );
       assert!(parse("ActiveState=active").is_err());
       assert!(
@@ -243,11 +315,12 @@ mod linux {
       assert!(!valid_unit("*.service"));
       assert!(!valid_unit("foo\nbar.service"));
       assert!(valid_unit("custom@instance.service"));
+      Ok(())
     }
 
     #[test]
     fn fake_systemctl_observes_only_show_and_selected_units()
-    -> Result<()> {
+    -> Result<(), TestFailure> {
       let dir = tempfile::tempdir()?;
       let script = dir.path().join("systemctl");
       fs::write(
@@ -265,6 +338,12 @@ case "$scope:$1" in
     printf 'LoadState=loaded\nActiveState=failed\n';;
   --system:sousarc-content.service)
     printf 'LoadState=not-found\nActiveState=inactive\n'; exit 1;;
+  --system:private-unit.service)
+    printf 'LoadState=loaded\nActiveState=private-stdout\n'
+    printf 'private-stderr\n' >&2;;
+  --system:private-ambiguous.service)
+    printf 'LoadState=loaded\nActiveState=active\nActiveState=private-stdout\n'
+    printf 'private-stderr\n' >&2;;
   *) printf 'private-value\n' >&2; exit 2;;
 esac
 "#,
@@ -324,10 +403,36 @@ esac
       assert!(
         !report.lines().join("\n").contains("private-value")
       );
+      options.role = Some(Role::Authority);
+      for (unit, expected) in [
+        (
+          "private-unit.service",
+          "状態遷移中または不明（ActiveState=不明）",
+        ),
+        (
+          "private-ambiguous.service",
+          "照会失敗。ユーザーセッションと systemctl の応答を確認してください。",
+        ),
+        ("private-invalid\n.service", "ユニット名が不正です。"),
+      ] {
+        options.authority_unit = Some(unit.into());
+        let mut report = Report::default();
+        inspect(&mut report, &options, script.as_os_str());
+        assert_eq!(report.failures(), 1);
+        assert!(
+          report.lines()[0]
+            == format!(
+              "失敗  authority システムユニット（system） {expected}"
+            )
+        );
+        assert!(!report.to_string().contains("private-"));
+      }
       Ok(())
     }
   }
 }
 
+#[cfg(target_os = "linux")]
+pub(super) use linux::Unit;
 #[cfg(target_os = "linux")]
 pub(super) use linux::run;
