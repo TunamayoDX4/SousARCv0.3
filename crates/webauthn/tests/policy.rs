@@ -38,17 +38,17 @@ impl Fixture {
     )
     .unwrap();
     let request = json!(options.public_key);
-    assert_eq!(
-      request["pubKeyCredParams"],
-      json!([{"alg":-7, "type":"public-key"}])
+    assert!(
+      request["pubKeyCredParams"]
+        == json!([{"alg":-7, "type":"public-key"}])
     );
-    assert_eq!(
-      request["authenticatorSelection"]["userVerification"],
-      "required"
+    assert!(
+      request["authenticatorSelection"]["userVerification"]
+        == "required"
     );
-    assert_eq!(
-      request["authenticatorSelection"]["residentKey"],
-      "discouraged"
+    assert!(
+      request["authenticatorSelection"]["residentKey"]
+        == "discouraged"
     );
     let reply = self
       .device
@@ -79,9 +79,9 @@ impl Fixture {
     let (options, state) =
       start_authentication(&self.rp, std::iter::once(key))
         .unwrap();
-    assert_eq!(
-      json!(options.public_key)["userVerification"],
-      "required"
+    assert!(
+      json!(options.public_key)["userVerification"]
+        == "required"
     );
     let proof = self
       .device
@@ -113,7 +113,7 @@ fn only_verified_es256_keys_can_advance() {
   assert!(proof.user_verified());
   update(&mut key, &proof).unwrap();
   assert!(proof.counter() > 0);
-  assert_eq!(update(&mut key, &proof), Err(Rejection::Counter));
+  assert!(update(&mut key, &proof) == Err(Rejection::Counter));
 }
 
 #[test]
@@ -232,9 +232,9 @@ fn excluded_ids_include_disallowed_keys_but_login_does_not() {
   let (login, _) =
     start_authentication(&f.rp, keys.iter()).unwrap();
   assert_eq!(login.public_key.allow_credentials.len(), 1);
-  assert_eq!(
-    &login.public_key.allow_credentials[0].id,
-    keys[1].cred_id()
+  assert!(
+    &login.public_key.allow_credentials[0].id
+      == keys[1].cred_id()
   );
 }
 

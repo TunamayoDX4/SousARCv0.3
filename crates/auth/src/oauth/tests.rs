@@ -59,6 +59,11 @@ impl BrowserTest {
       config.prepare().unwrap().with_batch_export(true),
       crate::delegations::Issuer::new(None),
     );
+    Self::seed(auth, dir).await
+  }
+
+  async fn seed(auth: Auth, dir: Option<TempDir>) -> Self {
+    let store = auth.0.store.clone();
     let account = Account {
       user: User {
         key: Uuid::now_v7().to_string(),
@@ -126,8 +131,11 @@ impl BrowserTest {
     let config = serde_json::from_value(json!({
       "public_origin": ORIGIN, "public_path": path, "rp_id": "localhost"
     })).unwrap();
-    let auth =
-      Auth::new(self.auth.0.store.clone(), config).unwrap();
+    let auth = Auth::unmeasured_for_test(
+      self.auth.0.store.clone(),
+      config,
+    )
+    .unwrap();
     Self {
       app: build(OAuth {
         auth: auth.clone(),
@@ -196,13 +204,12 @@ impl BrowserTest {
       .oneshot(req.body(body).unwrap())
       .await
       .unwrap();
-    assert_eq!(
-      response.headers()[header::CACHE_CONTROL],
-      "no-store"
+    assert!(
+      response.headers()[header::CACHE_CONTROL] == "no-store"
     );
-    assert_eq!(
-      response.headers()[header::REFERRER_POLICY],
-      "no-referrer"
+    assert!(
+      response.headers()[header::REFERRER_POLICY]
+        == "no-referrer"
     );
     let status = response.status();
     let body =
@@ -246,15 +253,15 @@ impl BrowserTest {
         .replace("&amp;", "&"),
     )
     .unwrap();
-    assert_eq!(
-      callback.origin(),
-      Url::parse(CALLBACK).unwrap().origin()
+    assert!(
+      callback.origin()
+        == Url::parse(CALLBACK).unwrap().origin()
     );
     let params: std::collections::HashMap<_, _> =
       callback.query_pairs().collect();
-    assert_eq!(params["iss"], self.auth.public_base());
-    assert_eq!(params["state"], "s/&");
-    assert_eq!(params["app"], "test");
+    assert!(params["iss"] == self.auth.public_base());
+    assert!(params["state"] == "s/&");
+    assert!(params["app"] == "test");
     params["code"].to_string()
   }
   async fn exchange(
@@ -360,18 +367,17 @@ async fn metadata_login_consent_and_session_binding() {
     .await;
   assert_eq!(status, 200);
   let meta: Value = serde_json::from_str(&body).unwrap();
-  assert_eq!(meta["issuer"], ORIGIN);
-  assert_eq!(
-    meta["scopes_supported"],
-    json!([READ, WRITE, IMAGES, BATCH_READ])
+  assert!(meta["issuer"] == ORIGIN);
+  assert!(
+    meta["scopes_supported"]
+      == json!([READ, WRITE, IMAGES, BATCH_READ])
   );
-  assert_eq!(
-    meta["token_endpoint_auth_methods_supported"],
-    json!(["none"])
+  assert!(
+    meta["token_endpoint_auth_methods_supported"]
+      == json!(["none"])
   );
-  assert_eq!(
-    meta["code_challenge_methods_supported"],
-    json!(["S256"])
+  assert!(
+    meta["code_challenge_methods_supported"] == json!(["S256"])
   );
   for path in [REST, MCP] {
     let (_, body) = f
@@ -383,14 +389,14 @@ async fn metadata_login_consent_and_session_binding() {
       )
       .await;
     let resource: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(resource["resource"], format!("{ORIGIN}{path}"));
-    assert_eq!(
-      resource["scopes_supported"],
-      if path == REST {
-        json!([READ, WRITE, IMAGES, BATCH_READ])
-      } else {
-        json!([READ, IMAGES, BATCH_READ])
-      }
+    assert!(resource["resource"] == format!("{ORIGIN}{path}"));
+    assert!(
+      resource["scopes_supported"]
+        == if path == REST {
+          json!([READ, WRITE, IMAGES, BATCH_READ])
+        } else {
+          json!([READ, IMAGES, BATCH_READ])
+        }
     );
   }
   let uri = f.authorize_uri();
@@ -487,13 +493,13 @@ async fn mounted_discovery_login_and_consent() {
     .await;
   assert_eq!(status, 200);
   let meta: Value = serde_json::from_str(&body).unwrap();
-  assert_eq!(meta["issuer"], issuer);
+  assert!(meta["issuer"] == issuer);
   for (key, endpoint) in [
     ("authorization_endpoint", "authorize"),
     ("token_endpoint", "token"),
     ("revocation_endpoint", "revoke"),
   ] {
-    assert_eq!(meta[key], format!("{issuer}/oauth/{endpoint}"));
+    assert!(meta[key] == format!("{issuer}/oauth/{endpoint}"));
   }
   for path in [REST, MCP] {
     let (_, body) = f
@@ -505,10 +511,9 @@ async fn mounted_discovery_login_and_consent() {
       )
       .await;
     let resource: Value = serde_json::from_str(&body).unwrap();
-    assert_eq!(resource["resource"], format!("{issuer}{path}"));
-    assert_eq!(
-      resource["authorization_servers"],
-      json!([issuer])
+    assert!(resource["resource"] == format!("{issuer}{path}"));
+    assert!(
+      resource["authorization_servers"] == json!([issuer])
     );
   }
   let uri =
@@ -579,9 +584,9 @@ async fn mounted_discovery_login_and_consent() {
     let bad = f.authorize_uri_for(&wrong, Some(READ));
     let (status, body) = f.call(&bad, None, None, None).await;
     assert_eq!(status, 400);
-    assert_eq!(
-      serde_json::from_str::<Value>(&body).unwrap()["error"],
-      "invalid_target"
+    assert!(
+      serde_json::from_str::<Value>(&body).unwrap()["error"]
+        == "invalid_target"
     );
   }
 }
@@ -593,7 +598,7 @@ async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
   let f = root.mounted("/sousarcv3");
   let moved = root.mounted("/sousarcv30");
   let issuer = format!("{ORIGIN}/sousarcv3");
-  assert_eq!(f.auth.public_base(), issuer);
+  assert!(f.auth.public_base() == issuer);
   let old = root.issue().await;
   let h = bearer(old["access_token"].as_str().unwrap());
   assert_eq!(
@@ -623,11 +628,11 @@ async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
         "invalid_grant",
       ),
     ];
-    for (server, wrong, error) in &rejected {
+    for (server, wrong, expected) in &rejected {
       let result = server
         .exchange(&for_resource(exchange(&code), wrong))
         .await;
-      assert_eq!(result.1["error"], *error);
+      assert!(result.1["error"] == *expected);
     }
     let (status, pair) = f
       .exchange(&for_resource(exchange(&code), &target))
@@ -635,8 +640,8 @@ async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
     assert_eq!(status, 200);
     let h = bearer(pair["access_token"].as_str().unwrap());
     let access = f.auth.oauth_access(&h, path).await.unwrap();
-    assert_eq!(access.public_origin, ORIGIN);
-    assert_eq!(access.public_path, "/sousarcv3");
+    assert!(access.public_origin == ORIGIN);
+    assert!(access.public_path == "/sousarcv3");
     assert_eq!(
       f.auth.oauth_access(&h, other).await.unwrap_err(),
       401
@@ -650,11 +655,11 @@ async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
       401
     );
     let raw = pair["refresh_token"].as_str().unwrap();
-    for (server, wrong, error) in &rejected {
+    for (server, wrong, expected) in &rejected {
       let result = server
         .exchange(&for_resource(refresh(raw), wrong))
         .await;
-      assert_eq!(result.1["error"], *error);
+      assert!(result.1["error"] == *expected);
     }
     let (status, renewed) =
       f.exchange(&for_resource(refresh(raw), &target)).await;
@@ -697,7 +702,7 @@ async fn code_pkce_client_resource_once_and_revocation_guards()
     tokio::join!(f.exchange(&args), f.exchange(&args));
   let (ok, other) = if a.0 == 200 { (a, b) } else { (b, a) };
   assert_eq!(ok.0, 200);
-  assert_eq!(other.1["error"], "invalid_grant");
+  assert!(other.1["error"] == "invalid_grant");
   let replayed = bearer(ok.1["access_token"].as_str().unwrap());
   assert!(f.auth.oauth_access(&replayed, REST).await.is_err());
   let fresh = f.issue().await;
@@ -707,21 +712,20 @@ async fn code_pkce_client_resource_once_and_revocation_guards()
     " {}",
     fresh["access_token"].as_str().unwrap()
   ));
-  assert_eq!(
+  assert!(
     f.auth
       .oauth_access(&spaced, REST)
       .await
       .unwrap()
-      .grant_id,
-    access.grant_id
+      .grant_id
+      == access.grant_id
   );
   assert!(access.read && access.write && !access.images);
-  assert_eq!(access.session_name, None);
-  assert_eq!(
-    access.target.as_ref().unwrap().kind,
-    TargetKind::Book
+  assert!(access.session_name.is_none());
+  assert!(
+    access.target.as_ref().unwrap().kind == TargetKind::Book
   );
-  assert_eq!(access.target.unwrap().key, BOOK);
+  assert!(access.target.unwrap().key == BOOK);
   assert!(access.expires_at > now());
   assert_eq!(
     f.auth.oauth_access(&h, MCP).await.unwrap_err(),
@@ -784,26 +788,25 @@ async fn rotation_replay_and_generation_invalidation() {
   p.push(("scope", "documents:read"));
   let (status, next) = f.exchange(&p).await;
   assert_eq!(status, 200);
-  assert_ne!(pair["refresh_token"], next["refresh_token"]);
+  assert!(pair["refresh_token"] != next["refresh_token"]);
   let h = bearer(next["access_token"].as_str().unwrap());
   let access = f.auth.oauth_access(&h, REST).await.unwrap();
   assert!(access.read && !access.write && !access.images);
   let mut expanded =
     refresh(next["refresh_token"].as_str().unwrap());
   expanded.push(("scope", "documents:write"));
-  assert_eq!(
-    f.exchange(&expanded).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&expanded).await.1["error"] == "invalid_scope"
   );
-  assert_eq!(f.exchange(&p).await.1["error"], "invalid_grant");
+  assert!(f.exchange(&p).await.1["error"] == "invalid_grant");
   assert!(f.auth.oauth_access(&h, REST).await.is_err());
-  assert_eq!(
+  assert!(
     f.exchange(&refresh(
       next["refresh_token"].as_str().unwrap()
     ))
     .await
-    .1["error"],
-    "invalid_grant"
+    .1["error"]
+      == "invalid_grant"
   );
 
   let pair = f.issue().await;
@@ -831,13 +834,13 @@ async fn rotation_replay_and_generation_invalidation() {
       .await
       .unwrap()
   );
-  assert_eq!(
+  assert!(
     f.exchange(&refresh(
       pair["refresh_token"].as_str().unwrap()
     ))
     .await
-    .1["error"],
-    "invalid_grant"
+    .1["error"]
+      == "invalid_grant"
   );
 }
 
@@ -849,7 +852,7 @@ async fn concurrent_refresh_invalidates_winning_family() {
   let (a, b) = tokio::join!(f.exchange(&p), f.exchange(&p));
   let (ok, other) = if a.0 == 200 { (a, b) } else { (b, a) };
   assert_eq!(ok.0, 200);
-  assert_eq!(other.1["error"], "invalid_grant");
+  assert!(other.1["error"] == "invalid_grant");
   assert!(
     f.auth
       .oauth_access(
@@ -914,9 +917,9 @@ async fn token_endpoint_rejects_client_credentials_and_wrong_media()
     assert!(response.status().is_client_error());
     let bytes =
       to_bytes(response.into_body(), 256).await.unwrap();
-    assert_eq!(
-      serde_json::from_slice::<Value>(&bytes).unwrap(),
-      json!({"error":expected})
+    assert!(
+      serde_json::from_slice::<Value>(&bytes).unwrap()
+        == json!({"error":expected})
     );
   }
 }
@@ -932,7 +935,8 @@ async fn tokens_survive_restart_and_expire_at_stored_deadlines()
   )
   .unwrap();
   let restarted =
-    Auth::new(f.auth.0.store.clone(), config).unwrap();
+    Auth::unmeasured_for_test(f.auth.0.store.clone(), config)
+      .unwrap();
   let live = restarted.oauth_access(&h, REST).await.unwrap();
   let grant_key = live
     .checks
@@ -960,13 +964,13 @@ async fn tokens_survive_restart_and_expire_at_stored_deadlines()
     Some(serde_json::to_vec(&grant).unwrap()),
   ));
   assert!(f.auth.0.store.commit(batch).await.unwrap());
-  assert_eq!(
+  assert!(
     f.exchange(&refresh(
       pair["refresh_token"].as_str().unwrap()
     ))
     .await
-    .1["error"],
-    "invalid_grant"
+    .1["error"]
+      == "invalid_grant"
   );
   let code = f.authorize().await;
   let key = format!("auth/oauth/code/{}", hash(&code));
@@ -980,9 +984,9 @@ async fn tokens_survive_restart_and_expire_at_stored_deadlines()
     .writes
     .push((key, Some(serde_json::to_vec(&record).unwrap())));
   assert!(f.auth.0.store.commit(batch).await.unwrap());
-  assert_eq!(
-    f.exchange(&exchange(&code)).await.1["error"],
-    "invalid_grant"
+  assert!(
+    f.exchange(&exchange(&code)).await.1["error"]
+      == "invalid_grant"
   );
 }
 
@@ -1001,23 +1005,23 @@ async fn scope_declaration_limits_consent_exchange_and_rotation()
     .call(&f.authorize_uri(), None, Some(&f.cookie), None)
     .await;
   assert_eq!(status, 400);
-  assert_eq!(
-    serde_json::from_str::<Value>(&body).unwrap()["error"],
-    "invalid_scope"
+  assert!(
+    serde_json::from_str::<Value>(&body).unwrap()["error"]
+      == "invalid_scope"
   );
-  assert_eq!(
-    f.exchange(&exchange(&pending)).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&exchange(&pending)).await.1["error"]
+      == "invalid_scope"
   );
-  assert_eq!(
-    f.exchange(&refresh(refresh_token)).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&refresh(refresh_token)).await.1["error"]
+      == "invalid_scope"
   );
   let mut narrow = refresh(refresh_token);
   narrow.push(("scope", READ));
   let (status, rotated) = f.exchange(&narrow).await;
   assert_eq!(status, 200);
-  assert_eq!(rotated["scope"], READ);
+  assert!(rotated["scope"] == READ);
   let uri = f.authorize_uri().replace("+documents%3Awrite", "");
   assert_eq!(
     f.call(&uri, None, Some(&f.cookie), None).await.0,
@@ -1049,13 +1053,13 @@ async fn renewal_needs_declaration_at_consent_and_exchange() {
     f.exchange(&exchange(&renewable)).await;
   assert_eq!(status, 200);
   assert!(access.get("refresh_token").is_none());
-  assert_eq!(
+  assert!(
     f.exchange(&refresh(
       pair["refresh_token"].as_str().unwrap()
     ))
     .await
-    .1["error"],
-    "invalid_client"
+    .1["error"]
+      == "invalid_client"
   );
 
   f.remember(metadata());
@@ -1079,9 +1083,8 @@ async fn loopback_code_binds_the_port_used_for_consent() {
     .find(|(k, _)| *k == "redirect_uri")
     .unwrap()
     .1 = registered;
-  assert_eq!(
-    f.exchange(&wrong_port).await.1["error"],
-    "invalid_grant"
+  assert!(
+    f.exchange(&wrong_port).await.1["error"] == "invalid_grant"
   );
   let (status, pair) = f.exchange(&exchange(&code)).await;
   assert_eq!(status, 200);
@@ -1102,9 +1105,9 @@ async fn mcp_grants_are_read_only_and_audience_bound() {
   let (status, body) =
     f.call(&uri, None, Some(&f.cookie), None).await;
   assert_eq!(status, 400);
-  assert_eq!(
-    serde_json::from_str::<Value>(&body).unwrap()["error"],
-    "invalid_scope"
+  assert!(
+    serde_json::from_str::<Value>(&body).unwrap()["error"]
+      == "invalid_scope"
   );
   let uri = uri.replace("+documents%3Awrite", "");
   let (status, page) =
@@ -1129,17 +1132,16 @@ async fn mcp_grants_are_read_only_and_audience_bound() {
   .await
   .1;
   assert_eq!(page["total"], 1);
-  assert_eq!(
-    page["items"][0]["resource"],
-    format!("{ORIGIN}{MCP}")
+  assert!(
+    page["items"][0]["resource"] == format!("{ORIGIN}{MCP}")
   );
-  assert_eq!(page["items"][0]["write"], false);
+  assert!(page["items"][0]["write"] == false);
   let revoked = management_tests::revoke_integrations(
     &f,
     json!({"all":true,"revision":page["revision"]}),
   )
   .await;
-  assert_eq!(revoked, (StatusCode::OK, json!({"revoked":1})));
+  assert!(revoked == (StatusCode::OK, json!({"revoked":1})));
   assert!(f.auth.oauth_access(&h, MCP).await.is_err());
 }
 
@@ -1167,9 +1169,9 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       let (status, body) =
         f.call(&uri, None, Some(&f.cookie), None).await;
       assert_eq!(status, 400);
-      assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["error"],
-        "invalid_scope"
+      assert!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]
+          == "invalid_scope"
       );
     }
     let uri = f.authorize_uri_for(resource, Some(scope));
@@ -1195,9 +1197,8 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
     } else {
       RESOURCE
     };
-    assert_eq!(
-      f.exchange(&params).await.1["error"],
-      "invalid_grant"
+    assert!(
+      f.exchange(&params).await.1["error"] == "invalid_grant"
     );
     params
       .iter_mut()
@@ -1205,20 +1206,19 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       .unwrap()
       .1 = resource;
     params.push(("scope", READ));
-    assert_eq!(
-      f.exchange(&params).await.1["error"],
-      "invalid_request"
+    assert!(
+      f.exchange(&params).await.1["error"] == "invalid_request"
     );
     params.pop();
     let (status, pair) = f.exchange(&params).await;
     assert_eq!(status, 200);
-    assert_eq!(pair["scope"], scope);
+    assert!(pair["scope"] == scope);
     let h = bearer(pair["access_token"].as_str().unwrap());
     let access = f.auth.oauth_access(&h, path).await.unwrap();
     assert!(
       access.read && access.images && !access.batch_export
     );
-    assert_eq!(access.write, path == REST);
+    assert!(access.write == (path == REST));
     assert!(f.auth.oauth_access(&h, other).await.is_err());
     let id = access.grant_id.strip_prefix("oauth:").unwrap();
     let detail_path = format!("/integrations/oauth/{id}");
@@ -1238,7 +1238,7 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
         .iter()
         .find(|row| row["id"] == id)
         .unwrap();
-      assert_eq!(row["images"], true);
+      assert!(row["images"] == true);
     }
     let (_, detail) = management_tests::manage(
       &f,
@@ -1246,7 +1246,7 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       Some(&f.cookie),
     )
     .await;
-    assert_eq!(detail["images"], true);
+    assert!(detail["images"] == true);
 
     let mut rotate =
       refresh(pair["refresh_token"].as_str().unwrap());
@@ -1259,9 +1259,8 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
     } else {
       RESOURCE
     };
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_grant"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_grant"
     );
     rotate
       .iter_mut()
@@ -1271,7 +1270,7 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
     // An omitted scope retains the approved image permission.
     let (status, retained) = f.exchange(&rotate).await;
     assert_eq!(status, 200);
-    assert_eq!(retained["scope"], scope);
+    assert!(retained["scope"] == scope);
     let h = bearer(retained["access_token"].as_str().unwrap());
     let guard = f.auth.oauth_access(&h, path).await.unwrap();
     assert!(guard.images);
@@ -1295,14 +1294,13 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       .unwrap()
       .1 = resource;
     rotate.push(("scope", IMAGES));
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_scope"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_scope"
     );
     rotate.last_mut().unwrap().1 = READ;
     let (status, narrowed) = f.exchange(&rotate).await;
     assert_eq!(status, 200);
-    assert_eq!(narrowed["scope"], READ);
+    assert!(narrowed["scope"] == READ);
     assert!(
       !f.auth
         .0
@@ -1326,9 +1324,8 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       .unwrap()
       .1 = resource;
     rotate.push(("scope", "documents:read images:read"));
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_scope"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_scope"
     );
     let (_, detail) = management_tests::manage(
       &f,
@@ -1336,7 +1333,7 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       Some(&f.cookie),
     )
     .await;
-    assert_eq!(detail["images"], false);
+    assert!(detail["images"] == false);
     for (endpoint, list_key) in
       [("/oauth-grants", "grants"), ("/integrations", "items")]
     {
@@ -1352,18 +1349,17 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
         .iter()
         .find(|row| row["id"] == id)
         .unwrap();
-      assert_eq!(row["images"], false);
+      assert!(row["images"] == false);
     }
     let revoked = management_tests::revoke_integrations(
       &f,
       json!({"items":[{"kind":"oauth","id":id}]}),
     )
     .await;
-    assert_eq!(revoked, (StatusCode::OK, json!({"revoked":1})));
+    assert!(revoked == (StatusCode::OK, json!({"revoked":1})));
     assert!(f.auth.oauth_access(&h, path).await.is_err());
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_grant"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_grant"
     );
   }
 }
@@ -1398,31 +1394,29 @@ async fn image_scope_obeys_client_ceiling_at_consent_exchange_and_refresh()
   let (status, body) =
     f.call(&uri, None, Some(&f.cookie), None).await;
   assert_eq!(status, 400);
-  assert_eq!(
-    serde_json::from_str::<Value>(&body).unwrap()["error"],
-    "invalid_scope"
+  assert!(
+    serde_json::from_str::<Value>(&body).unwrap()["error"]
+      == "invalid_scope"
   );
-  assert_eq!(
-    f.exchange(&exchange(&pending)).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&exchange(&pending)).await.1["error"]
+      == "invalid_scope"
   );
   let mut rotate =
     refresh(pair["refresh_token"].as_str().unwrap());
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_scope"
   );
   rotate.push(("scope", READ));
   let (status, pair) = f.exchange(&rotate).await;
   assert_eq!(status, 200);
-  assert_eq!(pair["scope"], READ);
+  assert!(pair["scope"] == READ);
   f.remember(allowed);
   let mut rotate =
     refresh(pair["refresh_token"].as_str().unwrap());
   rotate.push(("scope", scope));
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_scope"
   );
 
   // Explicit image grants can also be revoked before narrowing.
@@ -1486,7 +1480,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
   assert!(store.commit(batch).await.unwrap());
   let (status, pair) = f.exchange(&exchange(&code)).await;
   assert_eq!(status, 200);
-  assert_eq!(pair["scope"], READ);
+  assert!(pair["scope"] == READ);
   management_tests::manage(
     &f,
     Request::get("/integrations"),
@@ -1531,8 +1525,8 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
       Some(&f.cookie),
     )
     .await;
-    assert_eq!(rows[list_key][0]["images"], false);
-    assert_eq!(rows[list_key][0]["batch_export"], false);
+    assert!(rows[list_key][0]["images"] == false);
+    assert!(rows[list_key][0]["batch_export"] == false);
   }
   let (_, detail) = management_tests::manage(
     &f,
@@ -1540,24 +1534,22 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
     Some(&f.cookie),
   )
   .await;
-  assert_eq!(detail["images"], false);
+  assert!(detail["images"] == false);
   let mut rotate =
     refresh(pair["refresh_token"].as_str().unwrap());
   rotate.push(("scope", "documents:read images:read"));
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_scope"
   );
   rotate.last_mut().unwrap().1 =
     "documents:read documents:batch-read";
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_scope"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_scope"
   );
   rotate.pop();
   let (status, next) = f.exchange(&rotate).await;
   assert_eq!(status, 200);
-  assert_eq!(next["scope"], READ);
+  assert!(next["scope"] == READ);
   let h = bearer(next["access_token"].as_str().unwrap());
   assert!(!f.auth.oauth_access(&h, REST).await.unwrap().images);
 }
@@ -1566,7 +1558,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
 async fn batch_scope_requires_consent_read_and_client_support()
 {
   let f = BrowserTest::new().await;
-  let off = Auth::new(
+  let off = Auth::unmeasured_for_test(
     f.auth.0.store.clone(),
     serde_json::from_value(
       json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
@@ -1593,9 +1585,9 @@ async fn batch_scope_requires_consent_read_and_client_support()
       let (status, body) =
         f.call(&uri, None, Some(&f.cookie), None).await;
       assert_eq!(status, 400);
-      assert_eq!(
-        serde_json::from_str::<Value>(&body).unwrap()["error"],
-        "invalid_scope"
+      assert!(
+        serde_json::from_str::<Value>(&body).unwrap()["error"]
+          == "invalid_scope"
       );
     }
     let uri = f.authorize_uri_for(resource, Some(scope));
@@ -1620,24 +1612,23 @@ async fn batch_scope_requires_consent_read_and_client_support()
     let (status, body) =
       f.call(&uri, None, Some(&f.cookie), None).await;
     assert_eq!(status, 400);
-    assert_eq!(
-      serde_json::from_str::<Value>(&body).unwrap()["error"],
-      "invalid_scope"
+    assert!(
+      serde_json::from_str::<Value>(&body).unwrap()["error"]
+        == "invalid_scope"
     );
-    assert_eq!(
-      f.exchange(&params).await.1["error"],
-      "invalid_scope"
+    assert!(
+      f.exchange(&params).await.1["error"] == "invalid_scope"
     );
     f.remember(allowed.clone());
     let (status, pair) = f.exchange(&params).await;
     assert_eq!(status, 200);
-    assert_eq!(pair["scope"], scope);
+    assert!(pair["scope"] == scope);
     let headers =
       bearer(pair["access_token"].as_str().unwrap());
     let access =
       f.auth.oauth_access(&headers, path).await.unwrap();
     assert!(access.batch_export && access.read);
-    assert_eq!(access.images, path == REST);
+    assert!(access.images == (path == REST));
     let disabled =
       off.oauth_access(&headers, path).await.unwrap();
     assert!(disabled.read && !disabled.batch_export);
@@ -1649,7 +1640,7 @@ async fn batch_scope_requires_consent_read_and_client_support()
       Some(&f.cookie),
     )
     .await;
-    assert_eq!(detail["batch_export"], true);
+    assert!(detail["batch_export"] == true);
 
     let rotate = for_resource(
       refresh(pair["refresh_token"].as_str().unwrap()),
@@ -1657,20 +1648,19 @@ async fn batch_scope_requires_consent_read_and_client_support()
     );
     let (status, retained) = f.exchange(&rotate).await;
     assert_eq!(status, 200);
-    assert_eq!(retained["scope"], scope);
+    assert!(retained["scope"] == scope);
     let mut rotate = for_resource(
       refresh(retained["refresh_token"].as_str().unwrap()),
       resource,
     );
     f.remember(restricted);
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_scope"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_scope"
     );
     rotate.push(("scope", READ));
     let (status, narrowed) = f.exchange(&rotate).await;
     assert_eq!(status, 200);
-    assert_eq!(narrowed["scope"], READ);
+    assert!(narrowed["scope"] == READ);
     let headers =
       bearer(narrowed["access_token"].as_str().unwrap());
     assert!(
@@ -1686,7 +1676,7 @@ async fn batch_scope_requires_consent_read_and_client_support()
       Some(&f.cookie),
     )
     .await;
-    assert_eq!(detail["batch_export"], false);
+    assert!(detail["batch_export"] == false);
     f.remember(allowed);
     let mut rotate = for_resource(
       refresh(narrowed["refresh_token"].as_str().unwrap()),
@@ -1694,9 +1684,246 @@ async fn batch_scope_requires_consent_read_and_client_support()
     );
     rotate
       .push(("scope", "documents:read documents:batch-read"));
-    assert_eq!(
-      f.exchange(&rotate).await.1["error"],
-      "invalid_scope"
+    assert!(
+      f.exchange(&rotate).await.1["error"] == "invalid_scope"
     );
   }
+}
+
+#[cfg(unix)]
+mod audited {
+  use super::*;
+  use crate::observation_tests::{
+    AuditFixture, FaultStore, operation, verified,
+  };
+  use sousarc_logging::{Code, Outcome, Relation, Stage};
+  use std::sync::atomic::Ordering::SeqCst;
+
+  #[tokio::test]
+  async fn consent_conflict_retries_one_batch_and_reuse_revokes_once()
+   {
+    let store = Arc::new(FaultStore::default());
+    let config = serde_json::from_value(
+      json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
+    )
+    .unwrap();
+    let fixture =
+      AuditFixture::new(store.clone(), config).await;
+    let f = BrowserTest::seed(fixture.auth.clone(), None).await;
+    let nonce = f.nonce().await;
+    store.conflict.store(true, SeqCst);
+    let code = f.approve(&nonce).await;
+    assert_eq!(store.commits.load(SeqCst), 2);
+    let replay = f
+      .call(
+        "/oauth/authorize",
+        Some(&decision(&nonce, BOOK)),
+        Some(&f.cookie),
+        Some(ORIGIN),
+      )
+      .await;
+    assert_eq!(replay.0, 403);
+    let (status, pair) = f.exchange(&exchange(&code)).await;
+    assert_eq!(status, 200);
+    let refresh_value = pair["refresh_token"].as_str().unwrap();
+    let (status, renewed) =
+      f.exchange(&refresh(refresh_value)).await;
+    assert_eq!(status, 200);
+    assert_eq!(
+      f.exchange(&refresh(refresh_value)).await.0,
+      400
+    );
+    assert_eq!(f.exchange(&exchange(&code)).await.0, 400);
+    let access = renewed["access_token"].as_str().unwrap();
+    assert!(
+      f.auth
+        .oauth_access(&bearer(access), REST)
+        .await
+        .is_err()
+    );
+    let invalid = [("client_id", CLIENT), ("token", access)];
+    assert_eq!(
+      f.call("/oauth/revoke", Some(&invalid), None, None)
+        .await
+        .0,
+      200
+    );
+    let rows = fixture.rows().await;
+    let consent = operation(&rows, Operation::OauthConsent);
+    assert_eq!(consent.len(), 2);
+    assert_eq!(
+      consent
+        .iter()
+        .filter(|r| r.actor_hash.is_some())
+        .count(),
+      1
+    );
+    let reuse = operation(&rows, Operation::OauthReuse);
+    assert_eq!(reuse.len(), 1);
+    assert_eq!(reuse[0].outcome, Some(Outcome::Success));
+    assert!(reuse[0].actor_hash.is_none());
+    for op in
+      [Operation::OauthExchange, Operation::OauthRefresh]
+    {
+      let attempts = operation(&rows, op);
+      assert_eq!(attempts.len(), 2);
+      assert!(attempts.iter().all(|r| r.actor_hash.is_none()));
+      assert!(
+        attempts
+          .iter()
+          .any(|r| r.outcome == Some(Outcome::Success))
+      );
+      let denied = attempts
+        .iter()
+        .find(|r| r.outcome == Some(Outcome::Denied))
+        .unwrap();
+      assert!(denied.code == Some(Code::ReplayDetected));
+      if op == Operation::OauthRefresh {
+        assert!(denied.refs.as_ref().unwrap().iter().any(
+          |link| {
+            link.relation == Relation::CausedBy
+              && link.log_event_id == reuse[0].log_event_id
+          }
+        ));
+      }
+    }
+    let revoked = operation(&rows, Operation::OauthRevoke);
+    assert_eq!(revoked.len(), 1);
+    assert_eq!(revoked[0].stage, Some(Stage::Unchanged));
+    assert!(revoked[0].actor_hash.is_none());
+    fixture.check_private(&[
+      &nonce,
+      &code,
+      refresh_value,
+      access,
+      CLIENT,
+      CALLBACK,
+      BOOK,
+      &f.cookie,
+      VERIFIER,
+    ]);
+  }
+
+  #[tokio::test]
+  async fn consent_is_consumed_even_when_audit_rejects_issuance()
+   {
+    let dir = tempfile::tempdir().unwrap();
+    let store =
+      sousarc_fjall::open(&dir.path().join("db")).unwrap();
+    let config = serde_json::from_value(
+      json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
+    )
+    .unwrap();
+    let fixture =
+      AuditFixture::new(store.clone(), config).await;
+    let f =
+      BrowserTest::seed(fixture.auth.clone(), Some(dir)).await;
+    let nonce = f.nonce().await;
+    fixture.lose_keys();
+    for status in [503, 403] {
+      let result = f
+        .call(
+          "/oauth/authorize",
+          Some(&decision(&nonce, BOOK)),
+          Some(&f.cookie),
+          Some(ORIGIN),
+        )
+        .await;
+      assert!(result.0 == status);
+    }
+    assert!(
+      store.scan("auth/oauth/code/").await.unwrap().is_empty()
+    );
+    let rows = fixture.rows().await;
+    assert!(
+      operation(&rows, Operation::OauthConsent)
+        .iter()
+        .all(|r| r.actor_hash.is_none()
+          && r.outcome != Some(Outcome::Success))
+    );
+    fixture.check_private(&[&nonce, &f.cookie, CLIENT]);
+  }
+
+  #[tokio::test]
+  async fn owner_revoke_and_code_replay_use_distinct_attribution()
+   {
+    let store = Arc::new(FaultStore::default());
+    let config = serde_json::from_value(
+      json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
+    )
+    .unwrap();
+    let fixture = AuditFixture::new(store, config).await;
+    let f = BrowserTest::seed(fixture.auth.clone(), None).await;
+    let code = f.authorize().await;
+    assert_eq!(f.exchange(&exchange(&code)).await.0, 200);
+    assert_eq!(f.exchange(&exchange(&code)).await.0, 400);
+    let token = f.issue().await;
+    let access = f
+      .auth
+      .oauth_access(
+        &bearer(token["access_token"].as_str().unwrap()),
+        REST,
+      )
+      .await
+      .unwrap();
+    let id = access.grant_id.strip_prefix("oauth:").unwrap();
+    let request =
+      Request::delete(format!("/oauth-grants/{id}"))
+        .header(header::ORIGIN, ORIGIN)
+        .header("x-sousarc-csrf", "1");
+    assert_eq!(
+      management_tests::manage(&f, request, Some(&f.cookie))
+        .await
+        .0,
+      204
+    );
+    let rows = fixture.rows().await;
+    assert!(
+      operation(&rows, Operation::OauthReuse)[0]
+        .actor_hash
+        .is_none()
+    );
+    let owner = verified(&rows, Operation::OauthRevoke);
+    assert!(
+      operation(&rows, Operation::OauthConsent)
+        .iter()
+        .all(|r| r.actor_hash == owner.actor_hash)
+    );
+    fixture.check_private(&[
+      &code,
+      id,
+      &f.cookie,
+      &access.user.key,
+    ]);
+  }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+#[ignore = "requires a disposable PostgreSQL schema in SOUSARC_TEST_POSTGRES_URL"]
+async fn postgres_audited_consent_and_replay() {
+  use crate::observation_tests::{
+    AuditFixture, operation, verified,
+  };
+  let url = std::env::var("SOUSARC_TEST_POSTGRES_URL").unwrap();
+  let store = sousarc_postgres::open(&url)
+    .await
+    .unwrap_or_else(|_| panic!("test database unavailable"));
+  let config = serde_json::from_value(
+    json!({"public_origin":ORIGIN,"rp_id":"localhost"}),
+  )
+  .unwrap();
+  let fixture = AuditFixture::new(store, config).await;
+  let f = BrowserTest::seed(fixture.auth.clone(), None).await;
+  let code = f.authorize().await;
+  assert_eq!(f.exchange(&exchange(&code)).await.0, 200);
+  assert_eq!(f.exchange(&exchange(&code)).await.0, 400);
+  let rows = fixture.rows().await;
+  verified(&rows, Operation::OauthConsent);
+  assert_eq!(operation(&rows, Operation::OauthReuse).len(), 1);
+  assert_eq!(
+    operation(&rows, Operation::OauthExchange).len(),
+    2
+  );
+  fixture.check_private(&[&code, &f.cookie, CLIENT, CALLBACK]);
 }

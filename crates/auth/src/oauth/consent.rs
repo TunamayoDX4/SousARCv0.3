@@ -12,6 +12,7 @@ use axum::{
   },
   response::Html,
 };
+use sousarc_logging::Stage;
 use sousarc_model::external::{GrantTarget, TargetKind};
 use std::{collections::HashMap, sync::Mutex};
 use url::Url;
@@ -89,7 +90,7 @@ fn page(title: &str, body: String) -> Response {
 }
 
 pub(super) async fn authorize(
-  State(s): State<OAuth>,
+  RequestOAuth(s): RequestOAuth,
   OriginalUri(uri): OriginalUri,
   headers: HeaderMap,
   query: std::result::Result<
@@ -139,6 +140,7 @@ pub(super) async fn authorize(
           .append_pair("oauth_return", &return_to)
           .finish()
       );
+      s.auth.stage(Stage::Pending);
       return Ok(page(
         "SousARC にログイン",
         format!(
@@ -228,6 +230,7 @@ pub(super) async fn authorize(
       expires: browser.session.expires.min(time + CONSENT_TTL),
     },
   );
+  s.auth.stage(Stage::Accepted);
   Ok(page("外部連携の許可", body))
 }
 
@@ -241,7 +244,7 @@ pub(super) struct Decision {
 }
 
 pub(super) async fn decide(
-  State(s): State<OAuth>,
+  RequestOAuth(s): RequestOAuth,
   headers: HeaderMap,
   form: std::result::Result<Form<Decision>, FormRejection>,
 ) -> Result<Response> {
@@ -295,7 +298,10 @@ pub(super) async fn decide(
       }
       Some(target)
     }
-    "deny" => None,
+    "deny" => {
+      s.auth.classify(Operation::OauthDeny);
+      None
+    }
     _ => return Err(Error::Request),
   };
   // Claim after validation so a wrong target can be corrected with Back.
@@ -316,30 +322,24 @@ pub(super) async fn decide(
     let code = tokens::stage_code(
       &mut batch,
       pending.request,
-      target.clone(),
-      grant_id.clone(),
+      target,
+      grant_id,
     )?;
-    commit(
-      &s.auth,
-      batch,
-      pending.expires.min(browser.session.expires),
-      Error::Forbidden,
-    )
-    .await?;
-    audit(
-      "consent_allow",
-      &browser.account.user.key,
-      Some(&grant_id),
-      Some(&target),
-    );
+    if !s
+      .auth
+      .grant(
+        batch,
+        pending.expires.min(browser.session.expires),
+        Operation::OauthConsent,
+        &browser.account.user,
+      )
+      .await?
+    {
+      return Err(Error::Forbidden);
+    }
     callback.query_pairs_mut().append_pair("code", &code);
   } else {
-    audit(
-      "consent_deny",
-      &browser.account.user.key,
-      None,
-      None,
-    );
+    s.auth.denied();
     callback
       .query_pairs_mut()
       .append_pair("error", "access_denied");

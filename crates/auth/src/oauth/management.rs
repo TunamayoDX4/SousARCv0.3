@@ -1,26 +1,34 @@
 //! Browser-session management for individual OAuth families.
-use super::{audit, grants::*};
+use super::grants::*;
 use crate::{
   Auth,
   external::cookies,
+  observation::{RequestAuth, route},
   records::{CAS_RETRIES, load, now},
   router::{Error, Result},
 };
 use axum::{
   Json, Router,
-  extract::{Path, Query, State},
+  extract::{Path, Query},
   http::{HeaderMap, StatusCode},
   response::{IntoResponse, Response},
   routing::{delete, get},
 };
 use serde_json::json;
+use sousarc_logging::{Operation, Stage};
 use sousarc_store::Batch;
 use uuid::Uuid;
 
-pub(crate) fn router() -> Router<Auth> {
+pub(crate) fn router(auth: &Auth) -> Router<Auth> {
   Router::new()
-    .route("/oauth-grants", get(list))
-    .route("/oauth-grants/{id}", delete(revoke))
+    .route(
+      "/oauth-grants",
+      route(auth, Operation::OauthList, get(list)),
+    )
+    .route(
+      "/oauth-grants/{id}",
+      route(auth, Operation::OauthRevoke, delete(revoke)),
+    )
 }
 
 const INDEX_READY: &str =
@@ -41,9 +49,20 @@ fn valid_id(id: &str) -> bool {
 pub(crate) async fn ensure_owner_index(
   auth: &Auth,
 ) -> Result<()> {
+  crate::observation::job(
+    Operation::ExternalCleanup,
+    ensure_owner_index_batch(auth),
+  )
+  .await
+}
+
+async fn ensure_owner_index_batch(
+  auth: &Auth,
+) -> Result<Stage> {
   let store = &auth.0.store;
+  let mut conflicted = false;
   if store.get(INDEX_READY).await?.is_some() {
-    return Ok(());
+    return Ok(Stage::Unchanged);
   }
   // Families issued before owner indexing have only a canonical record.
   // A concurrent rotation updates its own index; a deletion removes it.
@@ -63,23 +82,27 @@ pub(crate) async fn ensure_owner_index(
       let mut batch = Batch::default();
       index_grant(&mut batch, id, &grant)?;
       batch.checks.push((key, Some(raw)));
-      store.commit(batch).await?;
+      conflicted |= !store.commit(batch).await?;
     }
     if !full {
       break;
     }
   }
-  store
+  conflicted |= !store
     .commit(Batch {
       writes: vec![(INDEX_READY.into(), Some(Vec::new()))],
       ..Batch::default()
     })
     .await?;
-  Ok(())
+  Ok(if conflicted {
+    Stage::Retry
+  } else {
+    Stage::Updated
+  })
 }
 
 async fn list(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   headers: HeaderMap,
   Query(page): Query<GrantPage>,
 ) -> Result<Response> {
@@ -123,7 +146,7 @@ async fn list(
 }
 
 async fn revoke(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Path(id): Path<String>,
   headers: HeaderMap,
 ) -> Result<Response> {
@@ -159,15 +182,19 @@ async fn revoke(
     session.check(&mut batch);
     account.check(&mut batch);
     remove_grant(&mut batch, &id, &grant);
-    if auth.commit_before(batch, session.expires()).await? {
-      audit(
-        "owner_revoke",
-        &grant.user_key,
-        Some(&id),
-        Some(&grant.target),
-      );
+    if auth
+      .revoke(
+        batch,
+        Some(session.expires()),
+        Operation::OauthRevoke,
+        Some(&account.user),
+        None,
+      )
+      .await?
+    {
       return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    auth.retry();
   }
   Err(Error::Unavailable)
 }

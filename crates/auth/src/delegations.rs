@@ -10,6 +10,7 @@ use crate::{
 };
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::{
   ExternalAccess, GrantTarget, TargetKind,
 };
@@ -122,6 +123,14 @@ struct ExpiredKeys {
 
 // Clean up even if the process that issued the delegation has stopped.
 async fn prune(auth: &Auth) -> anyhow::Result<()> {
+  crate::observation::job(
+    Operation::ExternalCleanup,
+    prune_batch(auth),
+  )
+  .await
+}
+
+async fn prune_batch(auth: &Auth) -> anyhow::Result<Stage> {
   let cutoff = format!("{EXPIRY}{:020}/", now() + 1);
   let rows = auth.0.store.scan_limited(EXPIRY, 32).await?;
   let mut batch = Batch::default();
@@ -136,10 +145,14 @@ async fn prune(auth: &Auth) -> anyhow::Result<()> {
       (keys.owner, None),
     ]);
   }
-  if !batch.writes.is_empty() {
-    auth.0.store.commit(batch).await?;
+  if batch.writes.is_empty() {
+    return Ok(Stage::Unchanged);
   }
-  Ok(())
+  Ok(if auth.0.store.commit(batch).await? {
+    Stage::Deleted
+  } else {
+    Stage::Retry
+  })
 }
 
 pub(crate) fn remove(
@@ -175,10 +188,43 @@ impl Auth {
     config: crate::PreparedAuth,
     listener_identity: &str,
   ) -> anyhow::Result<Self> {
+    Self::register_issuer(
+      store,
+      config,
+      listener_identity,
+      crate::observation::Audit::Unavailable,
+    )
+    .await
+  }
+
+  /// Authority の実行入口。業務と監査は同じ Store と Logger を共有する。
+  pub async fn from_prepared_authority_observed(
+    store: SharedStore,
+    config: crate::PreparedAuth,
+    listener_identity: &str,
+    logger: sousarc_logging::Logger,
+    audit: sousarc_logging::audit::AuditHandle,
+  ) -> anyhow::Result<Self> {
+    let audit = crate::observation::Audit::new(logger, audit)?;
+    Self::register_issuer(
+      store,
+      config,
+      listener_identity,
+      audit,
+    )
+    .await
+  }
+
+  async fn register_issuer(
+    store: SharedStore,
+    config: crate::PreparedAuth,
+    listener_identity: &str,
+    audit: crate::observation::Audit,
+  ) -> anyhow::Result<Self> {
     let slot = hash(listener_identity);
     let issuer = Issuer::new(Some(slot.clone()));
     let process = issuer.process;
-    let auth = Self::with_issuer(store, config, issuer);
+    let auth = Self::attach(store, config, issuer, audit);
     let registration_failure = || {
       StartupError::new(
         "認証の発行元の登録",
@@ -214,6 +260,17 @@ impl Auth {
   }
 
   pub async fn delegation_session(
+    &self,
+    headers: &HeaderMap,
+  ) -> Result<DelegationSession, StatusCode> {
+    self
+      .access(Operation::AccessCheck, async move |auth| {
+        auth.check_delegation_session(headers).await
+      })
+      .await
+  }
+
+  async fn check_delegation_session(
     &self,
     headers: &HeaderMap,
   ) -> Result<DelegationSession, StatusCode> {
@@ -278,6 +335,18 @@ impl Auth {
   }
 
   pub async fn issue_search_delegation(
+    &self,
+    session: DelegationSession,
+    book: Uuid,
+  ) -> Result<IssuedDelegation, StatusCode> {
+    self
+      .access(Operation::DelegationIssue, async move |auth| {
+        auth.check_issue_search_delegation(session, book).await
+      })
+      .await
+  }
+
+  async fn check_issue_search_delegation(
     &self,
     session: DelegationSession,
     book: Uuid,
@@ -363,22 +432,41 @@ impl Auth {
         },
         delegation: Some(binding),
       }
-      .write(&mut batch, &account.user.key, account.generation)
+      .stage_index(
+        &mut batch,
+        &account.user.key,
+        account.generation,
+      )
       .map_err(unavailable)?;
       if self
-        .0
-        .store
-        .commit_before(batch, Some(expires_at))
+        .grant(
+          batch,
+          expires_at,
+          Operation::DelegationIssue,
+          &account.user,
+        )
         .await
-        .map_err(unavailable)?
+        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
       {
         return Ok(IssuedDelegation { token, expires_at });
       }
+      self.retry();
     }
     Err(StatusCode::SERVICE_UNAVAILABLE)
   }
 
   pub async fn delegated_search_user(
+    &self,
+    headers: &HeaderMap,
+  ) -> Result<(ExternalAccess, Uuid), StatusCode> {
+    self
+      .access(Operation::AccessCheck, async move |auth| {
+        auth.check_delegated_search_user(headers).await
+      })
+      .await
+  }
+
+  async fn check_delegated_search_user(
     &self,
     headers: &HeaderMap,
   ) -> Result<(ExternalAccess, Uuid), StatusCode> {

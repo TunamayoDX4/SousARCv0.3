@@ -9,28 +9,39 @@ use crate::{
     self, cookies, is_token_id, not_found, stale_cursor,
   },
   oauth,
+  observation::{RequestAuth, route},
   records::{Account, CAS_RETRIES, load, now},
   router::{Error, Post, Result},
 };
 use axum::{
   Json, Router,
-  extract::{Path, Query, State, rejection::QueryRejection},
+  extract::{Path, Query, rejection::QueryRejection},
   http::HeaderMap,
   response::{IntoResponse, Response},
   routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::json;
+use sousarc_logging::{Operation, Stage};
 use sousarc_store::Batch;
 use std::collections::HashSet;
 
 const PAGE_SIZE: usize = 25;
 
-pub(crate) fn router() -> Router<Auth> {
+pub(crate) fn router(auth: &Auth) -> Router<Auth> {
   Router::new()
-    .route("/integrations", get(list))
-    .route("/integrations/{kind}/{id}", get(detail))
-    .route("/integrations/revoke", post(revoke))
+    .route(
+      "/integrations",
+      route(auth, Operation::IntegrationList, get(list)),
+    )
+    .route(
+      "/integrations/{kind}/{id}",
+      route(auth, Operation::IntegrationDetail, get(detail)),
+    )
+    .route(
+      "/integrations/revoke",
+      route(auth, Operation::IntegrationRevoke, post(revoke)),
+    )
 }
 
 async fn migrate(auth: &Auth, account: &Account) -> Result<()> {
@@ -89,7 +100,7 @@ struct Page {
 }
 
 async fn list(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   headers: HeaderMap,
   query: std::result::Result<Query<Page>, QueryRejection>,
 ) -> Result<Response> {
@@ -108,6 +119,7 @@ async fn list(
       snapshot(&auth, &account, &mut batch, &mut deadline)
         .await?;
     if !auth.commit_before(batch, deadline).await? {
+      auth.retry();
       continue;
     }
     let start = if let Some(cursor) = &query.cursor {
@@ -143,7 +155,7 @@ async fn list(
 }
 
 async fn detail(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Path((kind, id)): Path<(String, String)>,
   headers: HeaderMap,
 ) -> Result<Response> {
@@ -188,6 +200,7 @@ async fn detail(
     if auth.commit_before(batch, deadline).await? {
       return Ok(Json(row.value.item).into_response());
     }
+    auth.retry();
   }
   Err(Error::Unavailable)
 }
@@ -238,7 +251,7 @@ async fn stage_revoke(
 }
 
 async fn revoke(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Post(cookies, request): Post<Selection>,
 ) -> Result<Response> {
   match &request {
@@ -311,11 +324,32 @@ async fn revoke(
         break;
       }
     }
-    if complete && auth.commit_before(batch, deadline).await? {
+    if !complete {
+      auth.retry();
+      continue;
+    }
+    let applied = if rows.is_empty() {
+      auth.stage(Stage::Unchanged);
+      auth.commit_before(batch, deadline).await?
+    } else {
+      let count = u32::try_from(rows.len())
+        .map_err(|_| Error::Unavailable)?;
+      auth
+        .revoke(
+          batch,
+          Some(deadline),
+          Operation::IntegrationRevoke,
+          Some(&account.user),
+          Some(count),
+        )
+        .await?
+    };
+    if applied {
       return Ok(
         Json(json!({ "revoked": rows.len() })).into_response(),
       );
     }
+    auth.retry();
   }
   Err(Error::Unavailable)
 }

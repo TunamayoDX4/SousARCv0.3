@@ -121,7 +121,7 @@ pub(super) fn index_grant(
     },
     delegation: None,
   }
-  .write(batch, &grant.user_key, grant.generation)?;
+  .stage_index(batch, &grant.user_key, grant.generation)?;
   batch
     .writes
     .push((owner.clone(), Some(serde_json::to_vec(&info)?)));

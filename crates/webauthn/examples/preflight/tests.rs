@@ -44,9 +44,9 @@ async fn start(lab: &Arc<Lab>, tab: &str) -> Value {
   )
   .await;
   assert_eq!(status, Status::OK);
-  assert_eq!(
-    value["publicKey"]["pubKeyCredParams"],
-    json!([{"type":"public-key", "alg":-7}])
+  assert!(
+    value["publicKey"]["pubKeyCredParams"]
+      == json!([{"type":"public-key", "alg":-7}])
   );
   value["challenge_id"].clone()
 }
@@ -101,17 +101,13 @@ async fn a_late_or_foreign_reply_cannot_consume_a_new_attempt()
   let other = URL_SAFE_NO_PAD.encode([3; 32]);
   let old = start(&lab, &tab).await;
   let next = start(&lab, &tab).await;
-  assert_ne!(old, next);
+  assert!(old != next);
   assert_eq!(finish_invalid(&lab, &tab, &old).await, "expired");
-  assert_eq!(
-    finish_invalid(&lab, &other, &next).await,
-    "expired"
+  assert!(
+    finish_invalid(&lab, &other, &next).await == "expired"
   );
-  assert_eq!(finish_invalid(&lab, &tab, &next).await, "format");
-  assert_eq!(
-    finish_invalid(&lab, &tab, &next).await,
-    "expired"
-  );
+  assert!(finish_invalid(&lab, &tab, &next).await == "format");
+  assert!(finish_invalid(&lab, &tab, &next).await == "expired");
 }
 
 #[tokio::test]
@@ -129,11 +125,11 @@ async fn expired_or_cleared_tabs_cannot_finish() {
     .as_mut()
     .unwrap()
     .expires = Instant::now();
-  assert_eq!(finish_invalid(&lab, &tab, &id).await, "expired");
+  assert!(finish_invalid(&lab, &tab, &id).await == "expired");
   let id = start(&lab, &tab).await;
   lab.tabs.lock().unwrap().get_mut(&tab).unwrap().expires =
     Instant::now();
-  assert_eq!(finish_invalid(&lab, &tab, &id).await, "expired");
+  assert!(finish_invalid(&lab, &tab, &id).await == "expired");
   let id = start(&lab, &tab).await;
   let (status, _) = send(
     &lab,
@@ -145,6 +141,6 @@ async fn expired_or_cleared_tabs_cannot_finish() {
   )
   .await;
   assert_eq!(status, Status::OK);
-  assert_eq!(finish_invalid(&lab, &tab, &id).await, "expired");
+  assert!(finish_invalid(&lab, &tab, &id).await == "expired");
   assert!(lab.tabs.lock().unwrap().is_empty());
 }

@@ -1,12 +1,13 @@
 use crate::{
   Auth, User,
   crypto::{hash, is_token},
+  observation::{RequestAuth, route},
   records::{Method, now},
 };
 use axum::{
   Json, Router,
   body::{Body, to_bytes},
-  extract::{FromRequest, State},
+  extract::FromRequest,
   http::{HeaderMap, HeaderValue, Request, StatusCode, header},
   middleware::map_response,
   response::{IntoResponse, Response},
@@ -16,6 +17,7 @@ use serde::{
   Deserialize, Deserializer, Serialize, de::DeserializeOwned,
 };
 use serde_json::Value;
+use sousarc_logging::Operation;
 
 pub(crate) const PRE_COOKIE: &str = "__Host-sousarc-pre";
 pub(crate) const SESSION_COOKIE: &str =
@@ -32,6 +34,7 @@ pub(crate) enum Error {
   AlreadyRegistered,
   RateLimited(u64),
   Unavailable,
+  Unknown,
 }
 
 impl IntoResponse for Error {
@@ -60,7 +63,7 @@ impl IntoResponse for Error {
       Self::RateLimited(_) => {
         (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
       }
-      Self::Unavailable => {
+      Self::Unavailable | Self::Unknown => {
         (StatusCode::SERVICE_UNAVAILABLE, "unavailable")
       }
     };
@@ -73,13 +76,23 @@ impl IntoResponse for Error {
         HeaderValue::from(seconds),
       );
     }
+    response.extensions_mut().insert(self);
     response
   }
 }
 
 impl From<anyhow::Error> for Error {
-  fn from(_: anyhow::Error) -> Self {
-    Self::Unavailable
+  fn from(error: anyhow::Error) -> Self {
+    if error
+      .downcast_ref::<sousarc_logging::storage::DbFailure>()
+      .is_some_and(|db| {
+        db.outcome == sousarc_logging::Outcome::Unknown
+      })
+    {
+      Self::Unknown
+    } else {
+      Self::Unavailable
+    }
   }
 }
 
@@ -321,34 +334,34 @@ pub(crate) struct SignedIn {
 
 pub(crate) fn build(auth: Auth) -> Router {
   Router::new()
-        .merge(crate::oauth::management::router())
-        .route("/options", get(|State(auth): State<Auth>| async move {
+        .merge(crate::oauth::management::router(&auth))
+        .route("/options", route(&auth, Operation::AuthOptions, get(|RequestAuth(auth): RequestAuth| async move {
             Json(serde_json::json!({
               "batch_export_enabled": auth.0.batch_export_enabled,
               "email_delivery_enabled": auth.0.mailer.is_some(),
               "api_verifier_protocols": auth.0.verifier_protocols,
             }))
-        }))
-        .route("/register/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_start(c, b).await }))
-        .route("/register/email", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.register_email(c, b).await }))
-        .route("/login/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.login_start(c, b).await }))
-        .route("/login/finish", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.assertion_finish(c, b, crate::records::Purpose::Login).await }))
-        .route("/me", get(|State(auth): State<Auth>, headers: HeaderMap| async move {
+        })))
+        .route("/register/start", route(&auth, Operation::RegisterStart, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.register_start(c, b).await })))
+        .route("/register/email", route(&auth, Operation::RegisterEmail, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.register_email(c, b).await })))
+        .route("/login/start", route(&auth, Operation::LoginStart, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.login_start(c, b).await })))
+        .route("/login/finish", route(&auth, Operation::LoginFinish, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.assertion_finish(c, b, crate::records::Purpose::Login).await })))
+        .route("/me", route(&auth, Operation::AuthMe, get(|RequestAuth(auth): RequestAuth, headers: HeaderMap| async move {
             match auth.current_user(&headers).await {
                 Ok(user) => Json(user).into_response(),
                 Err(StatusCode::UNAUTHORIZED) => Error::Unauthenticated.into_response(),
                 Err(_) => Error::Unavailable.into_response(),
             }
-        }))
-        .route("/profile", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.update_profile(c, b).await }))
-        .route("/logout", post(|State(auth): State<Auth>, Post(c, _): Post<Empty>| async move { auth.logout(c).await }))
-        .route("/reauth/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.reauth_start(c, b).await }))
-        .route("/reauth/finish", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.assertion_finish(c, b, crate::records::Purpose::Reauth).await }))
-        .route("/recovery/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.recovery_start(c, b).await }))
-        .route("/recovery/email", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.recovery_email(c, b).await }))
-        .route("/recovery/verify", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.recovery_verify(c, b).await }))
-        .route("/credentials/start", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.credentials_start(c, b).await }))
-        .route("/credentials/finish", post(|State(auth): State<Auth>, Post(c, b)| async move { auth.credentials_finish(c, b).await }))
+        })))
+        .route("/profile", route(&auth, Operation::AccountProfile, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.update_profile(c, b).await })))
+        .route("/logout", route(&auth, Operation::Logout, post(|RequestAuth(auth): RequestAuth, Post(c, _): Post<Empty>| async move { auth.logout(c).await })))
+        .route("/reauth/start", route(&auth, Operation::ReauthStart, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.reauth_start(c, b).await })))
+        .route("/reauth/finish", route(&auth, Operation::ReauthFinish, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.assertion_finish(c, b, crate::records::Purpose::Reauth).await })))
+        .route("/recovery/start", route(&auth, Operation::RecoveryStart, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.recovery_start(c, b).await })))
+        .route("/recovery/email", route(&auth, Operation::RecoveryEmail, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.recovery_email(c, b).await })))
+        .route("/recovery/verify", route(&auth, Operation::RecoveryVerify, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.recovery_verify(c, b).await })))
+        .route("/credentials/start", route(&auth, Operation::CredentialStart, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.credentials_start(c, b).await })))
+        .route("/credentials/finish", route(&auth, Operation::CredentialFinish, post(|RequestAuth(auth): RequestAuth, Post(c, b)| async move { auth.credentials_finish(c, b).await })))
         .fallback(|| async { (StatusCode::NOT_FOUND, Json(serde_json::json!({"error": "invalid_request"}))) })
         .method_not_allowed_fallback(|| async { (StatusCode::METHOD_NOT_ALLOWED, Json(serde_json::json!({"error": "invalid_request"}))) })
         .layer(map_response(|mut response: Response| async move {

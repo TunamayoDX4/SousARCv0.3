@@ -1,3 +1,4 @@
+use crate::observation::Work;
 use anyhow::Result;
 use lettre::{
   Address, AsyncSmtpTransport, AsyncTransport, Message,
@@ -9,6 +10,7 @@ use sousarc_config::{SmtpConfig, smtp_failure};
 pub(crate) use sousarc_config::{
   VerifierProtocol, normalize_email,
 };
+use sousarc_logging::{Code, Operation, Stage};
 use sousarc_startup::StartupError;
 use std::{
   env,
@@ -147,6 +149,44 @@ impl Mailer {
     flow_id: &str,
     token: &str,
   ) -> Result<()> {
+    let mut work = Work::start(Operation::Mail, Stage::Prepare);
+    let message =
+      match self.message(to, public_base, flow_id, token) {
+        Ok(message) => message,
+        Err(error) => {
+          work.failed(Code::SmtpFailed);
+          return Err(error);
+        }
+      };
+    work.stage(Stage::Send);
+    match tokio::time::timeout(
+      Duration::from_secs(15),
+      self.transport.send(message),
+    )
+    .await
+    {
+      Ok(Ok(_)) => {
+        work.success();
+        Ok(())
+      }
+      Ok(Err(error)) => {
+        work.failed(Code::SmtpFailed);
+        Err(error.into())
+      }
+      Err(error) => {
+        work.unknown(Code::ClientTimeout);
+        Err(error.into())
+      }
+    }
+  }
+
+  fn message(
+    &self,
+    to: &str,
+    public_base: &str,
+    flow_id: &str,
+    token: &str,
+  ) -> Result<Message> {
     let link = format!(
       "{public_base}/#auth=email&flow_id={flow_id}&email_token={token}"
     );
@@ -156,12 +196,7 @@ impl Mailer {
             .subject("SousARC メール確認")
             .header(ContentType::TEXT_PLAIN)
             .body(format!("SousARC メール確認\r\n{link}\r\n\r\n確認値\r\n{token}\r\n"))?;
-    tokio::time::timeout(
-      Duration::from_secs(15),
-      self.transport.send(message),
-    )
-    .await??;
-    Ok(())
+    Ok(message)
   }
 }
 

@@ -101,8 +101,11 @@ async fn guard_passes(
 #[tokio::test]
 async fn personal_token_is_private_and_revocable() {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, reader) = login(&auth, "reader").await;
   let (_, stranger) = login(&auth, "stranger").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
@@ -118,15 +121,15 @@ async fn personal_token_is_private_and_revocable() {
   listed.expect(200);
   let created =
     listed.json["tokens"][0]["created_at"].as_u64().unwrap();
-  assert_eq!(expires - created, 30 * 24 * 60 * 60);
-  assert_eq!(
-    listed.json,
-    json!({"tokens": [{
-      "id": id, "name": "c",
-      "target": {"kind": "book", "key": BOOK},
-      "read": true, "write": false, "sessions": false, "images": false, "batch_export": false,
-      "created_at": created, "expires_at": expires
-    }]})
+  assert!(expires - created == 30 * 24 * 60 * 60);
+  assert!(
+    listed.json
+      == json!({"tokens": [{
+        "id": id, "name": "c",
+        "target": {"kind": "book", "key": BOOK},
+        "read": true, "write": false, "sessions": false, "images": false, "batch_export": false,
+        "created_at": created, "expires_at": expires
+      }]})
   );
   for (key, value) in store.scan("auth/").await.unwrap() {
     assert!(!key.contains(token));
@@ -136,19 +139,19 @@ async fn personal_token_is_private_and_revocable() {
   let headers = bearer(token);
   let access =
     auth.personal_access(&headers, REST).await.unwrap();
-  assert_eq!(access.user, user);
-  assert_eq!(access.grant_id, id);
-  assert_eq!(
-    access.target,
-    Some(GrantTarget {
-      kind: TargetKind::Book,
-      key: BOOK.into()
-    })
+  assert!(access.user == user);
+  assert!(access.grant_id == id);
+  assert!(
+    access.target
+      == Some(GrantTarget {
+        kind: TargetKind::Book,
+        key: BOOK.into()
+      })
   );
   assert!(access.read && !access.write && !access.images);
-  assert_eq!(access.session_name, None);
-  assert_eq!(access.public_origin, ORIGIN);
-  assert_eq!(access.expires_at, expires);
+  assert!(access.session_name.is_none());
+  assert!(access.public_origin == ORIGIN);
+  assert!(access.expires_at == expires);
   assert!(guard_passes(&auth, &access).await);
   assert!(auth.personal_access(&headers, MCP).await.is_ok());
   let revoke = format!("{MANAGEMENT}/{id}");
@@ -159,9 +162,9 @@ async fn personal_token_is_private_and_revocable() {
     .send(other_request)
     .await
     .error(404, "not_found");
-  assert_eq!(
-    stranger.call(MANAGEMENT, None).await.json,
-    json!({"tokens":[]})
+  assert!(
+    stranger.call(MANAGEMENT, None).await.json
+      == json!({"tokens":[]})
   );
   stranger
     .post(MANAGEMENT, create("hidden"))
@@ -175,13 +178,12 @@ async fn personal_token_is_private_and_revocable() {
   *req.headers_mut() = browser(&reader);
   let result = auth.router().oneshot(req).await.unwrap();
   assert_eq!(result.status(), StatusCode::NO_CONTENT);
-  assert_eq!(
-    result.headers()[header::CACHE_CONTROL],
-    "no-store"
+  assert!(
+    result.headers()[header::CACHE_CONTROL] == "no-store"
   );
-  assert_eq!(
-    reader.call(MANAGEMENT, None).await.json,
-    json!({"tokens":[]})
+  assert!(
+    reader.call(MANAGEMENT, None).await.json
+      == json!({"tokens":[]})
   );
   assert_eq!(
     auth.personal_access(&headers, REST).await.unwrap_err(),
@@ -224,8 +226,11 @@ async fn personal_token_pages_are_bounded_through_old_generations()
   let store =
     sousarc_fjall::open(&directory.path().join("store"))
       .unwrap();
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, reader) = login(&auth, "reader").await;
   let (stranger_user, stranger) =
     login(&auth, "reader-other").await;
@@ -258,10 +263,9 @@ async fn personal_token_pages_are_bounded_through_old_generations()
 
   let first = reader.call(MANAGEMENT, None).await;
   first.expect(200);
-  assert_eq!(first.json["tokens"], json!([]));
-  assert_eq!(
-    first.json,
-    reader.call(MANAGEMENT, None).await.json
+  assert!(first.json["tokens"] == json!([]));
+  assert!(
+    first.json == reader.call(MANAGEMENT, None).await.json
   );
   let next = list_after(&first);
   stranger
@@ -292,22 +296,25 @@ async fn personal_token_pages_are_bounded_through_old_generations()
       page.json["tokens"].as_array().unwrap().iter().map(
         |row| {
           assert_eq!(row["expires_at"], 2);
-          assert_eq!(row["images"], false);
+          assert!(row["images"] == false);
           assert!(row.get("digest").is_none());
           row["id"].as_str().unwrap()
         },
       )
     })
     .collect::<Vec<_>>();
-  assert_eq!(ids, valid);
+  assert!(ids == valid);
 }
 
 #[tokio::test]
 async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, reader) = login(&auth, "reader").await;
   let (other, stranger) = login(&auth, "reader-other").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
@@ -361,7 +368,7 @@ async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
   stranger.post(MANAGEMENT, input).await.expect(201);
   let second = reader.call(&next, None).await;
   second.expect(200);
-  assert_eq!(second.json["tokens"][0]["id"], ids[0]);
+  assert!(second.json["tokens"][0]["id"] == ids[0]);
   assert!(second.json.get("next_cursor").is_none());
 
   let issued =
@@ -373,9 +380,8 @@ async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
     .error(409, "stale_cursor");
   let restarted = reader.call(MANAGEMENT, None).await;
   restarted.expect(200);
-  assert_eq!(
-    restarted.json["tokens"][0]["id"],
-    issued.field("id")
+  assert!(
+    restarted.json["tokens"][0]["id"] == issued.field("id")
   );
 }
 
@@ -383,8 +389,11 @@ async fn personal_token_cursor_survives_revoke_and_restarts_after_issuance()
 async fn personal_tokens_require_session_scope_and_live_account()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
@@ -425,15 +434,15 @@ async fn personal_tokens_require_session_scope_and_live_account()
   let headers = bearer(issued.field("token"));
   let access =
     auth.personal_access(&headers, MCP).await.unwrap();
-  assert_eq!(
-    access.target,
-    Some(GrantTarget {
-      kind: TargetKind::Workshop,
-      key: workshop.into()
-    })
+  assert!(
+    access.target
+      == Some(GrantTarget {
+        kind: TargetKind::Workshop,
+        key: workshop.into()
+      })
   );
   assert!(!access.read && access.write && !access.images);
-  assert_eq!(access.session_name, None);
+  assert!(access.session_name.is_none());
   assert_eq!(
     auth
       .personal_access(&headers, "/api/v1/auth")
@@ -493,8 +502,11 @@ async fn personal_tokens_require_session_scope_and_live_account()
 #[tokio::test]
 async fn browsing_pat_requires_read_and_an_unreserved_name() {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
@@ -536,22 +548,21 @@ async fn browsing_pat_requires_read_and_an_unreserved_name() {
   for resource in [REST, MCP] {
     let access =
       auth.personal_access(&headers, resource).await.unwrap();
-    assert_eq!(access.grant_id, id);
-    assert_eq!(
-      access.session_name.as_deref(),
-      Some(name.as_str())
+    assert!(access.grant_id == id);
+    assert!(
+      access.session_name.as_deref() == Some(name.as_str())
     );
     assert!(guard_passes(&auth, &access).await);
   }
   let list = client.call(MANAGEMENT, None).await;
-  assert_eq!(list.json["tokens"][0]["name"], name);
-  assert_eq!(list.json["tokens"][0]["sessions"], true);
+  assert!(list.json["tokens"][0]["name"] == name);
+  assert!(list.json["tokens"][0]["sessions"] == true);
   let details = client
     .call(&format!("/integrations/pat/{id}"), None)
     .await;
-  assert_eq!(details.json["sessions"], true);
+  assert!(details.json["sessions"] == true);
   let integrations = client.call("/integrations", None).await;
-  assert_eq!(integrations.json["items"][0], details.json);
+  assert!(integrations.json["items"][0] == details.json);
 }
 
 #[tokio::test]
@@ -559,8 +570,11 @@ async fn personal_token_issuance_checks_expiry_at_commit() {
   use std::time::{SystemTime, UNIX_EPOCH};
 
   let store = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(
     &auth.0.store,
@@ -607,8 +621,11 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
   let path = dir.path().join("authority");
   let headers = {
     let store = sousarc_fjall::open(&path).unwrap();
-    let auth =
-      Auth::new(store.clone(), config_without_smtp()).unwrap();
+    let auth = Auth::unmeasured_for_test(
+      store.clone(),
+      config_without_smtp(),
+    )
+    .unwrap();
     let (user, client) = login(&auth, "reader").await;
     sousarc_documents::seed_sprites(&store, &user, 8 << 20)
       .await
@@ -644,11 +661,14 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
     bearer(issued.field("token"))
   };
   let store = sousarc_fjall::open(&path).unwrap();
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let access =
     auth.personal_access(&headers, REST).await.unwrap();
-  assert_eq!(access.session_name, None);
+  assert!(access.session_name.is_none());
   assert!(!access.images);
   assert!(guard_passes(&auth, &access).await);
 
@@ -682,15 +702,18 @@ async fn personal_token_outlives_browser_and_database_restart_until_expiry()
 async fn external_session_requires_csrf_and_is_revoked_on_logout()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   let headers = browser(&client);
   let access = auth.external_session(&headers).await.unwrap();
-  assert_eq!(access.user, user);
-  assert_eq!(access.target, None);
+  assert!(access.user == user);
+  assert!(access.target.is_none());
   assert!(access.read && !access.write && !access.images);
-  assert_eq!(access.session_name, None);
+  assert!(access.session_name.is_none());
   assert!(guard_passes(&auth, &access).await);
   for header in ["origin", "x-sousarc-csrf"] {
     let mut invalid = headers.clone();
@@ -732,8 +755,11 @@ async fn external_session_requires_csrf_and_is_revoked_on_logout()
 async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_guards()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (owner, reader) = login(&auth, "reader").await;
   let (_, stranger) = login(&auth, "stranger").await;
   sousarc_documents::seed_sprites(&store, &owner, 8 << 20)
@@ -756,7 +782,7 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
   let next =
     format!("{list}?cursor={}", first.field("next_cursor"));
   let last = reader.call(&next, None).await;
-  assert_eq!(last.json["revision"], first.json["revision"]);
+  assert!(last.json["revision"] == first.json["revision"]);
   assert_eq!(last.json["items"].as_array().unwrap().len(), 2);
   assert!(last.json["next_cursor"].is_null());
   let head = &first.json["items"][0];
@@ -764,7 +790,7 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
   for row in [head, tail] {
     let path =
       format!("{list}/pat/{}", row["id"].as_str().unwrap());
-    assert_eq!(&reader.call(&path, None).await.json, row);
+    assert!(&reader.call(&path, None).await.json == row);
     stranger.call(&path, None).await.error(404, "not_found");
   }
   let refs = json!({"items": [
@@ -803,9 +829,9 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
     .personal_access(&bearer(issued[0].field("token")), REST)
     .await
     .unwrap();
-  assert_eq!(
-    reader.post(revoke, refs).await.json,
-    json!({"revoked":2})
+  assert!(
+    reader.post(revoke, refs).await.json
+      == json!({"revoked":2})
   );
   assert!(!guard_passes(&auth, &guard).await);
   reader
@@ -827,20 +853,20 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
   reader.post(revoke, json!({"all":true,"revision":remaining.field("revision")})).await.error(409, "stale_cursor");
   let fresh = reader.call(list, None).await;
   assert_eq!(fresh.json["total"], 27);
-  assert_eq!(
+  assert!(
     reader
       .post(
         revoke,
         json!({"all":true,"revision":fresh.field("revision")})
       )
       .await
-      .json,
-    json!({"revoked":27})
+      .json
+      == json!({"revoked":27})
   );
   assert_eq!(reader.call(list, None).await.json["total"], 0);
-  assert_eq!(
-    reader.call(MANAGEMENT, None).await.json["tokens"],
-    json!([])
+  assert!(
+    reader.call(MANAGEMENT, None).await.json["tokens"]
+      == json!([])
   );
   for credential in issued {
     assert!(
@@ -859,8 +885,11 @@ async fn integration_selection_and_all_revoke_span_pages_and_preserve_document_g
 async fn integration_pat_migration_and_reissue_preserve_live_and_expired_originals()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (owner, reader) = login(&auth, "reader").await;
   let (_, stranger) = login(&auth, "stranger").await;
   sousarc_documents::seed_sprites(&store, &owner, 8 << 20)
@@ -899,13 +928,13 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
     reader.call("/integrations", None),
     reader.call("/integrations", None)
   );
-  assert_eq!(a.json, b.json);
+  assert!(a.json == b.json);
   assert_eq!(a.json["total"], 1);
-  assert_eq!(a.json["items"][0]["sessions"], true);
+  assert!(a.json["items"][0]["sessions"] == true);
   let detail = format!("/integrations/pat/{expired}");
   let expired_detail = reader.call(&detail, None).await;
   assert_eq!(expired_detail.json["expires_at"], 2);
-  assert_eq!(expired_detail.json["sessions"], false);
+  assert!(expired_detail.json["sessions"] == false);
   stranger
     .call(&detail, None)
     .await
@@ -930,11 +959,11 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
     let detail = reader
       .call(&format!("/integrations/pat/{id}"), None)
       .await;
-    assert_eq!(detail.json["replaces_id"], previous);
-    assert_eq!(detail.json["sessions"], sessions);
+    assert!(detail.json["replaces_id"] == previous);
+    assert!(detail.json["sessions"] == sessions);
     let list = reader.call(MANAGEMENT, None).await;
-    assert_eq!(list.json["tokens"][0]["replaces_id"], previous);
-    assert_eq!(list.json["tokens"][0]["sessions"], sessions);
+    assert!(list.json["tokens"][0]["replaces_id"] == previous);
+    assert!(list.json["tokens"][0]["sessions"] == sessions);
     let access = auth
       .personal_access(
         &bearer(replacement.field("token")),
@@ -942,18 +971,17 @@ async fn integration_pat_migration_and_reissue_preserve_live_and_expired_origina
       )
       .await
       .unwrap();
-    assert_eq!(access.grant_id, id);
-    assert_eq!(
-      access.session_name.as_deref(),
-      sessions.then_some("replacement")
+    assert!(access.grant_id == id);
+    assert!(
+      access.session_name.as_deref()
+        == sessions.then_some("replacement")
     );
   }
   let old_headers = bearer(old.field("token"));
   let old_access =
     auth.personal_access(&old_headers, REST).await.unwrap();
-  assert_eq!(
-    old_access.session_name.as_deref(),
-    Some("original")
+  assert!(
+    old_access.session_name.as_deref() == Some("original")
   );
   let mut missing = create("invalid-replacement");
   missing["replaces_id"] = json!(Uuid::now_v7());
@@ -993,8 +1021,11 @@ async fn integration_all_rolls_back_when_one_member_expires_waiting_for_the_writ
   use std::time::{SystemTime, UNIX_EPOCH};
 
   let store = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(
     &auth.0.store,
@@ -1058,8 +1089,11 @@ async fn integration_all_rolls_back_when_one_member_expires_waiting_for_the_writ
 async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
-  let auth =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let auth = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
@@ -1089,10 +1123,10 @@ async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
     .call(&format!("/integrations/pat/{id}"), None)
     .await;
   detail.expect(200);
-  assert_eq!(detail.json["images"], true);
-  assert_eq!(
-    client.call("/integrations", None).await.json["items"][0],
-    detail.json
+  assert!(detail.json["images"] == true);
+  assert!(
+    client.call("/integrations", None).await.json["items"][0]
+      == detail.json
   );
   assert_eq!(
     client.call(MANAGEMENT, None).await.json["tokens"][0]["images"],
@@ -1122,7 +1156,7 @@ async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
     let detail = client
       .call(&format!("/integrations/pat/{id}"), None)
       .await;
-    assert_eq!(detail.json["images"], allowed);
+    assert!(detail.json["images"] == allowed);
     for resource in [REST, MCP] {
       let access = auth
         .personal_access(
@@ -1131,7 +1165,7 @@ async fn personal_image_permissions_require_explicit_read_and_survive_reissue()
         )
         .await
         .unwrap();
-      assert_eq!(access.images, allowed);
+      assert!(access.images == allowed);
     }
   }
   let access =
@@ -1256,9 +1290,8 @@ async fn patch_permission(
   let response =
     client.app.clone().oneshot(request).await.unwrap();
   assert_eq!(response.status(), expected);
-  assert_eq!(
-    response.headers()[header::CACHE_CONTROL],
-    "no-store"
+  assert!(
+    response.headers()[header::CACHE_CONTROL] == "no-store"
   );
   if expected == 204 {
     assert!(
@@ -1275,8 +1308,11 @@ async fn batch_export_requires_authority_read_and_explicit_permission()
  {
   let store: SharedStore = Arc::new(MemoryStore::default());
   let auth = batch_enabled_auth(store.clone());
-  let off =
-    Auth::new(store.clone(), config_without_smtp()).unwrap();
+  let off = Auth::unmeasured_for_test(
+    store.clone(),
+    config_without_smtp(),
+  )
+  .unwrap();
   let (user, client) = login(&auth, "reader").await;
   sousarc_documents::seed_sprites(&store, &user, 8 << 20)
     .await
@@ -1404,20 +1440,19 @@ async fn batch_export_patch_is_owner_only_and_invalidates_in_flight_checks()
     let current =
       auth.personal_access(&headers, REST).await.unwrap();
     assert_eq!(current.batch_export, enabled);
-    assert_eq!(current.grant_id, id);
-    assert_eq!(current.expires_at, before.expires_at);
-    assert_eq!(current.target, before.target);
+    assert!(current.grant_id == id);
+    assert!(current.expires_at == before.expires_at);
+    assert!(current.target == before.target);
     assert!(!current.write && current.read);
     let page = client.call(MANAGEMENT, None).await;
-    assert_eq!(page.json["tokens"][0]["batch_export"], enabled);
+    assert!(page.json["tokens"][0]["batch_export"] == enabled);
     let next = store.get(&revision_key).await.unwrap().unwrap();
-    assert_ne!(next, revision);
+    assert!(next != revision);
     revision = next;
     let after = client.call("/integrations", None).await;
-    assert_eq!(after.json["items"][0]["batch_export"], enabled);
-    assert_ne!(
-      after.json["revision"],
-      integrations.json["revision"]
+    assert!(after.json["items"][0]["batch_export"] == enabled);
+    assert!(
+      after.json["revision"] != integrations.json["revision"]
     );
     integrations = after;
     if enabled && active.is_none() {
@@ -1425,4 +1460,434 @@ async fn batch_export_patch_is_owner_only_and_invalidates_in_flight_checks()
     }
   }
   assert!(!guard_passes(&auth, &active.unwrap()).await);
+}
+
+#[cfg(unix)]
+mod audited {
+  use super::*;
+  use crate::observation_tests::{
+    AuditFixture, FaultStore, operation, verified,
+  };
+  use sousarc_logging::{Code, Operation, Outcome, Stage};
+  use std::sync::atomic::Ordering::SeqCst;
+
+  async fn setup()
+  -> (AuditFixture, Arc<FaultStore>, User, Client) {
+    let db = Arc::new(FaultStore::default());
+    let fixture =
+      AuditFixture::new(db.clone(), config_without_smtp())
+        .await;
+    let (user, reader) =
+      login(&fixture.auth, "synthetic_reader").await;
+    sousarc_documents::seed_sprites(
+      &fixture.auth.0.store,
+      &user,
+      8 << 20,
+    )
+    .await
+    .unwrap();
+    (fixture, db, user, reader)
+  }
+
+  #[tokio::test]
+  async fn pat_and_bulk_revoke_are_reserved_only_for_changes() {
+    let (fixture, db, user, reader) = setup().await;
+    let issued =
+      reader.post(MANAGEMENT, create("private_name")).await;
+    issued.expect(201);
+    let id = issued.field("id");
+    let token = issued.field("token");
+    let mut next = create("next");
+    next["replaces_id"] = json!(id);
+    reader.post(MANAGEMENT, next).await.expect(201);
+    let original =
+      verified(&fixture.rows().await, Operation::PatIssue)
+        .actor_hash;
+    assert!(original.is_some());
+    for enabled in [true, true] {
+      patch_permission(
+        &reader,
+        id,
+        browser(&reader),
+        json!({"batch_export":enabled}),
+        204,
+      )
+      .await;
+    }
+    let rows = fixture.rows().await;
+    let updates = operation(&rows, Operation::PatUpdate);
+    assert_eq!(updates.len(), 2);
+    assert!(
+      updates.iter().any(|r| r.stage == Some(Stage::Unchanged)
+        && r.actor_hash.is_none())
+    );
+    assert!(updates.iter().any(|r| r.actor_hash == original));
+    assert!(
+      verified(&rows, Operation::PatReissue).actor_hash
+        == original
+    );
+    assert!(
+      fixture
+        .auth
+        .personal_access(&bearer(token), REST)
+        .await
+        .unwrap()
+        .batch_export
+    );
+    let rev = reader.call("/integrations", None).await;
+    let revision = rev.field("revision");
+    reader
+      .post(
+        "/integrations/revoke",
+        json!({"all":true,"revision":revision}),
+      )
+      .await
+      .expect(200);
+    let rows = fixture.rows().await;
+    assert!(
+      verified(&rows, Operation::IntegrationRevoke).count
+        == Some(2)
+    );
+    assert!(
+      operation(&rows, Operation::AccessCheck)
+        .iter()
+        .all(|r| r.actor_hash.is_none())
+    );
+    assert!(
+      db.scan("auth/personal/grants/")
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    fixture.check_private(&[
+      &user.key,
+      &user.id,
+      id,
+      token,
+      "private_name",
+      BOOK,
+      revision,
+      reader.session.as_deref().unwrap(),
+    ]);
+  }
+
+  #[tokio::test]
+  async fn missing_key_stops_expansion_but_preserves_shrink_and_revoke()
+   {
+    let (fixture, db, _, reader) = setup().await;
+    let issued =
+      reader.post(MANAGEMENT, create("before")).await;
+    issued.expect(201);
+    let id = issued.field("id");
+    patch_permission(
+      &reader,
+      id,
+      browser(&reader),
+      json!({"batch_export":true}),
+      204,
+    )
+    .await;
+    fixture.lose_keys();
+    patch_permission(
+      &reader,
+      id,
+      browser(&reader),
+      json!({"batch_export":false}),
+      204,
+    )
+    .await;
+    patch_permission(
+      &reader,
+      id,
+      browser(&reader),
+      json!({"batch_export":true}),
+      503,
+    )
+    .await;
+    assert!(
+      !fixture
+        .auth
+        .personal_access(&bearer(issued.field("token")), REST)
+        .await
+        .unwrap()
+        .batch_export
+    );
+    reader
+      .post(MANAGEMENT, create("blocked"))
+      .await
+      .error(503, "unavailable");
+    let mut request =
+      Request::delete(format!("{MANAGEMENT}/{id}"))
+        .body(Body::empty())
+        .unwrap();
+    *request.headers_mut() = browser(&reader);
+    assert_eq!(
+      reader
+        .app
+        .clone()
+        .oneshot(request)
+        .await
+        .unwrap()
+        .status(),
+      204
+    );
+    assert!(
+      db.scan("auth/personal/grants/")
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    let rows = fixture.rows().await;
+    assert!(
+      operation(&rows, Operation::PatRevoke)
+        .iter()
+        .any(|r| r.outcome == Some(Outcome::Success)
+          && r.actor_hash.is_none())
+    );
+    assert!(
+      operation(&rows, Operation::PatUpdate)
+        .iter()
+        .any(|r| r.outcome == Some(Outcome::Failure))
+    );
+    assert!(
+      operation(&rows, Operation::PatUpdate)
+        .iter()
+        .any(|r| r.outcome == Some(Outcome::Success)
+          && r.actor_hash.is_none())
+    );
+  }
+
+  #[tokio::test]
+  async fn lost_ack_is_pending_without_resubmission() {
+    let (fixture, db, _, reader) = setup().await;
+    db.lose.store(true, SeqCst);
+    reader
+      .post(MANAGEMENT, create("lost"))
+      .await
+      .error(503, "unavailable");
+    assert_eq!(db.commits.load(SeqCst), 1);
+    assert_eq!(
+      db.scan("auth/personal/grants/").await.unwrap().len(),
+      1
+    );
+    let rows = fixture.rows().await;
+    let issued = operation(&rows, Operation::PatIssue);
+    assert_eq!(issued.len(), 2);
+    let unknown = issued
+      .iter()
+      .find(|r| r.outcome == Some(Outcome::Unknown))
+      .unwrap();
+    let success = issued
+      .iter()
+      .find(|r| r.outcome == Some(Outcome::Success))
+      .unwrap();
+    assert!(unknown.code == Some(Code::DbResultUnknown));
+    assert!(unknown.actor_hash.is_none());
+    assert!(
+      unknown.log_event_id != success.log_event_id
+        && unknown.trace_id == success.trace_id
+    );
+    fixture.check_private(&[
+      "synthetic_private_db_error",
+      "synthetic_reader",
+    ]);
+  }
+
+  #[tokio::test]
+  async fn disconnected_caller_cannot_cancel_a_submitted_batch()
+  {
+    let (fixture, db, _, reader) = setup().await;
+    db.pause.store(true, SeqCst);
+    let request = tokio::spawn(async move {
+      reader.post(MANAGEMENT, create("detached")).await;
+    });
+    tokio::time::timeout(
+      std::time::Duration::from_secs(3),
+      db.entered.notified(),
+    )
+    .await
+    .unwrap();
+    request.abort();
+    assert!(request.await.is_err());
+    db.resume.notify_one();
+    fixture.auth.wait_for_commits().await;
+    assert_eq!(
+      db.scan("auth/personal/grants/").await.unwrap().len(),
+      1
+    );
+    verified(&fixture.rows().await, Operation::PatIssue);
+  }
+
+  #[tokio::test]
+  async fn unconfigured_library_denies_protected_writes() {
+    let store: SharedStore = Arc::new(MemoryStore::default());
+    let auth =
+      Auth::new(store.clone(), config_without_smtp()).unwrap();
+    let (user, reader) = login(&auth, "unconfigured").await;
+    sousarc_documents::seed_sprites(&store, &user, 8 << 20)
+      .await
+      .unwrap();
+    reader
+      .post(MANAGEMENT, create("denied"))
+      .await
+      .error(503, "unavailable");
+    assert!(
+      store
+        .scan("auth/personal/grants/")
+        .await
+        .unwrap()
+        .is_empty()
+    );
+    reader.post("/logout", json!({})).await.expect(200);
+    assert!(
+      store.scan("auth/session/").await.unwrap().is_empty()
+    );
+  }
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn audited_peers_keep_distinct_issuers_and_share_verified_identity()
+ {
+  use crate::observation_tests::{
+    AuditFixture, operation, verified,
+  };
+  use sousarc_logging::{Operation, Outcome};
+  let store: SharedStore = Arc::new(MemoryStore::default());
+  let fixture =
+    AuditFixture::new(store.clone(), config_without_smtp())
+      .await;
+  let (user, reader) =
+    login(&fixture.auth, "synthetic_owner").await;
+  let headers = browser(&reader);
+  let session =
+    fixture.auth.delegation_session(&headers).await.unwrap();
+  let book = Uuid::now_v7();
+  let issued = fixture
+    .auth
+    .issue_search_delegation(session, book)
+    .await
+    .unwrap();
+  let token = bearer(&issued.token);
+  let other = Auth::from_prepared_authority_observed(
+    store,
+    config_without_smtp().prepare().unwrap(),
+    "synthetic_peer",
+    fixture.logger.clone(),
+    fixture.handle.clone(),
+  )
+  .await
+  .unwrap();
+  assert!(other.delegated_search_user(&token).await.is_err());
+  assert!(
+    fixture.auth.delegated_search_user(&token).await.is_ok()
+  );
+  let peer = Client {
+    app: other.router(),
+    ..reader.clone()
+  };
+  peer
+    .post(
+      "/profile",
+      json!({"display_name":"synthetic_profile"}),
+    )
+    .await
+    .expect(200);
+  reader.post("/logout", json!({})).await.expect(200);
+  assert!(
+    fixture
+      .auth
+      .delegated_search_user(&token)
+      .await
+      .is_err()
+  );
+  let rows = fixture.rows().await;
+  let grant = verified(&rows, Operation::DelegationIssue);
+  for op in [Operation::AccountProfile, Operation::Logout] {
+    assert_eq!(
+      verified(&rows, op).actor_hash,
+      grant.actor_hash
+    );
+  }
+  let checks = operation(&rows, Operation::AccessCheck);
+  assert!(checks.iter().all(|r| r.actor_hash.is_none()));
+  assert!(
+    checks
+      .iter()
+      .any(|r| r.outcome == Some(Outcome::Denied))
+  );
+  assert!(
+    checks
+      .iter()
+      .any(|r| r.outcome == Some(Outcome::Success))
+  );
+  fixture.check_private(&[
+    &user.id,
+    &user.key,
+    &issued.token,
+    "synthetic_profile",
+    &book.to_string(),
+  ]);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn audited_grant_still_expires_in_the_commit_queue() {
+  use crate::observation_tests::{
+    AuditFixture, FaultStore, operation,
+  };
+  use sousarc_logging::{Operation, Outcome};
+  use std::sync::atomic::Ordering::SeqCst;
+  let store = Arc::new(FaultStore::default());
+  let fixture =
+    AuditFixture::new(store.clone(), config_without_smtp())
+      .await;
+  let (_, client) = login(&fixture.auth, "expiry_case").await;
+  let key =
+    session_key(&hash(client.session.as_deref().unwrap()));
+  let mut session =
+    records::load::<Session>(&fixture.auth.0.store, key)
+      .await
+      .unwrap()
+      .unwrap();
+  session.value.expires = now() + 2;
+  let deadline = session.expires;
+  let mut batch = Batch::default();
+  session.replace(&mut batch, &session.value).unwrap();
+  assert!(store.commit(batch).await.unwrap());
+  store.pause.store(true, SeqCst);
+  let request = tokio::spawn(async move {
+    client
+      .post(
+        "/profile",
+        json!({"display_name":"synthetic_late"}),
+      )
+      .await
+      .status
+  });
+  tokio::time::timeout(
+    std::time::Duration::from_secs(3),
+    store.entered.notified(),
+  )
+  .await
+  .unwrap();
+  while now() < deadline {
+    tokio::time::sleep(std::time::Duration::from_millis(10))
+      .await;
+  }
+  store.resume.notify_one();
+  assert_eq!(request.await.unwrap(), 401);
+  let account = fixture
+    .auth
+    .account("expiry_case")
+    .await
+    .unwrap()
+    .unwrap();
+  assert!(account.user.display_name == "expiry_case");
+  let rows = fixture.rows().await;
+  let changes = operation(&rows, Operation::AccountProfile);
+  assert_eq!(changes.len(), 1);
+  assert_eq!(changes[0].outcome, Some(Outcome::Denied));
+  assert!(changes[0].actor_hash.is_none());
+  fixture.check_private(&["expiry_case", "synthetic_late"]);
 }

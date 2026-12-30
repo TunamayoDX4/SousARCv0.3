@@ -19,6 +19,7 @@ use axum::{
   response::{IntoResponse, Response},
 };
 use serde_json::json;
+use sousarc_logging::{Code, Operation, Stage};
 use sousarc_store::Batch;
 use uuid::Uuid;
 
@@ -209,7 +210,21 @@ impl Auth {
     batch: Batch,
     expires: u64,
   ) -> Result<bool> {
-    Ok(self.0.store.commit_before(batch, Some(expires)).await?)
+    self
+      .0
+      .store
+      .commit_before(batch, Some(expires))
+      .await
+      .map_err(|e| {
+        if e
+          .downcast_ref::<sousarc_logging::storage::DbFailure>()
+          .is_some()
+        {
+          Error::from(e)
+        } else {
+          Error::Unknown
+        }
+      })
   }
 
   pub(crate) async fn active(
@@ -222,21 +237,25 @@ impl Auth {
         if cookies.pre.as_ref() != Some(hash) {
           return Err(Error::Forbidden);
         }
-        let pre = load::<Pre>(&self.0.store, pre_key(hash))
-          .await?
-          .filter(|pre| pre.expires > now())
-          .ok_or(Error::InvalidFlow)?;
+        let pre = crate::observation::quiet(load::<Pre>(
+          &self.0.store,
+          pre_key(hash),
+        ))
+        .await?
+        .filter(|pre| pre.expires > now())
+        .ok_or(Error::InvalidFlow)?;
         Ok(Active::Pre(pre))
       }
       Binding::Session(hash) => {
         if cookies.session.as_ref() != Some(hash) {
           return Err(Error::Forbidden);
         }
-        let session =
-          load::<Session>(&self.0.store, session_key(hash))
-            .await?
-            .filter(|session| session.expires > now())
-            .ok_or(Error::Unauthenticated)?;
+        let session = crate::observation::quiet(
+          load::<Session>(&self.0.store, session_key(hash)),
+        )
+        .await?
+        .filter(|session| session.expires > now())
+        .ok_or(Error::Unauthenticated)?;
         Ok(Active::Session(session))
       }
     }
@@ -246,7 +265,13 @@ impl Auth {
     &self,
     id: &str,
   ) -> Result<Option<Stored<Account>>> {
-    Ok(load(&self.0.store, account_key(id)).await?)
+    Ok(
+      crate::observation::quiet(load(
+        &self.0.store,
+        account_key(id),
+      ))
+      .await?,
+    )
   }
 
   pub(crate) async fn account_at(
@@ -257,7 +282,10 @@ impl Auth {
     self
       .account(id)
       .await?
-      .filter(|account| account.generation == generation)
+      .filter(|account| {
+        account.generation == generation
+          && account.user.id == id
+      })
       .ok_or(Error::InvalidFlow)
   }
 
@@ -302,9 +330,12 @@ impl Auth {
     id: &str,
     cookies: &Cookies,
   ) -> Result<(Stored<Flow>, Active)> {
-    let flow = load::<Flow>(&self.0.store, flow_key(id))
-      .await?
-      .ok_or(Error::InvalidFlow)?;
+    let flow = crate::observation::quiet(load::<Flow>(
+      &self.0.store,
+      flow_key(id),
+    ))
+    .await?
+    .ok_or(Error::InvalidFlow)?;
     let active = self.active(cookies, &flow.binding).await?;
     ensure_flow_live(&active, flow.expires)?;
     if !active.matches_account(&flow.id, flow.generation) {
@@ -320,8 +351,11 @@ impl Auth {
     subject: &str,
   ) -> Result<u64> {
     let key = limit.key(subject);
-    let stored =
-      load::<Rate>(&self.0.store, key.clone()).await?;
+    let stored = crate::observation::quiet(load::<Rate>(
+      &self.0.store,
+      key.clone(),
+    ))
+    .await?;
     let current = now();
     let mut rate = Rate {
       expires: current + RATE_WINDOW,
@@ -359,8 +393,24 @@ impl Auth {
       }
       let window =
         self.stage_limit(&mut batch, limit, subject).await?;
-      if self.commit_before(batch, expires.min(window)).await? {
-        return Ok(());
+      let work = crate::observation::Work::start(
+        Operation::Auth,
+        Stage::Attempt,
+      );
+      match self.commit_before(batch, expires.min(window)).await
+      {
+        Ok(true) => {
+          work.success();
+          return Ok(());
+        }
+        Ok(false) => {
+          work.denied(Code::DbNotApplied);
+          self.retry();
+        }
+        Err(error) => {
+          work.failed(Code::DbUnavailable);
+          return Err(error);
+        }
       }
     }
     Err(Error::Unavailable)
@@ -492,6 +542,7 @@ impl Auth {
       {
         return Ok(empty(StatusCode::OK));
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -570,6 +621,7 @@ impl Auth {
         pre.write_cookie(&mut response);
         return Ok(response);
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -682,6 +734,7 @@ impl Auth {
           .await?;
         return Ok(empty(StatusCode::ACCEPTED));
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -767,14 +820,17 @@ impl Auth {
       flow.replace(&mut batch, &next)?;
       let expires = ensure_flow_live(&active, flow.expires)?;
       if self
-        .commit_before(
+        .grant(
           batch,
           expires.min(proof_expires).min(next.expires),
+          Operation::RecoveryVerify,
+          &account.user,
         )
         .await?
       {
         return Ok(empty(StatusCode::OK));
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -795,12 +851,21 @@ impl Auth {
       let mut batch = Batch::default();
       active.check(&mut batch);
       account.replace(&mut batch, &updated)?;
-      if self.commit_before(batch, active.expires()).await? {
+      if self
+        .grant(
+          batch,
+          active.expires(),
+          Operation::AccountProfile,
+          &account.user,
+        )
+        .await?
+      {
         return Ok(Json(SignedIn {
           user: updated.user,
           recovery_codes: None,
         }));
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -810,20 +875,66 @@ impl Auth {
     cookies: Cookies,
   ) -> Result<Response> {
     let mut batch = Batch::default();
-    if let Some(pre) = cookies.pre {
-      batch.writes.push((pre_key(&pre), None));
+    if let Some(pre) = &cookies.pre {
+      batch.writes.push((pre_key(pre), None));
     }
-    if let Some(session) = cookies.session {
-      batch.writes.push((session_key(&session), None));
+    if let Some(session) = &cookies.session {
+      batch.writes.push((session_key(session), None));
     }
-    if !batch.writes.is_empty()
-      && !self.0.store.commit(batch).await?
+    if batch.writes.is_empty() {
+      self.stage(Stage::Unchanged);
+    } else if let Ok((_, active, account)) =
+      self.session_account(&cookies).await
     {
-      return Err(Error::Unavailable);
+      // A verified actor needs the same account and session at commit.
+      // On a race, retry just the original deletion without attribution.
+      let mut checked = batch.clone();
+      active.check(&mut checked);
+      account.check(&mut checked);
+      if !self
+        .revoke(
+          checked,
+          None,
+          Operation::Logout,
+          Some(&account.user),
+          None,
+        )
+        .await?
+      {
+        self.retry();
+        self.remove_cookies(batch).await?;
+      }
+    } else {
+      self.remove_cookies(batch).await?;
     }
     let mut response = empty(StatusCode::OK);
     set_cookie(&mut response, PRE_COOKIE, "", 0);
     set_cookie(&mut response, SESSION_COOKIE, "", 0);
     Ok(response)
+  }
+
+  async fn remove_cookies(&self, batch: Batch) -> Result<()> {
+    // Unknown, stale and expired cookies are always cleared. A missing
+    // row is a no-op and cannot establish the identity of a session.
+    let mut changed = false;
+    for (key, _) in &batch.writes {
+      let value =
+        crate::observation::quiet(self.0.store.get(key)).await;
+      if !matches!(value, Ok(None)) {
+        changed = true;
+        break;
+      }
+    }
+    if !changed {
+      self.stage(Stage::Unchanged);
+      return Ok(());
+    }
+    if !self
+      .revoke(batch, None, Operation::Logout, None, None)
+      .await?
+    {
+      return Err(Error::Unavailable);
+    }
+    Ok(())
   }
 }

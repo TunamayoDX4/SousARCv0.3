@@ -21,6 +21,7 @@ use axum::{
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+use sousarc_logging::Operation;
 use sousarc_store::Batch;
 use sousarc_webauthn::{self as passkey, Rejection};
 use uuid::Uuid;
@@ -167,6 +168,9 @@ impl Auth {
         .account(&body.id)
         .await?
         .ok_or(Error::InvalidProof)?;
+      if account.user.id != body.id {
+        return Err(Error::InvalidProof);
+      }
       let (state, options) = self.assertion_challenge(
         &id,
         body.method,
@@ -191,6 +195,7 @@ impl Auth {
         pre.write_cookie(&mut response);
         return Ok(response);
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -226,6 +231,7 @@ impl Auth {
       if self.commit_before(batch, challenge.expires).await? {
         return Ok(Json(options).into_response());
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -330,6 +336,7 @@ impl Auth {
       if self.commit_before(batch, expires).await? {
         return Ok(Json(options).into_response());
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -351,10 +358,11 @@ impl Auth {
     id: &str,
     cookies: &Cookies,
   ) -> Result<(Stored<Challenge>, Active)> {
-    let challenge =
-      load::<Challenge>(&self.0.store, challenge_key(id))
-        .await?
-        .ok_or(Error::InvalidFlow)?;
+    let challenge = crate::observation::quiet(
+      load::<Challenge>(&self.0.store, challenge_key(id)),
+    )
+    .await?
+    .ok_or(Error::InvalidFlow)?;
     let active =
       self.active(cookies, &challenge.binding).await?;
     ensure_flow_live(&active, challenge.expires)?;
@@ -459,9 +467,22 @@ impl Auth {
       };
       let expires =
         ensure_flow_live(&active, challenge.expires)?;
-      if self.commit_before(batch, expires).await? {
+      let applied = if response.is_err() {
+        self.commit_before(batch, expires).await?
+      } else {
+        let operation = match purpose {
+          Purpose::Login => Operation::LoginFinish,
+          Purpose::Reauth => Operation::ReauthFinish,
+          _ => return Err(Error::Unavailable),
+        };
+        self
+          .grant(batch, expires, operation, &account.user)
+          .await?
+      };
+      if applied {
         return response;
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
@@ -566,6 +587,12 @@ impl Auth {
         return Err(Error::InvalidFlow);
       }
       let account = self.flow_account(&flow).await?;
+      self.classify(match challenge.purpose {
+        Purpose::Register => Operation::AccountCreate,
+        Purpose::Replace => Operation::CredentialReplace,
+        Purpose::Add => Operation::CredentialAdd,
+        _ => return Err(Error::InvalidFlow),
+      });
       let mut batch = Batch::default();
       challenge.remove(&mut batch);
       let verified = match &verified {
@@ -577,9 +604,10 @@ impl Auth {
       let outcome = match verified {
         Ok(credential) => {
           let indexes = credential_indexes(credential)?;
-          if self
-            .registration_conflicts(&flow, &indexes)
-            .await?
+          if crate::observation::quiet(
+            self.registration_conflicts(&flow, &indexes),
+          )
+          .await?
           {
             Err(Error::AlreadyRegistered)
           } else {
@@ -622,9 +650,42 @@ impl Auth {
         &active,
         challenge.expires.min(flow.expires),
       )?;
-      if self.commit_before(batch, expires).await? {
+      let applied = if outcome.is_err() {
+        self.commit_before(batch, expires).await?
+      } else {
+        match (&flow.state, &account) {
+          (FlowState::Register { user, .. }, None)
+            if user.id == flow.id =>
+          {
+            self.register(batch, expires, user).await?
+          }
+          (FlowState::Replace, Some(account)) => {
+            self
+              .grant(
+                batch,
+                expires,
+                Operation::CredentialReplace,
+                &account.user,
+              )
+              .await?
+          }
+          (FlowState::Add, Some(account)) => {
+            self
+              .grant(
+                batch,
+                expires,
+                Operation::CredentialAdd,
+                &account.user,
+              )
+              .await?
+          }
+          _ => return Err(Error::Unavailable),
+        }
+      };
+      if applied {
         return outcome;
       }
+      self.retry();
     }
     Err(Error::Unavailable)
   }
