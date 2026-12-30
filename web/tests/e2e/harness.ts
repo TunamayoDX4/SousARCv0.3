@@ -41,6 +41,8 @@ type HarnessOptions = {
   batchExport?: boolean
   maxRelationHops?: number
   verifierProtocols?: readonly ('http' | 'mcp')[]
+  // Capture only the presence of process output. Never return its contents.
+  logInspection?: boolean
 }
 
 // Copy only the signed deployment artifacts and their public trust chain.
@@ -208,7 +210,7 @@ export function startHarness(backend: Backend, options: HarnessOptions = {}) {
 
 async function launchHarness(
   backend: Backend,
-  { publicPath, publicPort, emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols, batchExport }: HarnessOptions,
+  { publicPath, publicPort, emailDelivery = true, imageStorage, maxRelationHops, verifierProtocols, batchExport, logInspection }: HarnessOptions,
 ) {
   const images = imageStorageConfig(imageStorage)
   // Use the worktree filesystem so the default deployment permits reflinks.
@@ -228,17 +230,26 @@ async function launchHarness(
     env.AWS_SECRET_ACCESS_KEY = process.env.AWS_SECRET_ACCESS_KEY
   }
   const children = new Set<ChildProcess>()
+  let unexpectedOutput = false
   const startupErrors = new WeakMap<ChildProcess, Error>()
   let pgEnv: NodeJS.ProcessEnv | undefined
   function sql(statement: string) {
     childOutput('database', 'psql', ['-X', '-w', '-v', 'ON_ERROR_STOP=1', '-q'], { env: pgEnv, input: statement })
   }
   function run(command: string, args: string[]) {
-    const p = spawn(command, args, { env: command === authorityBin ? env : {
+    const server = command === authorityBin || command === contentBin
+    const inspect = Boolean(logInspection && server)
+    const childEnv = command === authorityBin ? env : {
       PATH: process.env.PATH, SystemRoot: process.env.SystemRoot,
-    }, stdio: ['ignore', 'ignore', 'pipe'] })
+    }
+    const p = spawn(command, args, {
+      env: inspect ? { ...childEnv, RUST_LOG: 'trace', RUST_BACKTRACE: 'full', RUST_LIB_BACKTRACE: '1' } : childEnv,
+      stdio: ['ignore', inspect ? 'pipe' : 'ignore', 'pipe'],
+    })
+    p.stdout?.on('data', () => { unexpectedOutput = true })
     let pending = ''
     p.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
+      if (inspect) unexpectedOutput = true
       const lines = (pending + chunk).split('\n')
       pending = lines.pop()!
       if (pending.length > 1024) pending = 'invalid'
@@ -262,7 +273,7 @@ async function launchHarness(
     if (p.exitCode !== null || p.signalCode !== null || !p.pid) return
     const exited = once(p, 'close')
     p.kill('SIGTERM')
-    const timer = setTimeout(() => p.kill('SIGKILL'), 3000)
+    const timer = setTimeout(() => p.kill('SIGKILL'), logInspection ? 35_000 : 3000)
     try {
       await exited
     } finally {
@@ -322,7 +333,8 @@ async function launchHarness(
     const base = url + mount
     const authority = 'https://localhost:' + authorityPort
     const relationLimit = maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops
-    const authorityBody = `[authority]
+    const logging = logInspection ? '[logging]\nlevel="TRACE"\ndb_level="TRACE"\nconnection_level="TRACE"\n' : ''
+    const authorityBody = logging + `[authority]
 listen="127.0.0.1:${authorityPort}"
 cert="tls/authority.pem"
 key="tls/authority.key"
@@ -339,7 +351,7 @@ ${mount ? 'public_path=' + JSON.stringify(mount) : ''}
 rp_id="localhost"
 ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
 `
-    await writeFile(contentFile, `[content]
+    await writeFile(contentFile, logging + `[content]
 listen="127.0.0.1:${webPort}"
 cert="tls/web.pem"
 key="tls/web.key"
@@ -495,6 +507,14 @@ mail_from="sousarc@localhost.test"
         if (child.exitCode === null && child.signalCode === null) await once(child, 'exit')
       })),
       maildir,
+      async stopForLogInspection() {
+        if (!logInspection) throw new Error('test.log_inspection.disabled')
+        await stop(content)
+        await stop(auth)
+        if (content.exitCode !== 0 || auth.exitCode !== 0) throw new Error('test.log_inspection.shutdown')
+        if (unexpectedOutput) throw new Error('test.log_inspection.process_output')
+        return join(dir, 'var/log/sousarc')
+      },
       seed: (user: string) => updateDocuments('seed-sprites', user),
       seedEditorTags,
       reindex: (user: string) => updateDocuments('reindex', user),
