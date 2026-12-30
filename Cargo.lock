@@ -4159,6 +4159,8 @@ dependencies = [
 name = "sousarc-log-checks"
 version = "0.3.0"
 dependencies = [
+ "anyhow",
+ "async-trait",
  "blake3",
  "libc",
  "nix",

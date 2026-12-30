@@ -359,6 +359,7 @@ fixture-diagnostic	crates/lindera/tests/support/mod.rs		fn protect_panics ()	std
 fixture-diagnostic	crates/lindera/tests/support/mod.rs		fn write_notice (_ : PanicNotice)	expect (clippy :: disallowed_methods , reason = "The fixture runner emits one fixed notice for dependency panics")
 fixture-diagnostic	crates/lindera/tests/support/mod.rs		fn write_notice (_ : PanicNotice)	io :: stderr ()
 fixture-diagnostic	crates/lindera/tests/support/mod.rs		fn write_notice (_ : PanicNotice)	io :: stderr () . write_all (b"test.lindera.panic\n")
+crash-fixture	crates/log-checks/tests/e2e/restart.rs		fn halt () -> !	std :: process :: exit (EXIT)
 module-reexport	crates/log-reader/src/lib.rs		-	access :: *
 module-reexport	crates/log-reader/src/lib.rs		-	extract :: *
 module-reexport	crates/log-reader/src/lib.rs		-	reader :: *

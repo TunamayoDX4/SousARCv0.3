@@ -1,0 +1,231 @@
+//! Exit without destructors at the edges of the actual Fjall commits.
+//! The only intercepted transactions are the synthetic account creation
+//! and removal of its pending delivery. Initial key setup is complete.
+use super::*;
+use sousarc_log_checks::capture_command;
+use sousarc_store::{SharedStore, Store};
+use std::{
+  process::Command,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+};
+
+const CHILD: &str = "SOUSARC_LOG_RESTART_FIXTURE";
+const POINT: &str = "SOUSARC_LOG_RESTART_POINT";
+const EXIT: i32 = 73;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Point {
+  BeforeCommit,
+  AfterCommit,
+  BeforeAck,
+  AfterAck,
+}
+
+struct Halt {
+  store: SharedStore,
+  point: Point,
+  armed: AtomicBool,
+}
+
+#[async_trait::async_trait]
+impl Store for Halt {
+  async fn get(
+    &self,
+    key: &str,
+  ) -> anyhow::Result<Option<Vec<u8>>> {
+    self.store.get(key).await
+  }
+  async fn scan(
+    &self,
+    prefix: &str,
+  ) -> anyhow::Result<Vec<sousarc_store::Record>> {
+    self.store.scan(prefix).await
+  }
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> anyhow::Result<bool> {
+    let armed = self.armed.load(Ordering::Acquire);
+    let business = armed
+      && batch
+        .writes
+        .iter()
+        .any(|(key, _)| key.starts_with("auth/"));
+    let ack = armed
+      && batch.writes.iter().any(|(key, data)| {
+        key.starts_with(PENDING) && data.is_none()
+      });
+    if business && self.point == Point::BeforeCommit
+      || ack && self.point == Point::BeforeAck
+    {
+      halt();
+    }
+    let committed =
+      self.store.commit_before(batch, expires_at).await?;
+    if committed
+      && (business && self.point == Point::AfterCommit
+        || ack && self.point == Point::AfterAck)
+    {
+      halt();
+    }
+    Ok(committed)
+  }
+}
+
+fn halt() -> ! {
+  std::process::exit(EXIT)
+}
+
+async fn child(root: &Path, point: Point, input: &Canaries) {
+  let paths = Paths::new(root, AUTH);
+  let writer = paths.writer();
+  let logger = writer.logger();
+  let opened = open_store(&paths, &logger, Driver::Fjall).await;
+  let stop = Arc::new(Halt {
+    store: opened.store.clone(),
+    point,
+    armed: AtomicBool::new(false),
+  });
+  let audit = AuditHandle::open(
+    stop.clone(),
+    logger.clone(),
+    &paths.data,
+  )
+  .await
+  .unwrap();
+  assert_eq!(audit.deliver_once().await.unwrap().delivered, 1);
+  stop.armed.store(true, Ordering::Release);
+  let ctx = logger.root().unwrap();
+  let change = Change::Register(
+    VerifiedUser::new(uuid(input)).unwrap(),
+    value(input, "login"),
+  );
+  assert!(matches!(
+    ctx
+      .clone()
+      .scope(audit.commit(
+        &ctx,
+        business(input, "restart"),
+        None,
+        change
+      ))
+      .await,
+    Ok(Commit::Applied(_))
+  ));
+  let _ = audit.deliver_once().await;
+  panic!("child missed the requested transaction boundary")
+}
+
+async fn verify(root: &Path, point: Point, input: &Canaries) {
+  let paths = Paths::new(root, AUTH);
+  let writer = paths.writer();
+  let logger = writer.logger();
+  let opened = open_store(&paths, &logger, Driver::Fjall).await;
+  let applied = point != Point::BeforeCommit;
+  let (key, data) =
+    business(input, "restart").writes.pop().unwrap();
+  let Ok(saved) = opened.store.get(&key).await else {
+    panic!("business row unreadable")
+  };
+  assert!(saved == if applied { data } else { None });
+  let audit = AuditHandle::open(
+    opened.store.clone(),
+    logger,
+    &paths.data,
+  )
+  .await
+  .unwrap();
+  let queued = usize::from(matches!(
+    point,
+    Point::AfterCommit | Point::BeforeAck
+  ));
+  assert!(
+    opened
+      .store
+      .scan(PENDING)
+      .await
+      .is_ok_and(|rows| rows.len() == queued)
+  );
+  assert_eq!(
+    audit.deliver_once().await.unwrap().delivered,
+    queued
+  );
+  assert_eq!(audit.deliver_once().await.unwrap().delivered, 0);
+  drop(audit);
+  close(opened, writer).await;
+  let captured = paths.capture(input.secrets());
+  let all = paths.records(&captured, input.secrets());
+  let facts: Vec<_> = all
+    .iter()
+    .filter(|r| r.operation == Some(Operation::AccountCreate))
+    .collect();
+  assert_eq!(
+    facts.len(),
+    usize::from(applied)
+      + usize::from(point == Point::BeforeAck)
+  );
+  assert!(facts.windows(2).all(|pair| pair[0] == pair[1]));
+  let mut view = reader(
+    root,
+    &[AUTH],
+    Query {
+      events: vec![Event::AccountOperation],
+      ..Query::default()
+    },
+  );
+  let progress = view.scan().unwrap();
+  assert_eq!(
+    (progress.matches, progress.issue_count),
+    (usize::from(applied), 0)
+  );
+}
+
+#[tokio::test]
+async fn durable_restart() {
+  let points = [
+    Point::BeforeCommit,
+    Point::AfterCommit,
+    Point::BeforeAck,
+    Point::AfterAck,
+  ];
+  let input = Canaries::new(75);
+  if let Some(root) = std::env::var_os(CHILD) {
+    let index: usize =
+      std::env::var(POINT).unwrap().parse().unwrap();
+    child(Path::new(&root), points[index], &input).await;
+    return;
+  }
+  for (index, point) in points.into_iter().enumerate() {
+    let root = tempfile::tempdir().unwrap();
+    let mut cmd =
+      Command::new(std::env::current_exe().unwrap());
+    cmd
+      .args([
+        "--exact",
+        "audit_e2e::restart::durable_restart",
+        "--quiet",
+      ])
+      .env_clear()
+      .env(CHILD, root.path())
+      .env(POINT, index.to_string())
+      .env("RUST_LOG", "trace")
+      .env("RUST_BACKTRACE", "full")
+      .env("RUST_LIB_BACKTRACE", "1");
+    let (status, captured) = capture_command(
+      &mut cmd,
+      Duration::from_secs(15),
+      1 << 20,
+    )
+    .unwrap();
+    captured
+      .check(&["stdout", "stderr"], input.secrets(), &[])
+      .unwrap();
+    assert_eq!(status, EXIT);
+    captured.exact("stderr", b"").unwrap();
+    verify(root.path(), point, &input).await;
+  }
+}
