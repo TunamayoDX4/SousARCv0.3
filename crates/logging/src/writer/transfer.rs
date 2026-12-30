@@ -188,18 +188,22 @@ fn run(
   let result = loop {
     let next = session.begin(&mut output).and_then(|_| {
       output.check()?;
-      if let Some(export) = source.refresh(&session)? {
-        let conflict = !export.integrity.conflicts.is_empty();
-        let expires = source.expires();
-        // Until the exchange, protect both the previous output and
-        // the rows being staged, even if the new deadline is later.
-        let old =
-          session.published_until.get().unwrap_or(expires);
-        session.published_until.set(Some(old.min(expires)));
-        output.publish(&session, export, expires, || {
-          source.verify(&session)
+      let published =
+        source.refresh_with(&session, |source, export| {
+          let conflict = !export.integrity.conflicts.is_empty();
+          let expires = source.expires();
+          // Until the exchange, protect both the previous output and
+          // the rows being staged, even if the new deadline is later.
+          let old =
+            session.published_until.get().unwrap_or(expires);
+          session.published_until.set(Some(old.min(expires)));
+          output.publish(&session, export, expires, || {
+            source.verify(&session)
+          })?;
+          session.published_until.set(Some(expires));
+          Ok(conflict)
         })?;
-        session.published_until.set(Some(expires));
+      if let Some(conflict) = published {
         if conflict && !integrity_reported {
           crate::diagnose(
             crate::LogWrapperDiagnostic::new(

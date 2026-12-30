@@ -159,8 +159,33 @@ impl Source {
   }
 
   fn checkpoint(&self) -> Result<Stamp> {
-    Stamp::read(&self.state_dir, catalog::STATE)
-      .map(|(_, stamp)| stamp)
+    // The writer replaces the catalog atomically. Obtain all three
+    // fields from a single checked stat, never across two versions.
+    let entry = self
+      .state_dir
+      .entry(catalog::STATE)
+      .map_err(Failure::code)?
+      .ok_or(Code::LogIo)?;
+    Ok(Stamp {
+      id: entry.id,
+      len: entry.len,
+      changed: entry.changed,
+    })
+  }
+
+  // The writer records its intent before renaming or unlinking. A
+  // reader may see the changed names before the next checkpoint.
+  fn in_transition(&self, stamp: Stamp) -> bool {
+    self.catalog.as_ref().is_some_and(|catalog| {
+      let entries = &catalog.state.entries;
+      catalog.stamp == stamp
+        && (entries.iter().any(|s| s.removing)
+          || entries
+            .iter()
+            .filter(|s| s.closed.is_none())
+            .count()
+            < self.service.categories().len() + 1)
+    })
   }
 
   fn load(&mut self, stamp: Stamp) -> Result<()> {
@@ -363,15 +388,31 @@ impl Source {
     Ok(changed)
   }
 
-  pub fn refresh(
+  #[cfg(test)]
+  fn refresh(
     &mut self,
     session: &Session,
   ) -> Result<Option<Export>> {
-    self.check_paths()?;
-    // A rotation can finish during either pass. Retry the whole
-    // operation only when the catalog checkpoint changed.
-    for _ in 0..3 {
+    self.refresh_with(session, |_, export| Ok(export))
+  }
+
+  pub(super) fn refresh_with<T>(
+    &mut self,
+    session: &Session,
+    mut publish: impl FnMut(&Self, Export) -> Result<T>,
+  ) -> Result<Option<T>> {
+    // A single roll writes several checkpoints. Give the writer
+    // time to finish, sharing one retry budget through publication.
+    for delay_ms in [0, 5, 25] {
+      if delay_ms != 0 {
+        session.check()?;
+        self.candidates = None;
+        std::thread::sleep(std::time::Duration::from_millis(
+          delay_ms,
+        ));
+      }
       session.check()?;
+      self.check_paths()?;
       let stamp = self.checkpoint()?;
       let now =
         Timestamp::now().map_err(|_| Code::LogRotation)?;
@@ -391,10 +432,31 @@ impl Source {
       let result = scanned
         .and_then(|changed| self.prepare(session, changed));
       session.check()?;
-      if self.checkpoint()? == stamp {
-        return result;
+      if self.checkpoint()? != stamp {
+        continue;
       }
-      self.candidates = None;
+      let export = match result {
+        Err(Code::LogIo | Code::LogRotation)
+          if self.in_transition(stamp) =>
+        {
+          continue;
+        }
+        Ok(Some(export)) => export,
+        Ok(None) => return Ok(None),
+        Err(code) => return Err(code),
+      };
+      // The final verification runs before the directory exchange.
+      // A rejected staging area is dropped without becoming visible.
+      let published = publish(self, export);
+      if matches!(published, Err(Code::LogRotation)) {
+        session.check()?;
+        if self.checkpoint()? != stamp
+          || self.in_transition(stamp)
+        {
+          continue;
+        }
+      }
+      return published.map(Some);
     }
     Err(Code::LogRotation)
   }
@@ -455,34 +517,38 @@ impl Source {
     self.expires
   }
 
-  fn check_snapshot(&self) -> Result<()> {
+  fn check_snapshot(&self) -> Result<Stamp> {
     self.check_paths()?;
     let now =
       Timestamp::now().map_err(|_| Code::LogRotation)?;
+    let stamp =
+      self.catalog.as_ref().ok_or(Code::AuditIntegrity)?.stamp;
     // A row written after this scan started can become eligible
     // before publication. It belongs to the next refresh. Only
     // expiry of the current snapshot invalidates these rows.
     if now < self.now
       || now >= self.expires
-      || self
-        .catalog
-        .as_ref()
-        .ok_or(Code::AuditIntegrity)?
-        .stamp
-        != self.checkpoint()?
+      || stamp != self.checkpoint()?
     {
       return Err(Code::LogRotation);
     }
-    Ok(())
+    Ok(stamp)
   }
 
   pub fn verify(&self, session: &Session) -> Result<()> {
     self.check_snapshot()?;
-    for block in self.blocks.values() {
-      block.verify(&self.log, session)?;
-    }
+    let checked = self
+      .blocks
+      .values()
+      .try_for_each(|block| block.verify(&self.log, session));
     // A growing file can require a full prefix check. Recheck
-    // the catalog and retention deadline after that work.
-    self.check_snapshot()
+    // even if a file disappeared during that work.
+    let stamp = self.check_snapshot()?;
+    match checked {
+      Err(Code::LogIo) if self.in_transition(stamp) => {
+        Err(Code::LogRotation)
+      }
+      result => result,
+    }
   }
 }

@@ -172,6 +172,77 @@ async fn a_row_written_during_the_scan_is_published_on_the_next_poll()
 }
 
 #[tokio::test]
+async fn a_roll_during_final_verification_discards_the_staged_view()
+ {
+  for continuous in [false, true] {
+    let (root, session, mut source, writer) = fixture();
+    writer
+      .logger()
+      .root()
+      .unwrap()
+      .event(Event::JobRun, Level::Info)
+      .operation(Operation::HookDelivery)
+      .outcome(Outcome::Success)
+      .observe()
+      .await
+      .unwrap();
+    writer.shutdown(Duration::from_secs(5)).await.unwrap();
+    let expected =
+      fs::read(source.log_path.join(DEST.file_name())).unwrap();
+    let mut view = View::open(&session, SERVICE).unwrap();
+    let parent = root.path().join("view/var/log/sousarc");
+    let file = parent.join("content/application.log");
+    let mut attempts = 0;
+    let result =
+      source.refresh_with(&session, |source, export| {
+        attempts += 1;
+        assert!(!file.exists());
+        assert!(!parent.join(".content/next").exists());
+        view.publish(&session, export, source.expires(), || {
+          if attempts == 1 || continuous {
+            rotate(source, false);
+          }
+          source.verify(&session)
+        })
+      });
+    if continuous {
+      assert_eq!(result, Err(Code::LogRotation));
+      assert_eq!(attempts, 3);
+      assert!(!file.exists());
+    } else {
+      assert_eq!(result, Ok(Some(())));
+      assert_eq!(attempts, 2);
+      assert_eq!(fs::read(file).unwrap(), expected);
+    }
+    assert!(!parent.join(".content/next").exists());
+    view.close().unwrap();
+  }
+}
+
+#[tokio::test]
+async fn a_rename_can_finish_before_the_next_catalog_save() {
+  let (_root, session, mut source, writer) = fixture();
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  rotate(&source, true);
+  let mut attempts = 0;
+  let result = source.refresh_with(&session, |source, _| {
+    attempts += 1;
+    if attempts == 1 {
+      let state = &source.catalog.as_ref().unwrap().state;
+      let closed =
+        state.entries.iter().find(|s| s.dest == DEST).unwrap();
+      source
+        .log
+        .rename(DEST.file_name(), &closed.name())
+        .unwrap();
+    }
+    source.verify(&session)
+  });
+  assert_eq!(result, Ok(Some(())));
+  assert_eq!(attempts, 2);
+}
+
+#[tokio::test]
 async fn old_publication_deadline_interrupts_a_streaming_replacement()
  {
   let (root, session, mut source, writer) = fixture();

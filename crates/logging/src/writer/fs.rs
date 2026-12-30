@@ -36,6 +36,8 @@ pub(crate) struct Identity {
 pub(crate) struct Entry {
   pub id: Identity,
   pub len: u64,
+  #[cfg(all(target_os = "linux", feature = "log-view"))]
+  pub changed: (i64, i64),
 }
 
 fn check(stat: FileStat, dir: bool) -> Result<Entry> {
@@ -60,6 +62,8 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
       inode: stat.st_ino,
     },
     len: stat.st_size.try_into().map_err(|_| Failure::Io)?,
+    #[cfg(all(target_os = "linux", feature = "log-view"))]
+    changed: (stat.st_ctime, stat.st_ctime_nsec),
   })
 }
 
