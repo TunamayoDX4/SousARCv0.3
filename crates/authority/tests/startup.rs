@@ -104,10 +104,10 @@ fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
       .unwrap();
     assert!(result.status.success());
     assert!(result.stderr.is_empty());
-    assert!(!result.stdout.is_empty());
-    assert!(
-      !String::from_utf8_lossy(&result.stdout).contains(secret)
-    );
+    let help = String::from_utf8(result.stdout).unwrap();
+    assert!(help.contains("--owner-file"));
+    assert!(help.contains("log-admin/owner"));
+    assert!(!help.contains(secret));
   }
   for args in [
     &["serve", secret][..],
@@ -117,6 +117,9 @@ fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
     &["view-logs", "--view-root", "/"][..],
     &["view-logs", "--view-root", "/view/../other"][..],
     &["seed-sprites", "--owner", secret, "--owner-file"][..],
+    &["reindex", "--owner", secret, "--owner-file"][..],
+    &["seed-sprites", "--owner-file", secret][..],
+    &["reindex", "--owner-file", secret][..],
     &["reindex", "--owner", secret, "--bad"][..],
     &["audit-lookup", "--operator", secret][..],
     &["audit-keys", "--reason", secret][..],

@@ -56,8 +56,9 @@ sousarc-authority-server --sousarc-root-dir ROOT view-logs --view-root /absolute
 
 保守は `AuthorityFile::read_for_maintenance` と `Writer::maintenance` を使う。
 `--owner-file` は `layout.data()/log-admin/owner` の UTF-8 で
-ログイン ID 一つを受ける。末尾の LF は省略できる。旧 `--owner ID` と
-`--fresh-keys` も使える。新しい運用では保護ファイルを使い、処理後に撤去する。
+ログイン ID 一つを受ける。末尾の LF は省略できる。保護ファイルは処理後に撤去する。
+`seed-sprites` の `--fresh-keys` と併用できる。旧 `--owner ID` は互換用で、
+プロセスの引数や履歴に ID が残る。必ず一方の入力方法だけを指定する。
 保守の標準出力は完了の固定文のみ。保守ログの引渡しに失敗した場合は
 固定診断を通知し、業務結果を保つ。
 

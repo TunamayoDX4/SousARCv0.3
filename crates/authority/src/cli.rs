@@ -89,7 +89,8 @@ sousarc-authority-server [--sousarc-root-dir PATH] COMMAND
   audit-keys                承認済みの鍵管理
   --build-info              ビルド情報を表示
   -h, --help                ヘルプを表示
-保守では --owner-file の代わりに --owner ID も使用できます。
+保守の --owner-file は Authority データ領域の log-admin/owner を読みます。
+旧 --owner ID は互換用です。引数や履歴に ID が残るため --owner-file を推奨します。
 照会と鍵管理はサーバー停止中に保護された依頼ファイルを使います。
 ";
 

@@ -96,7 +96,7 @@ python3 scripts/test-smtp.py --port 1025 --out "${XDG_RUNTIME_DIR:-/tmp}/sousarc
 
 Fjall の使用中は権威プロセスをCtrl+Cで停止し、投入後に同じ設定で再起動する。PostgreSQLではサーバーを起動したまま投入できる。入力にはこのリポジトリのモックを使う。
 
-登録したログイン ID は Authority の `var/lib/sousarc/authority/log-admin/owner` に UTF-8 で1行だけ用意する。実行ユーザーが所有する専用領域で、処理後はこのファイルだけを撤去する。Unix の Bash で次の例を実行すると、ID がシェル履歴やプロセスの引数に残らない。既存の依頼は上書きしない。
+登録したログイン ID は Authority の `var/lib/sousarc/authority/log-admin/owner` に UTF-8 で1行だけ用意する。実行ユーザーが所有する専用領域で、処理後はこのファイルだけを撤去する。旧スクリプト用の `--owner ID` は入力を受け付けるが、シェル履歴やプロセスの引数に ID が残る。Unix の Bash では次の例のように非表示で入力し、値を引数に渡さない。既存の依頼は上書きしない。
 
 ```bash
 (
