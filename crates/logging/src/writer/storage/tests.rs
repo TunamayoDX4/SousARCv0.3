@@ -5,6 +5,8 @@ use crate::{Category, Event, Logger, Operation, Outcome};
 use std::{fs, io, os::unix::fs::PermissionsExt};
 use tempfile::TempDir;
 
+mod interruption;
+
 #[test]
 fn only_large_audit_snapshots_receive_a_larger_bounded_lease() {
   let seconds =
