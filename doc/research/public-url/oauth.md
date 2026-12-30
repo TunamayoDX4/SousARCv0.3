@@ -1,6 +1,6 @@
 # 指定パスで公開する場合の OAuth 認可サーバー
 
-**調査結果・未実装**　2026年12月30日。対象は SousARC v0.3 の外部 REST API と MCP。現行の[接続手順](../../implement/external-api.md#oauthクライアントを接続する)と[公開 URL の変更案](README.md)を照合した。
+**実装前の調査記録**　2026年12月30日。本文の「現行」は調査時点の `03718657` を指す。SousARC v0.3 の外部 REST API と MCP について[公開 URL の変更案](README.md)を検討した。実装後の[検出経路と 401 の仕様](../../implement/public-url.md#oauth-と検出)と[接続手順](../../implement/external-api.md#oauthクライアントを接続する)を参照。
 
 **権威サーバー内の認可サーバーを引き続き使い、公開 URL を発行者識別子（`issuer`）にする。** `https://www.tmdx4-lab.jp/sousarcv3` なら、認可・トークン交換・失効はすべて `/sousarcv3/oauth/` 配下に置ける。自動検出には同じホストの `/.well-known/` 配下に下記の3経路を確保する。別プロセスや外部 IdP を追加する必要はない。
 

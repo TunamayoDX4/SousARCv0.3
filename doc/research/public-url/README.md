@@ -1,6 +1,8 @@
 # SousARC v0.3 をドメイン配下の指定パスで公開する
 
-**提案・未実装**　2026年12月30日（JST）。ここに示す新しい設定は現行版では使えない。[現行の設定](../../implement/config.md) ／ [変更箇所と根拠](impact.md) ／ [受入試験と移行](verification.md)
+**実装前の調査記録**　2026年12月30日（JST）。本文の「現行版」は調査時点の `03718657` を指す。指定パスへの配備は実装済み。配備時は[公開 URL の設定と切替手順](../../implement/public-url.md)、確認結果は[統合試験の記録](../../implement/verification.md#public-url-merge)を参照。
+
+[変更箇所と根拠](impact.md) ／ [受入試験と移行案](verification.md)
 
 **Content に任意の `public_url` を追加し、同じ Web 配布物をドメイン直下でも `/sousarcv3/` でも使えるようにする。** 省略時は従来の公開オリジン直下を正典とする。公開オリジンはブラウザーから見た HTTPS のホストとポートまで、公開 URL はそこに SousARC の配置パスを含めた入口とする。
 

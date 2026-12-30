@@ -18,11 +18,12 @@ rp_id = "www.tmdx4-lab.jp"
 public_path = "/sousarcv3"
 ```
 
-RP ID は新規構築の例。パスだけを変更するときは既存の RP ID を維持する。内部の相互 TLS 接続先 `content.authority_url` に配置パスを足さない。
+RP ID は新規構築の例。パスだけを変更するときは既存の RP ID を維持する。内部の相互 TLS 接続先 `content.authority_url` には HTTPS のホストと必要なポートだけを指定する。内部は IP アドレスも指定できる。`/apps/..` のように正規化で消えるパス、資格情報、空のユーザー情報、ポート `0` は設定の読み込み時に拒否する。
 
 ## 設定と URL の規則
 
 - `O` は公開 HTTPS オリジン。従来どおり `auth.public_origin` は正規形で、既定ポート 443 と末尾のスラッシュを省く。WebAuthn、署名、Host、Origin の照合には `O` を使う。
+- 公開ホストには DNS 名を使う。公開 URL、公開オリジン、RP ID のいずれも、空のラベル、ワイルドカード、先頭や末尾にハイフンがあるラベルは使えない。RP ID は小文字で、公開ホストと同じ名前か、管理している親ドメインを指定する。設定検査では公開接尾辞リストとの照合までは行わない。
 - `P` は配置パス。直下では空文字とし、`auth.public_path` を省く。指定する場合は `/sousarcv3`、`/apps/arc` のように各要素に半角英数字と `-._~` だけを使う。大文字小文字を区別し、空要素、`.`、`..`、先頭要素 `.well-known`、符号化された文字は使えない。
 - `content.public_url` は `O + P`。末尾のスラッシュは1つまで許容し、通常の HTTPS オリジンに正規化して照合する。省略は直下を意味し、公開オリジンは権威側の設定に従う。空文字、資格情報、クエリ、断片は拒否する。
 - 両方の設定を[設定エディタ](config.md#公開-url-を設定する)で開いて配信側の公開 URL を編集すると、権威側の配置パスも更新する。保存前に変更項目を確認できる。単独配備では相手の値は未確認のため、運用者が照合する。
@@ -32,6 +33,7 @@ RP ID は新規構築の例。パスだけを変更するときは既存の RP I
 | 省略、`https://example.test` または `https://example.test:443/` | 省略 | `https://example.test/` |
 | `https://example.test/sousarcv3` | `/sousarcv3` | `https://example.test/sousarcv3/` |
 | `https://example.test:8443/apps/arc/` | `/apps/arc` | `https://example.test:8443/apps/arc/` |
+| `https://example.test/apps/Arc-1.2_~/sousarcv3` | `/apps/Arc-1.2_~/sousarcv3` | `https://example.test/apps/Arc-1.2_~/sousarcv3/` |
 
 いずれも `auth.public_origin` は右端の URL のホストとポートまでを指定する。公開側のポートと `content.listen` のポートは違っていてもよい。公開ホスト名を変えたときは、証明書と RP ID も確認する。
 

@@ -19,7 +19,14 @@ unset token
 
 ## Cloudflare経由で検索を確認する
 
-公開ホストの `/api/v1/external/search` に認証なしで `OPTIONS` を送ると、配信サーバーは `204`、`Allow: QUERY, OPTIONS`、`Accept-Query: application/json` を返します。上の検証CLIで同じホストを指定すると、Bearer認証とJSON本文を伴う `QUERY` が検索結果を返すところまで確認できます。Cloudflareでメソッドを制限している場合は、外部検索には `QUERY` と `OPTIONS`、ブラウザー検索の `/api/v1/search` には加えて `GET` と `HEAD` を許可してください。拒否された場合はSecurity Eventsで対象ホスト、パス、メソッドに一致したルールを確認します。[Cloudflareのメソッド制限](https://developers.cloudflare.com/use-cases/solutions/discover-secure-api-endpoints/) · [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)
+公開 URL の末尾に `/api/v1/external/search` を付けて、認証なしで `OPTIONS` を送ります。たとえば3階層に配備した場合は次のようにします。
+
+```bash
+base=https://example.test/apps/Arc-1.2_~/sousarcv3
+curl -i -X OPTIONS "$base/api/v1/external/search"
+```
+
+正常な場合、配信サーバーは `204`、`Allow: QUERY, OPTIONS`、`Accept-Query: application/json` を返します。上の検証 CLI で同じ公開 URL を指定すると、Bearer認証とJSON本文を伴う `QUERY` が検索結果を返すところまで確認できます。Cloudflareでメソッドを制限している場合は、外部検索には `QUERY` と `OPTIONS`、同じ公開 URL 配下にあるブラウザー検索の `/api/v1/search` には加えて `GET` と `HEAD` を許可してください。拒否された場合はSecurity Eventsで対象ホスト、パス、メソッドに一致したルールを確認します。[Cloudflareのメソッド制限](https://developers.cloudflare.com/use-cases/solutions/discover-secure-api-endpoints/) · [Security Events](https://developers.cloudflare.com/waf/analytics/security-events/)
 
 ## ブラウザーで複数ホップの結果を確認する
 
