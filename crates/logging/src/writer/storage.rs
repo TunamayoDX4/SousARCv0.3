@@ -7,7 +7,7 @@ use super::{
 };
 use crate::{
   Code, EmitFailure, Level, LoggingSettings, MAX_LINE,
-  Prepared, Record, Service, Timestamp,
+  Prepared, Record, Service, Timestamp, record::LogLine,
 };
 use std::{
   collections::BTreeMap,
@@ -39,16 +39,19 @@ impl Output for File {
 fn write_line(
   file: &mut impl Output,
   segment: &mut catalog::Segment,
-  bytes: &[u8],
+  line: LogLine<'_>,
   durable: bool,
 ) -> Result<()> {
-  if file.write_all(bytes).is_err() {
+  if line.destination() != segment.dest {
+    return Err(Failure::Invalid);
+  }
+  if file.write_all(line.bytes()).is_err() {
     // A prefix may already be on disk. Only a new
     // segment can receive a retry of this event.
     segment.damaged = true;
     return Err(Failure::Fragment);
   }
-  segment.length += bytes.len() as u64;
+  segment.length += line.bytes().len() as u64;
   if durable {
     file
       .flush()
@@ -656,13 +659,13 @@ impl Disk {
 
   fn append(
     &mut self,
-    dest: Destination,
-    bytes: &[u8],
+    line: LogLine<'_>,
     at: Timestamp,
     durable: bool,
     health: &mut Health,
   ) -> Result<()> {
-    let size = bytes.len() as u64;
+    let dest = line.destination();
+    let size = line.bytes().len() as u64;
     self.prepare(dest, at, size)?;
     let audit = dest.audit();
     if self.prune_due
@@ -688,7 +691,7 @@ impl Disk {
     let name = dest.file_name();
     self.log.verify(name, s.id, s.length)?;
     let file = self.files.get_mut(&dest).ok_or(Failure::Io)?;
-    let result = write_line(file, s, bytes, durable);
+    let result = write_line(file, s, line, durable);
     if result == Err(Failure::Fragment)
       && let Some(entry) = self.log.entry(name)?
       && entry.id == s.id
@@ -717,19 +720,15 @@ impl Disk {
       || row.category.is_audit()
       || row.level == Level::Error;
     let mut result = Ok(());
-    let lines = [
-      (Destination::Full(row.category), Some(item.full())),
-      (Destination::Error, item.summary()),
-    ];
-    for (dest, bytes) in lines {
-      let Some(bytes) = bytes else { continue };
+    for line in item.lines() {
+      let dest = line.destination();
       let written = if dest.audit() {
-        self.append(dest, bytes, at, durable, health)
+        self.append(line, at, durable, health)
       } else {
         self.spool_dir.locked().and_then(|dir| {
           self.spool_bytes =
             maintenance::usage(&dir, false)?.bytes;
-          self.append(dest, bytes, at, durable, health)
+          self.append(line, at, durable, health)
         })
       };
       let written = written.and_then(|_| {

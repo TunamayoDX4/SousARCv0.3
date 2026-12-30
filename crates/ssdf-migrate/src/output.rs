@@ -61,9 +61,17 @@ impl fmt::Display for LogWrapperMigration {
   }
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Migration counts and fixed phases"
+)]
 pub fn progress(row: LogWrapperMigration) {
   let _ = writeln!(io::stdout().lock(), "{row}");
 }
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Fixed migration diagnostic"
+)]
 pub fn diagnostic(row: LogWrapperMigration) {
   let _ = writeln!(io::stderr().lock(), "{row}");
 }

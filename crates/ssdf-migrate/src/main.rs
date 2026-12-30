@@ -157,10 +157,7 @@ async fn inspect(
 }
 
 fn main() -> ExitCode {
-  std::panic::set_hook(Box::new(|_| {
-    use std::io::Write;
-    let _ = std::io::stderr().write_all(b"SSDF PANIC\n");
-  }));
+  sousarc_startup::install_panic_hook();
   let args = match Args::try_parse() {
     Ok(args) if args.max_bytes > 0 => args,
     Err(e)

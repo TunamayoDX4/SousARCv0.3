@@ -275,12 +275,22 @@ fn capacity_never_evicts_unexpired_audit_and_only_drops_closed_operations()
   disk.publish(&mut backend.health);
   assert!(backend.health.status.lock().unwrap().audit_warning);
   assert_eq!(
-    disk.append(audit, b"x", at, true, &mut backend.health),
+    disk.append(
+      LogLine::fixture(audit, b"x"),
+      at,
+      true,
+      &mut backend.health
+    ),
     Err(Failure::Capacity)
   );
   assert_eq!(disk.used(true), 2 * MIB);
   disk
-    .append(ops, b"x", at, true, &mut backend.health)
+    .append(
+      LogLine::fixture(ops, b"x"),
+      at,
+      true,
+      &mut backend.health,
+    )
     .unwrap();
   assert_eq!(disk.used(false), 3 * MIB + 1);
   assert_eq!(
@@ -345,8 +355,12 @@ fn short_write_poisons_only_that_segment_and_sync_failures_are_unconfirmed()
       fault,
       wrote: false,
     };
-    let result =
-      write_line(&mut output, segment, b"abc\n", true);
+    let result = write_line(
+      &mut output,
+      segment,
+      LogLine::fixture(dest, b"abc\n"),
+      true,
+    );
     if matches!(output.fault, Fault::Short) {
       assert_eq!(result, Err(Failure::Fragment));
       assert!(segment.damaged);

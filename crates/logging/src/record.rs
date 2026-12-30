@@ -207,7 +207,52 @@ struct Encoded {
   summary: Option<Vec<u8>>,
 }
 
+/// The last write boundary accepts only an encoded projection of a
+/// validated record. Keep the file classification and bytes inseparable.
+#[cfg(target_os = "linux")]
+#[derive(Clone, Copy)]
+pub(crate) struct LogLine<'a> {
+  destination: crate::writer::Destination,
+  bytes: &'a [u8],
+}
+
+#[cfg(target_os = "linux")]
+impl<'a> LogLine<'a> {
+  pub(crate) fn destination(
+    self,
+  ) -> crate::writer::Destination {
+    self.destination
+  }
+
+  pub(crate) fn bytes(self) -> &'a [u8] {
+    self.bytes
+  }
+
+  #[cfg(test)]
+  pub(crate) fn fixture(
+    destination: crate::writer::Destination,
+    bytes: &'a [u8],
+  ) -> Self {
+    Self { destination, bytes }
+  }
+}
+
 impl Prepared {
+  #[cfg(target_os = "linux")]
+  pub(crate) fn lines(
+    &self,
+  ) -> impl Iterator<Item = LogLine<'_>> {
+    use crate::writer::Destination;
+    std::iter::once(LogLine {
+      destination: Destination::Full(self.record().category),
+      bytes: self.full(),
+    })
+    .chain(self.summary().map(|bytes| LogLine {
+      destination: Destination::Error,
+      bytes,
+    }))
+  }
+
   pub(crate) fn from_record(
     row: Record,
   ) -> Result<Self, EmitFailure> {

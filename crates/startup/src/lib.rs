@@ -132,6 +132,10 @@ impl StartupError {
     self
   }
 
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only the allowlisted program label and safe StartupError"
+  )]
   pub fn report(&self, program: &str) -> ExitCode {
     let program = program_label(program);
     let _ = writeln!(
@@ -141,6 +145,10 @@ impl StartupError {
     ExitCode::FAILURE
   }
 
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only the allowlisted program label and safe StartupError"
+  )]
   pub fn warn(&self, program: &str) {
     let program = program_label(program);
     let _ = writeln!(

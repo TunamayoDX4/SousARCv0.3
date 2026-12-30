@@ -19,6 +19,10 @@ pub fn install_panic_hook() {
   }));
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Panic hook duplicates stderr to write a constant message"
+)]
 fn emergency_notice() {
   // Write directly to a duplicate of stderr. The normal stderr lock
   // may be held by the failing thread or a blocked writer.

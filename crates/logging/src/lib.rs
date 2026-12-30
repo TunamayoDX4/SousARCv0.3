@@ -151,13 +151,12 @@ impl Logger {
       && self
         .root()
         .and_then(|ctx| {
-          emit(
-            ctx
-              .event(Event::JobRun, Level::Warn)
-              .operation(Operation::AuthRecoverySummary)
-              .outcome(Outcome::Failure)
-              .code(Code::AuthUnavailable),
-          )
+          ctx
+            .event(Event::JobRun, Level::Warn)
+            .operation(Operation::AuthRecoverySummary)
+            .outcome(Outcome::Failure)
+            .code(Code::AuthUnavailable)
+            .emit()
         })
         .is_err()
     {

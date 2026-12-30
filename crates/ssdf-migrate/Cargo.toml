@@ -12,6 +12,7 @@ sousarc-documents = { path = "../documents" }
 sousarc-postgres = { path = "../postgres" }
 sousarc-ssdf = { path = "../ssdf" }
 sousarc-store.workspace = true
+sousarc-startup.workspace = true
 sousarc-transport = { path = "../transport" }
 tokio.workspace = true
 uuid.workspace = true

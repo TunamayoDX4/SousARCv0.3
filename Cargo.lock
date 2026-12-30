@@ -4331,6 +4331,7 @@ dependencies = [
  "sousarc-fjall",
  "sousarc-postgres",
  "sousarc-ssdf",
+ "sousarc-startup",
  "sousarc-store",
  "sousarc-transport",
  "tempfile",
