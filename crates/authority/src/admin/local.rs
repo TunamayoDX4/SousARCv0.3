@@ -41,15 +41,16 @@ fn directory(path: &Path, trusted: bool) -> Result<File, Code> {
   if !path.is_absolute() {
     return Err(DENIED);
   }
+  let search = DIR | OFlag::O_PATH;
   let mut dir = File::from(
-    open("/", DIR, Mode::empty()).map_err(|_| DENIED)?,
+    open("/", search, Mode::empty()).map_err(|_| DENIED)?,
   );
   for part in path.components() {
     match part {
       Component::RootDir => continue,
       Component::Normal(name) => {
         dir = File::from(
-          openat(&dir, name, DIR, Mode::empty())
+          openat(&dir, name, search, Mode::empty())
             .map_err(|_| DENIED)?,
         );
       }
@@ -62,7 +63,9 @@ fn directory(path: &Path, trusted: bool) -> Result<File, Code> {
       }
     }
   }
-  Ok(dir)
+  openat(&dir, ".", DIR, Mode::empty())
+    .map(File::from)
+    .map_err(|_| DENIED)
 }
 
 fn private(dir: &File) -> Result<(), Code> {

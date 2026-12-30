@@ -85,22 +85,24 @@ impl Directory {
 
   pub fn open(path: &Path) -> Result<Self> {
     let root = if path.is_absolute() { "/" } else { "." };
-    let mut dir = fcntl::open(root, DIRECTORY, Mode::empty())?;
+    // Administrators may grant search (0711) but no directory listing
+    // on ancestors. Keep each hop pinned, including the final open.
+    let search = DIRECTORY | OFlag::O_PATH;
+    let mut dir = fcntl::open(root, search, Mode::empty())?;
     for component in path.components() {
       match component {
         Component::RootDir | Component::CurDir => (),
         Component::Normal(name) => {
-          dir = fcntl::openat(
-            &dir,
-            name,
-            DIRECTORY,
-            Mode::empty(),
-          )?;
+          dir =
+            fcntl::openat(&dir, name, search, Mode::empty())?;
         }
         _ => return Err(Failure::Io),
       }
     }
-    let dir = Self::new(dir.into());
+    let dir = Self::new(
+      fcntl::openat(&dir, ".", DIRECTORY, Mode::empty())?
+        .into(),
+    );
     dir.id()?;
     Ok(dir)
   }

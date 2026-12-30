@@ -94,6 +94,36 @@ fn administrative_policy_has_no_unchecked_audit_override() {
 }
 
 #[test]
+fn search_only_ancestors_and_view_permissions() {
+  let parent = tempfile::tempdir().unwrap();
+  let path = parent.path();
+  let root = path.join("view");
+  fs::create_dir(&root).unwrap();
+  let mode = |path: &Path, bits| {
+    fs::set_permissions(path, fs::Permissions::from_mode(bits))
+      .unwrap();
+  };
+  mode(&root, 0o750);
+  install(&root, "grant.json", POLICY);
+  let alias = path.join("alias");
+  symlink(&root, &alias).unwrap();
+  mode(path, 0o100);
+  let opened = Permission::open(&root);
+  let denied = Permission::open(&alias).is_err();
+  mode(path, 0o700);
+  assert!(denied);
+  let permit = opened.unwrap();
+  assert!(permit.checked().is_some());
+  mode(&root, 0o700);
+  assert!(permit.checked().is_none());
+  assert!(Permission::open(&root).is_ok());
+  for bits in [0o710, 0o740, 0o755, 0o2750] {
+    mode(&root, bits);
+    assert!(Permission::open(&root).is_err());
+  }
+}
+
+#[test]
 fn same_revision_replacement_purges_results() {
   let dir = view();
   let root = dir.path();

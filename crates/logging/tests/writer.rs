@@ -243,6 +243,24 @@ async fn exclusion_and_role_binding_survive_restarts() {
 }
 
 #[tokio::test]
+async fn traverses_without_listing_ancestors() {
+  let layout = Layout::new();
+  let parent = layout._root.path();
+  fs::set_permissions(
+    parent,
+    fs::Permissions::from_mode(0o100),
+  )
+  .unwrap();
+  let writer = layout.open(Service::Content);
+  fs::set_permissions(
+    parent,
+    fs::Permissions::from_mode(0o700),
+  )
+  .unwrap();
+  writer.unwrap().shutdown(STOP).await.unwrap();
+}
+
+#[tokio::test]
 async fn refuses_links_special_files_and_bad_permissions() {
   let layout = Layout::new();
   let file = layout.log.join("db.log");

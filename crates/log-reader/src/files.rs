@@ -99,17 +99,20 @@ pub(crate) fn root(path: &Path) -> Result<OwnedFd, Failure> {
   if !path.is_absolute() || path.as_os_str().len() > 4096 {
     return Err(Failure::Unreadable);
   }
-  let mut fd = open("/", DIRECTORY, Mode::empty())?;
+  // Only the view root itself needs to be readable. Do not require
+  // permission to enumerate the administrator's other view roots.
+  let search = DIRECTORY | OFlag::O_PATH;
+  let mut fd = open("/", search, Mode::empty())?;
   for component in path.components() {
     match component {
       Component::RootDir | Component::CurDir => {}
       Component::Normal(name) => {
-        fd = openat(&fd, name, DIRECTORY, Mode::empty())?
+        fd = openat(&fd, name, search, Mode::empty())?
       }
       _ => return Err(Failure::Unreadable),
     }
   }
-  Ok(fd)
+  Ok(openat(&fd, ".", DIRECTORY, Mode::empty())?)
 }
 
 pub(crate) fn directory(
@@ -122,7 +125,7 @@ pub(crate) fn directory(
     if source.published {
       let stat = fstat(&fd)?;
       if stat.st_uid != source.owner
-        || stat.st_mode & 0o027 != 0
+        || !matches!(stat.st_mode & 0o7777, 0o700 | 0o750)
       {
         return Err(Failure::Unreadable);
       }

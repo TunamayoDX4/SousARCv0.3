@@ -114,6 +114,7 @@ impl Policy {
 #[derive(PartialEq, Eq)]
 struct Stamp {
   directory: (u64, u64),
+  rights: (u32, u32),
   owner: u32,
   inode: (u64, u64),
   changed: (i64, i64),
@@ -123,7 +124,7 @@ struct Stamp {
 fn permission(root: &Path) -> Option<(File, Stamp)> {
   let dir = files::root(root).ok()?;
   let stat = fstat(&dir).ok()?;
-  if stat.st_mode & 0o027 != 0 {
+  if !matches!(stat.st_mode & 0o7777, 0o700 | 0o750) {
     return None;
   }
   let file = File::from(
@@ -141,6 +142,7 @@ fn permission(root: &Path) -> Option<(File, Stamp)> {
   }
   let stamp = Stamp {
     directory: (stat.st_dev, stat.st_ino),
+    rights: (stat.st_gid, stat.st_mode),
     owner: meta.uid(),
     inode: (meta.dev(), meta.ino()),
     changed: (meta.ctime(), meta.ctime_nsec()),
