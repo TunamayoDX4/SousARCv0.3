@@ -1,0 +1,27 @@
+# 実装時の受け渡し
+
+[担当別指示](work.md)の分担で進める。共有実装の正本は [log-schema](../../../../crates/log-schema/src/lib.rs) と [logging](../../../../crates/logging/src/lib.rs)。型名と呼出しは実コードに合わせる。検証の前提と試験入力は [共通契約](contract.md) と [受入条件](acceptance.md) に従う。
+
+## K00 から各担当へ
+
+- 各サーバーと計測対象は `sousarc_logging` から型を読む。`sousarc-log-schema` の全公開型を再公開する。列挙型の名前と文字列は [labels.rs](../../../../crates/log-schema/src/labels.rs) で固定した。設定・起動診断と Reader は共通のスキーマだけを使える。
+- `Logger::new(service, settings, Arc<dyn Sink>)` を writer 内で一度呼ぶ。実行入口で `logger.install()` を呼んだ後は `Logger::global()` で取得できる。ライブラリ内やテストでグローバルを変更しない。試験では捕捉用の Sink と明示的なスコープを使う。[並行試験](../../../../crates/logging/tests/context.rs)を参照。
+- 入口で `logger.root()?`、mTLS 検証済みの内部受信時のみ `logger.from_verified_peer(headers)?` を使う。公開入力の `strip_trace_headers`、Content 送信用の子で `ctx.inject(headers)`、キャッシュ対象外 API の応答だけに `ctx.inquiry_header(headers)`。接続は `Connection::new()` で発行し extensions 等で実測した場合だけ伝える。乱数取得失敗時に既定 ID を使わない。
+- `ctx.clone().scope(future).await` 内は `LogContext::current()` で取得する。新規 spawn には `tokio::spawn(LogContext::bind(future))`、独立したジョブや明示した子は `ctx.child()?.scope(future)` 等。同期クロージャへは取得済みの値を渡す。未計測の独立処理なら `LogContext::current_or_root()` で補える。ログ用のランダム ID を業務の ID として扱わない。
+- 復旧入口2経路はヘッダー継承より前に `logger.recovery(op).await?` を一度だけ呼ぶ。これが入口行を発行し、個別出力とヘッダーを抑止する文脈を返す。業務全体へ継承する。障害時はその文脈で `ctx.recovery_failed()` を呼び、別の定期処理で `logger.flush_recovery_failures()` する。認証前の存在判定など DB だけが秘匿対象の場合は `ctx.quiet_db()`。外部から発行制限を解除させない。
+- `ctx.event(Event::JobRun, Level::Warn).operation(Operation::HookDelivery).outcome(Outcome::Failure).code(Code::HookFailed).emit()` のように型で構築する。`duration` は Duration、`status` は http::StatusCode、`attempt` は NonZeroU16。通常運用は `emit()`、予約外の監査行は `observe().await`。成功時に返る EventRef だけを `reference(Relation::CausedBy, cause)` 等で関連付ける。失敗は発行元から生の例外を出さない。
+- 共通の `Record::from_line` は LF を含むバイト列を受け、`check_source` は役割と固定ファイル名を検証する。`Record::summary` は要約対象だけを選び許可項目から生成する。事前に全列で照合した後、閲覧用に `without_actor` を使う。Record 自体を emit に渡すことはできない。
+
+## 先行担当が決める契約
+
+| 担当 | 確定させる API と後続 |
+| --- | --- |
+| K01 | `LoggingSettings::for_service` と `validate` を利用する TOML 入力、起動の固定診断とパニック通知、両サーバー向け TLS 受入ラッパー。接続は共通の Connection を使う |
+| K02 | `writer::Writer` が単独と保守の起動、Logger 取得、停止と監査同期を担当。`Sink` の3メソッドは Prepared の検証・エンコード済みの情報のみ使う。再配送では同じ ID を保つ。`subscriber::install` は空スパン専用。サブモジュールは writer/・subscriber/ 配下に置く |
+| K03 | `audit::AuditHandle` が Authority のみで開く。認証側から比較条件・期限を保つ Batch 確定関数を呼べるようにする。鍵、管理情報、定期処理、照会・削除連携も担当。`LogWrapper::build` から非公開処理で正本を作り、`Prepared::from_record` を通す。予約後に `event_ref`、配送は `logger.deliver(item).await` が成功した場合だけ受領とする。試験用 Sink でも同じ規約を検査 |
+| K04 | 閲覧側の許可、ファイル・検索と照合、運用・監査閲覧用の受渡しを閉じた API に集約する。本人照会は K03 が認可と検索対象を管理する |
+| K05 | `xtask` に `check_log_output::check(root: &std::path::Path) -> anyhow::Result<()>` を提供。出力・失敗を検証する捕捉器は log-checks に置く |
+| K07 | `storage` で DB 操作の終端と比較結果を担当する。既存 API の互換を維持し、サーバーの明示的な計測付き open でのみ Logger を受け渡す。監査専用の DB アクセスを毎件 INFO にしない |
+| K08・K09 | 業務結果の確定を担当する。HTTP 終端と重複させない。K12・K13 は外側の起動・停止・通信と入口の拒否を担当し、実装済みの内側の計測を確認してから接続する |
+
+K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API を仮定せずに進められる。先に受け入れたコミットを統合した後で利用側を起動し、実装版の使用例で接続する。K06 は Rust API を使わず、K05 は構文とバイト列、K04 はスキーマだけに依存する。初期の空モジュールやキャプチャだけの状態は配布対象外とする。
