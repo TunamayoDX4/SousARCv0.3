@@ -158,6 +158,76 @@ pub(super) struct Usage {
   pub damaged: u32,
 }
 
+impl Usage {
+  fn account(&mut self, bytes: u64) -> Result<()> {
+    self.bytes =
+      self.bytes.checked_add(bytes).ok_or(Failure::Capacity)?;
+    self.count += 1;
+    Ok(())
+  }
+}
+
+// An unexpected empty directory can be accounted for, but is
+// never a handoff. Check only for emptiness on a pinned handle.
+// Never follow a link, descend into the tree or open its files.
+#[cfg(unix)]
+fn empty_child_bytes(
+  dir: &Directory,
+  name: &str,
+) -> Result<u64> {
+  use nix::{
+    dir::Dir,
+    fcntl::{self, AtFlags, OFlag},
+    sys::stat::{self, SFlag},
+    unistd,
+  };
+  let parent = stat::fstat(&dir.file)?;
+  let before = stat::fstatat(
+    &dir.file,
+    name,
+    AtFlags::AT_SYMLINK_NOFOLLOW,
+  )?;
+  if SFlag::from_bits_truncate(before.st_mode) != SFlag::S_IFDIR
+    || before.st_uid != unistd::geteuid().as_raw()
+    || before.st_dev != parent.st_dev
+    || before.st_mode & 0o7022 != 0
+  {
+    return Err(Failure::Io);
+  }
+  let flags = OFlag::O_DIRECTORY
+    | OFlag::O_RDONLY
+    | OFlag::O_NOFOLLOW
+    | OFlag::O_CLOEXEC;
+  #[cfg(target_os = "linux")]
+  let fd = {
+    use fcntl::{OpenHow, ResolveFlag};
+    let how = OpenHow::new().flags(flags).resolve(
+      ResolveFlag::RESOLVE_BENEATH
+        | ResolveFlag::RESOLVE_NO_SYMLINKS
+        | ResolveFlag::RESOLVE_NO_XDEV,
+    );
+    fcntl::openat2(&dir.file, name, how)?
+  };
+  #[cfg(target_os = "macos")]
+  let fd =
+    fcntl::openat(&dir.file, name, flags, stat::Mode::empty())?;
+  let actual = stat::fstat(&fd)?;
+  if actual.st_dev != before.st_dev
+    || actual.st_ino != before.st_ino
+    || actual.st_uid != before.st_uid
+    || actual.st_mode != before.st_mode
+    || actual.st_size != before.st_size
+  {
+    return Err(Failure::Io);
+  }
+  for entry in Dir::from_fd(fd)?.iter() {
+    if !matches!(entry?.file_name().to_bytes(), b"." | b"..") {
+      return Err(Failure::Io);
+    }
+  }
+  actual.st_size.try_into().map_err(|_| Failure::Io)
+}
+
 // Writers and competing CLIs serialize reservations on
 // the directory. Incomplete and quarantined files also
 // consume both limits.
@@ -172,12 +242,18 @@ pub(super) fn usage(
     damaged: 0,
   };
   for name in dir.names()? {
-    let entry = dir.entry(&name)?.ok_or(Failure::Io)?;
-    usage.bytes = usage
-      .bytes
-      .checked_add(entry.len)
-      .ok_or(Failure::Capacity)?;
-    usage.count += 1;
+    let entry = match dir.entry(&name) {
+      Ok(Some(entry)) => entry,
+      #[cfg(unix)]
+      Err(Failure::Io) => {
+        usage.account(empty_child_bytes(dir, &name)?)?;
+        usage.damaged = usage.damaged.saturating_add(1);
+        continue;
+      }
+      Ok(None) => return Err(Failure::Io),
+      Err(error) => return Err(error),
+    };
+    usage.account(entry.len)?;
     if recover {
       if let Some(id) = name.strip_suffix(".tmp") {
         if id.parse::<LogEventId>().is_ok() {
@@ -232,6 +308,11 @@ impl Spool {
     let bytes = Handoff::encode(item.record())?;
     let dir = self.dir.locked()?;
     let used = usage(&dir, false)?;
+    // A writer may drain existing records, but a CLI must not
+    // add to a handoff directory with unexpected structure.
+    if used.damaged != 0 {
+      return Err(Failure::Io);
+    }
     let total = used
       .bytes
       .checked_add(bytes.len() as u64)
@@ -350,6 +431,20 @@ mod tests {
         .unwrap(),
       bytes
     );
+    let child = spool.dir.child("unexpected.ready").unwrap();
+    let child_bytes = child.file.metadata().unwrap().len();
+    for recover in [false, true] {
+      let used = usage(&spool.dir, recover).unwrap();
+      // The rejected duplicate leaves a second copy in .tmp.
+      assert_eq!(used.count, 3);
+      assert_eq!(
+        used.bytes,
+        2 * bytes.len() as u64 + child_bytes
+      );
+      assert_eq!(used.damaged, 1 + u32::from(recover));
+      assert_eq!(used.ready.len(), usize::from(recover));
+    }
+    assert_eq!(spool.stage(&item), Err(Failure::Io));
   }
 
   #[test]

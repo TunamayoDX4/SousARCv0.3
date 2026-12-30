@@ -146,6 +146,23 @@ impl LogWrapper {
     observe(self).await
   }
 
+  // A maintenance run must have both boundaries even when the
+  // application threshold suppresses ordinary INFO events.
+  fn required_maintenance_boundary(&self) -> bool {
+    self.ctx.service() == Service::Authority
+      && self.event == Event::JobRun
+      && self.level == Level::Info
+      && matches!(
+        self.operation,
+        Some(Operation::AdminSeed | Operation::AdminReindex)
+      )
+      && matches!(
+        (self.stage, self.outcome),
+        (Some(Stage::Start), None)
+          | (Some(Stage::Stop), Some(Outcome::Success))
+      )
+  }
+
   /// Fill the fixed, privileged columns only inside this crate.
   /// Validate again before encoding or durable reservation.
   pub(crate) fn build(self) -> Result<Record, EmitFailure> {
@@ -157,7 +174,9 @@ impl LogWrapper {
     {
       return Err(EmitFailure::Restricted);
     }
-    if !ctx.logger.settings().enabled(category, self.level) {
+    if !ctx.logger.settings().enabled(category, self.level)
+      && !self.required_maintenance_boundary()
+    {
       return Err(EmitFailure::Disabled);
     }
     let mut row = Record::new(

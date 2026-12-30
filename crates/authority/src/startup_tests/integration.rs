@@ -31,7 +31,10 @@ fn setup(storage: &str) -> TestConfig {
 }
 
 async fn maintenance(storage: &str, online: bool) {
-  let config = setup(storage);
+  let config = TestConfig::from_toml(&format!(
+    "{}\n[logging]\nlevel = 'WARN'\ndb_level = 'TRACE'",
+    settings("", storage, "")
+  ));
   let layout = &config.layout;
   let writer = Writer::open(
     Service::Authority,
@@ -68,33 +71,70 @@ async fn maintenance(storage: &str, online: bool) {
   shutdown.close(WRITER_BUDGET).await.unwrap();
   writer.shutdown(WRITER_BUDGET).await.unwrap();
   let rows = records(layout, "application.log");
-  let mut jobs = rows
+  let jobs = rows
     .iter()
     .filter(|row| {
-      row.operation == Some(Operation::AdminReindex)
+      row.event == Event::JobRun
+        && row.operation == Some(Operation::AdminReindex)
     })
     .collect::<Vec<_>>();
-  assert_eq!(jobs.len(), 2);
-  jobs.sort_by_key(|row| row.stage == Some(Stage::Stop));
-  assert_eq!(jobs[0].trace_id, jobs[1].trace_id);
-  assert_eq!(jobs[0].stage, Some(Stage::Start));
-  assert_eq!(jobs[1].stage, Some(Stage::Stop));
-  assert_eq!(
-    jobs[1].outcome,
-    Some(if online {
+  check_job(
+    layout,
+    &jobs,
+    if online {
       Outcome::Success
     } else {
       Outcome::Failure
-    })
+    },
   );
   let db = records(layout, "db.log");
   assert!(db.iter().any(|r| r.event == Event::DbOpen
     && r.trace_id == jobs[0].trace_id));
 }
 
+fn check_job(
+  layout: &Layout,
+  jobs: &[&Record],
+  outcome: Outcome,
+) {
+  assert_eq!(jobs.len(), 2);
+  let start = jobs
+    .iter()
+    .find(|row| row.stage == Some(Stage::Start))
+    .unwrap();
+  let stop = jobs
+    .iter()
+    .find(|row| row.stage == Some(Stage::Stop))
+    .unwrap();
+  assert_eq!(start.trace_id, stop.trace_id);
+  assert_ne!(start.log_event_id, stop.log_event_id);
+  assert_eq!(start.level, Level::Info);
+  assert_eq!(start.outcome, None);
+  assert_eq!(stop.outcome, Some(outcome));
+  let errors = records(layout, "error.log");
+  let summaries = errors
+    .iter()
+    .filter(|row| {
+      row.event == Event::JobRun
+        && row.trace_id == start.trace_id
+    })
+    .collect::<Vec<_>>();
+  if outcome == Outcome::Success {
+    assert_eq!(stop.level, Level::Info);
+    assert!(summaries.is_empty());
+  } else {
+    assert_eq!(stop.level, Level::Error);
+    assert_eq!(summaries.len(), 1);
+    assert_eq!(summaries[0].log_event_id, stop.log_event_id);
+  }
+}
+
 #[tokio::test]
 async fn protected_owner_works_without_echoing_the_account() {
-  let config = setup(FJALL);
+  let config = TestConfig::from_toml(&format!(
+    "{}\n[logging]\nlevel = 'ERROR'\ndb_level = 'ERROR'",
+    settings("", FJALL, "")
+  ));
   let layout = &config.layout;
   let admin = layout.data().join("log-admin");
   fs::create_dir(&admin).unwrap();
@@ -134,26 +174,25 @@ async fn protected_owner_works_without_echoing_the_account() {
   let rows = records(layout, "application.log");
   let jobs = rows
     .iter()
-    .filter(|row| row.operation == Some(Operation::AdminSeed));
-  assert_eq!(
-    jobs
-      .clone()
-      .filter(|row| row.stage == Some(Stage::Start))
-      .count(),
-    3
-  );
-  assert_eq!(
-    jobs
-      .clone()
-      .filter(|row| row.outcome == Some(Outcome::Success))
-      .count(),
-    2
-  );
-  assert_eq!(
-    jobs
-      .filter(|row| row.stage == Some(Stage::Stop))
-      .count(),
-    3
+    .filter(|row| {
+      row.event == Event::JobRun
+        && row.operation == Some(Operation::AdminSeed)
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(jobs.len(), 6);
+  let mut traces = std::collections::HashSet::new();
+  for (pair, outcome) in jobs.chunks_exact(2).zip([
+    Outcome::Success,
+    Outcome::Success,
+    Outcome::Failure,
+  ]) {
+    assert!(traces.insert(pair[0].trace_id));
+    check_job(layout, pair, outcome);
+  }
+  assert!(
+    records(layout, "db.log")
+      .iter()
+      .all(|row| row.level == Level::Error)
   );
 }
 
