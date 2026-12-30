@@ -190,6 +190,10 @@ struct Inner {
   owner: u64,
   wake: Notify,
   delivery: tokio::sync::Mutex<()>,
+  // A site has one usage ledger. Order its local business reservations
+  // and receipts so unrelated users do not contend on the same counter.
+  // Store comparisons are still required for owner and key changes.
+  ledger: tokio::sync::Mutex<()>,
   notices: Mutex<HashMap<Code, Instant>>,
   #[cfg(test)]
   clock: std::sync::atomic::AtomicI64,
@@ -264,6 +268,7 @@ impl AuditHandle {
       owner: 0,
       wake: Notify::new(),
       delivery: tokio::sync::Mutex::new(()),
+      ledger: tokio::sync::Mutex::new(()),
       notices: Mutex::new(HashMap::new()),
       #[cfg(test)]
       clock: std::sync::atomic::AtomicI64::new(0),
@@ -465,6 +470,9 @@ impl AuditHandle {
     mut row: Record,
   ) -> Result<Commit> {
     let revoke = matches!(change, Change::Revoke(..));
+    // Re-read the generation, timestamp and queue after admission.
+    // The original business deadline and checks remain in force.
+    let _guard = self.0.ledger.lock().await;
     for _ in 0..RETRIES {
       let mut batch = original.clone();
       let mut deadline = expires_at;

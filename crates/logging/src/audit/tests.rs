@@ -353,6 +353,40 @@ fn uuid_vectors() {
 }
 
 #[tokio::test]
+async fn waiting_reservations_observe_cancellation_and_deadlines()
+ {
+  let f = Fixture::new().await;
+  let guard = f.handle.0.ledger.lock().await;
+  tokio::select! {
+    biased;
+    _ = f.commit(grant()) => panic!("unreserved commit"),
+    _ = std::future::ready(()) => {}
+  }
+  let expired =
+    f.handle.commit(&f.ctx, business(), Some(1), grant());
+  let valid = f.commit(grant());
+  tokio::pin!(expired, valid);
+  tokio::select! {
+    biased;
+    _ = &mut expired => panic!("unexpected early completion"),
+    _ = &mut valid => panic!("unexpected early commit"),
+    _ = std::future::ready(()) => {}
+  }
+  let at = f.advance(2_000).await;
+  drop(guard);
+  let (first, next) = tokio::join!(expired, valid);
+  assert_eq!(first, Ok(Commit::NotApplied));
+  let Ok(Commit::Applied(id)) = next else {
+    panic!("commit")
+  };
+  let pending = f.pending().await;
+  assert_eq!(pending.len(), 2);
+  let row =
+    pending.iter().find(|r| r.event_ref() == id).unwrap();
+  assert_eq!(row.record().timestamp, at);
+}
+
+#[tokio::test]
 async fn business_conditions_and_unknown() {
   let f = Fixture::new().await;
   let ctx = &f.ctx;
@@ -763,10 +797,9 @@ async fn concurrent_reservation_does_not_replay_a_synced_row() {
     tokio::join!(f.handle.deliver_once(), async {
       f.db.entered.notified().await;
       f.db.stop_ack.store(false, SeqCst);
-      assert!(matches!(
-        f.commit(grant()).await,
-        Ok(Commit::Applied(_))
-      ));
+      // Rotation reserves independently of local business operations.
+      // Change the shared ledger after the receipt read its old value.
+      f.handle.rotate(Reason::Manual).await.unwrap();
       f.db.resume.notify_one();
     });
   assert_eq!(result.unwrap().delivered, 1);

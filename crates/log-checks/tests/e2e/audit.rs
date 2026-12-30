@@ -290,3 +290,6 @@ async fn postgres_rotation_and_pending_lookup() {
 
 #[path = "restart.rs"]
 mod restart;
+
+#[path = "concurrent.rs"]
+mod concurrent;

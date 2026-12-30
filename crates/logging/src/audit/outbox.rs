@@ -491,6 +491,8 @@ impl AuditHandle {
     pending: &Pending,
     expired: bool,
   ) -> Result<()> {
+    // The file write and sync have completed before we acquire this.
+    let _guard = self.0.ledger.lock().await;
     let site =
       self.0.destination.ok_or(Code::AuditUnavailable)?;
     // 同期済みの原本は書き直さず、新しい予約との件数競合だけを
