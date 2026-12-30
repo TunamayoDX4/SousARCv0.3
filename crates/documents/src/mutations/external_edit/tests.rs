@@ -184,6 +184,53 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn logged_replay_is_distinct_from_a_committed_edit() {
+  use sousarc_logging::{
+    Category, Operation as Logged, Outcome, Stage,
+  };
+  let f =
+    Fixture::new(Arc::new(Memory::default()), user("writer"))
+      .await;
+  let (ctx, sink) = crate::observe::tests::capture();
+  let request = json!({"request_id":"K09_PRIVATE_request","base_revision":"0","title":"K09_PRIVATE_title"});
+  ctx
+    .clone()
+    .scope(async {
+      let (a, b) =
+        tokio::join!(f.patch(&request), f.patch(&request));
+      assert_eq!(a.0, StatusCode::OK);
+      assert_eq!(b, a);
+      let mut conflict = request.clone();
+      conflict["title"] = json!("K09_PRIVATE_conflict");
+      assert_eq!(
+        f.patch(&conflict).await.0,
+        StatusCode::CONFLICT
+      );
+    })
+    .await;
+  let writes = sink.rows(Logged::DocumentWrite);
+  let commits = writes
+    .iter()
+    .filter(|row| row.stage == Some(Stage::Commit))
+    .collect::<Vec<_>>();
+  assert_eq!(commits.len(), 1);
+  assert_eq!(commits[0].outcome, Some(Outcome::Success));
+  assert_eq!(commits[0].category, Category::Application);
+  assert!(
+    writes
+      .iter()
+      .any(|row| row.outcome == Some(Outcome::Denied)
+        && row.stage == Some(Stage::Verify))
+  );
+  let replay = sink.rows(Logged::DocumentReplay);
+  assert_eq!(replay.len(), 1);
+  assert_eq!(replay[0].stage, Some(Stage::Reused));
+  assert_eq!(replay[0].trace_id, ctx.trace_id());
+  assert_ne!(replay[0].log_event_id, commits[0].log_event_id);
+  assert_eq!(sink.rows(Logged::AccessCheck).len(), 2);
+}
+
+#[tokio::test]
 async fn concurrent_edit_and_reservation_replays_keep_keys_and_one_event()
  {
   let f =

@@ -7,6 +7,7 @@ use crate::{Fields, ImageReadError, Metadata, validate};
 use anyhow::{Context, Result, ensure};
 use axum::body::Bytes;
 use sousarc_document_archive::{Asset, MAX_BYTES, MAX_ENTRIES};
+use sousarc_logging::{Level, Operation, Outcome, Stage};
 use sousarc_store::Batch;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
@@ -37,8 +38,8 @@ impl std::fmt::Debug for AssetPlan {
     f: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
     f.debug_struct("AssetPlan")
-      .field("keys", &self.keys)
-      .field("warnings", &self.warnings)
+      .field("key_count", &self.keys.len())
+      .field("warning_count", &self.warnings.len())
       .finish_non_exhaustive()
   }
 }
@@ -49,9 +50,19 @@ enum Target {
   New { metadata: Metadata, bytes: Bytes },
 }
 
-#[derive(Debug)]
 #[must_use = "abort the reservations if the document batch does not commit"]
 pub struct StagedAssets(Vec<Job>);
+
+impl std::fmt::Debug for StagedAssets {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.debug_struct("StagedAssets")
+      .field("count", &self.0.len())
+      .finish()
+  }
+}
 
 #[derive(Default)]
 struct Candidates {
@@ -135,7 +146,7 @@ impl ImageService {
       self.processing.clone().acquire_owned().await?;
     let bytes = asset.bytes.clone();
     let (media_type, width, height) =
-      tokio::task::spawn_blocking(move || {
+      crate::observe::spawn_blocking(move || {
         let _permit = permit;
         let mime = image::guess_format(&bytes)
           .map_err(|_| AssetError::Invalid)?
@@ -434,7 +445,16 @@ impl ImageService {
     }
     publish.writes.push(usage.write(owner)?);
     match self.db.commit(reserve).await {
-      Ok(true) => Ok(jobs),
+      Ok(true) => {
+        crate::observe::resource(
+          Operation::ImageStorage,
+          Stage::Prepare,
+          Level::Debug,
+          Outcome::Success,
+          None,
+        );
+        Ok(jobs)
+      }
       Ok(false) => Err(AssetError::Conflict.into()),
       Err(error) => {
         // A lost acknowledgement can leave committed reservations.
@@ -466,7 +486,7 @@ impl ImageService {
       } else {
         self.release(job).await
       };
-      result = result.and(cleanup);
+      result = result.and(cleanup.map(|_| ()));
     }
     result.context("image import cleanup pending recovery")
   }

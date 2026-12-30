@@ -1,13 +1,16 @@
 //! Fixed-size per-PAT slots keep lookup, listing and concurrent allocation bounded.
 use super::{AuthorityAccess, ReadError};
 use crate::catalog::{decode, encode};
+use crate::observe;
 use anyhow::Context;
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sousarc_logging::{Code, Level, Operation, Outcome, Stage};
 use sousarc_store::{Batch, SharedStore};
+use std::time::Instant;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use uuid::Uuid;
 
@@ -156,6 +159,43 @@ pub(super) async fn cleanup(
   store: &SharedStore,
   cutoff: u64,
 ) -> anyhow::Result<usize> {
+  let start = Instant::now();
+  let mut removed = 0u32;
+  let result = expire(store, cutoff, &mut removed).await;
+  let (stage, level, outcome, code) = match &result {
+    Err(_) => (
+      Stage::Retry,
+      Level::Warn,
+      Outcome::Failure,
+      Some(Code::JobFailed),
+    ),
+    Ok(n) if *n == CLEANUP_BATCH => {
+      (Stage::Drain, Level::Debug, Outcome::Success, None)
+    }
+    Ok(_) if removed == 0 => {
+      (Stage::Unchanged, Level::Debug, Outcome::Success, None)
+    }
+    Ok(_) => {
+      (Stage::Expired, Level::Info, Outcome::Success, None)
+    }
+  };
+  observe::job(
+    Operation::Browse,
+    stage,
+    level,
+    outcome,
+    code,
+    start,
+    removed,
+  );
+  result
+}
+
+async fn expire(
+  store: &SharedStore,
+  cutoff: u64,
+  removed: &mut u32,
+) -> anyhow::Result<usize> {
   let rows =
     store.scan_limited(EXPIRY_PREFIX, CLEANUP_BATCH).await?;
   let mut processed = 0;
@@ -182,12 +222,14 @@ pub(super) async fn cleanup(
       ],
       writes: vec![(index, None)],
     };
-    if session
-      .is_some_and(|session| session.expires_at == expires)
-    {
+    let expired = session
+      .is_some_and(|session| session.expires_at == expires);
+    if expired {
       batch.writes.push((primary, None));
     }
-    store.commit(batch).await?;
+    if store.commit(batch).await? && expired {
+      *removed = removed.saturating_add(1);
+    }
     processed += 1;
   }
   Ok(processed)
@@ -196,7 +238,9 @@ pub(super) async fn cleanup(
 pub async fn start_browse_session_cleanup(
   store: SharedStore,
 ) -> anyhow::Result<tokio::task::JoinHandle<()>> {
-  let mut more = cleanup(&store, now()).await? == CLEANUP_BATCH;
+  let mut more = observe::independent(cleanup(&store, now()))
+    .await?
+    == CLEANUP_BATCH;
   Ok(tokio::spawn(async move {
     loop {
       if more {
@@ -204,13 +248,9 @@ pub async fn start_browse_session_cleanup(
       } else {
         tokio::time::sleep(Duration::from_secs(60)).await;
       }
-      more = match cleanup(&store, now()).await {
-        Ok(n) => n == CLEANUP_BATCH,
-        Err(error) => {
-          tracing::error!(%error, "browsing session cleanup failed");
-          false
-        }
-      };
+      more = observe::independent(cleanup(&store, now()))
+        .await
+        .is_ok_and(|n| n == CLEANUP_BATCH);
     }
   }))
 }

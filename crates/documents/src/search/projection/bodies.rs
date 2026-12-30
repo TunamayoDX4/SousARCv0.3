@@ -2,6 +2,7 @@
 use super::{
   MAX_BODY_BYTES, MAX_DOCUMENTS, Options, search_bytes,
 };
+use crate::observe::spawn_blocking;
 use crate::{
   api::DocumentState,
   catalog::{Catalog, EntryRow},
@@ -14,7 +15,6 @@ use sousarc_ssdf::{
   resolution::{Purpose, Resolver, Source},
 };
 use std::{collections::HashMap, sync::Arc};
-use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 pub(super) struct Bodies<'a> {

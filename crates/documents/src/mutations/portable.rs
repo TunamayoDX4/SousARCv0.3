@@ -7,6 +7,7 @@ mod sessions;
 mod upload;
 
 use super::{DocumentEvent, DocumentHooks, EventType};
+use crate::observe;
 use crate::{
   api::{ApiError, Owner, no_store},
   catalog::{
@@ -32,6 +33,9 @@ use sousarc_document_archive::{
   merge::{self, Base, Conflict, Content},
 };
 use sousarc_images::{AssetPlan, ImageService};
+use sousarc_logging::{
+  Code, Level, LogContext, Operation, Outcome, Stage,
+};
 use sousarc_model::{Entry, Kind, Scope};
 use sousarc_ssdf::{pack_with_limit, unpack};
 use sousarc_store::{Batch, SharedStore};
@@ -72,7 +76,7 @@ impl From<anyhow::Error> for Error {
       Some(AssetError::Conflict) => return STALE,
       None => {}
     }
-    tracing::error!(%err,"document transfer failed");
+
     Self(StatusCode::INTERNAL_SERVER_ERROR, "transfer_failed")
   }
 }
@@ -107,18 +111,51 @@ pub fn transfer_router(
   public_base: String,
 ) -> Router {
   Router::new()
-    .route("/document-downloads", post(download::prepare))
-    .route("/document-downloads/{id}", get(download::fetch))
-    .route("/document-uploads", post(upload::receive))
+    .route(
+      "/document-downloads",
+      post(download::prepare).layer(
+        middleware::from_fn_with_state(
+          Operation::DocumentTransfer,
+          observe::mutation,
+        ),
+      ),
+    )
+    .route(
+      "/document-downloads/{id}",
+      get(download::fetch).layer(
+        middleware::from_fn_with_state(
+          Operation::DocumentExport,
+          observe::mutation,
+        ),
+      ),
+    )
+    .route(
+      "/document-uploads",
+      post(upload::receive).layer(
+        middleware::from_fn_with_state(
+          Operation::DocumentTransfer,
+          observe::mutation,
+        ),
+      ),
+    )
     .route(
       "/document-uploads/{id}/preview",
       post(preview::preview)
-        .layer(DefaultBodyLimit::max(8 * 1024 * 1024)),
+        .layer(DefaultBodyLimit::max(8 * 1024 * 1024))
+        .layer(middleware::from_fn_with_state(
+          Operation::DocumentPreview,
+          observe::mutation,
+        )),
     )
     .route("/document-uploads/{id}/apply", post(apply::apply))
     .route(
       "/document-uploads/{id}/cancel",
-      post(upload::cancel),
+      post(upload::cancel).layer(
+        middleware::from_fn_with_state(
+          Operation::DocumentTransfer,
+          observe::mutation,
+        ),
+      ),
     )
     .layer(middleware::map_response(no_store))
     .with_state(Arc::new(Service {
@@ -159,7 +196,7 @@ fn key(e: &Entry) -> Result<Uuid> {
 async fn blocking<T: Send + 'static>(
   task: impl FnOnce() -> Result<T> + Send + 'static,
 ) -> Result<T> {
-  tokio::task::spawn_blocking(task)
+  observe::spawn_blocking(task)
     .await
     .context("join document transfer")?
 }

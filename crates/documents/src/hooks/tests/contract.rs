@@ -17,7 +17,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(super) fn event(
+pub(in crate::hooks) fn event(
   document: &str,
   revision: u64,
 ) -> DocumentEvent {
@@ -38,7 +38,7 @@ pub(super) fn event(
   }
 }
 
-pub(super) fn document_batch(
+pub(in crate::hooks) fn document_batch(
   hooks: &DocumentHooks,
   event: &DocumentEvent,
 ) -> Result<Batch> {

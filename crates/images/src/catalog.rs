@@ -1,9 +1,11 @@
 //! One owner-scoped catalog for both DB engines. Never hold a database
 //! transaction open while waiting on an object store.
 use super::{Error, Fields, ImageService, Metadata, now};
+use crate::observe;
 use anyhow::{Context, Result};
 use axum::body::Bytes;
 use serde::{Deserialize, Serialize};
+use sousarc_logging::{Code, Level, Operation, Outcome, Stage};
 use sousarc_store::Batch;
 use uuid::Uuid;
 
@@ -147,7 +149,13 @@ impl ImageService {
           return Err(Error::Conflict);
         }
         return match self.read(owner, prior.key).await {
-          Ok(record) => Ok(record.metadata),
+          Ok(record) => {
+            observe::success(
+              Operation::ImageWrite,
+              Stage::Reused,
+            );
+            Ok(record.metadata)
+          }
           Err(Error::NotFound) => Err(Error::Conflict),
           Err(e) => Err(e),
         };
@@ -169,6 +177,13 @@ impl ImageService {
         usage.write(owner)?,
       ]);
       if self.db.commit(batch).await? {
+        observe::resource(
+          Operation::ImageWrite,
+          Stage::Prepare,
+          Level::Debug,
+          Outcome::Success,
+          None,
+        );
         break;
       }
     }
@@ -199,6 +214,7 @@ impl ImageService {
         usage.write(owner)?,
       ]);
       if self.db.commit(batch).await? {
+        observe::success(Operation::ImageWrite, Stage::Commit);
         return Ok(record.metadata);
       }
     }
@@ -239,6 +255,7 @@ impl ImageService {
     if !self.db.commit(batch).await? {
       return Err(Error::Conflict);
     }
+    observe::success(Operation::ImageUpdate, Stage::Commit);
     Ok(record.metadata)
   }
 
@@ -278,13 +295,12 @@ impl ImageService {
       return Err(Error::Conflict);
     }
     // Once hidden, a failed physical deletion can be retried by recovery.
-    if let Err(e) = self.finish_cleanup(&job).await {
-      eprintln!("画像の削除を再試行します。{e}");
-    }
+    observe::success(Operation::ImageDelete, Stage::Commit);
+    let _ = self.finish_cleanup(&job).await;
     Ok(())
   }
 
-  async fn cancel(&self, job: &Job) -> Result<()> {
+  async fn cancel(&self, job: &Job) -> Result<bool> {
     let mut cancelled = job.clone();
     cancelled.phase = match job.phase {
       Phase::Uploading { request, .. } => {
@@ -293,7 +309,7 @@ impl ImageService {
       Phase::Importing { attempt, .. } => {
         Phase::Discarding { attempt }
       }
-      _ => return Ok(()),
+      _ => return Ok(false),
     };
     if self
       .db
@@ -309,12 +325,32 @@ impl ImageService {
       })
       .await?
     {
-      self.finish_cleanup(&cancelled).await?;
+      observe::cleanup(
+        Stage::Cancelled,
+        Outcome::Success,
+        None,
+      );
+      return self.finish_cleanup(&cancelled).await;
     }
-    Ok(())
+    observe::cleanup(
+      Stage::Unchanged,
+      Outcome::Denied,
+      Some(Code::DbNotApplied),
+    );
+    Ok(false)
   }
 
-  async fn finish_cleanup(&self, job: &Job) -> Result<()> {
+  async fn finish_cleanup(&self, job: &Job) -> Result<bool> {
+    self.cleanup_original(job).await.inspect_err(|_| {
+      observe::cleanup(
+        Stage::Retry,
+        Outcome::Failure,
+        Some(Code::JobRetry),
+      );
+    })
+  }
+
+  async fn cleanup_original(&self, job: &Job) -> Result<bool> {
     // A retried plan uses the same image keys. A recovery snapshot
     // predating rollback must not delete the next attempt's original.
     let _guard;
@@ -323,7 +359,12 @@ impl ImageService {
       if self.db.get(&job.path()).await?
         != Some(serde_json::to_vec(job)?)
       {
-        return Ok(());
+        observe::cleanup(
+          Stage::Unchanged,
+          Outcome::Denied,
+          Some(Code::DbNotApplied),
+        );
+        return Ok(false);
       }
     }
     self
@@ -333,14 +374,19 @@ impl ImageService {
     self.release(job).await
   }
 
-  async fn release(&self, job: &Job) -> Result<()> {
+  async fn release(&self, job: &Job) -> Result<bool> {
     let raw = serde_json::to_vec(job)?;
     loop {
       let mut batch = Batch::default();
       let mut usage = self.usage(job.owner, &mut batch).await?;
       if self.db.get(&job.path()).await?.as_ref() != Some(&raw)
       {
-        return Ok(());
+        observe::cleanup(
+          Stage::Unchanged,
+          Outcome::Denied,
+          Some(Code::DbNotApplied),
+        );
+        return Ok(false);
       }
       let charged = match job.phase {
         Phase::Deleting => &mut usage.used,
@@ -365,12 +411,36 @@ impl ImageService {
         usage.write(job.owner)?,
       ]);
       if self.db.commit(batch).await? {
-        return Ok(());
+        observe::cleanup(
+          Stage::Released,
+          Outcome::Success,
+          None,
+        );
+        return Ok(true);
       }
     }
   }
 
   pub(super) async fn recover(&self) -> Result<()> {
+    let start = std::time::Instant::now();
+    let mut completed = 0u32;
+    let mut partial = false;
+    let result =
+      self.recover_jobs(&mut completed, &mut partial).await;
+    observe::recovery(
+      start,
+      completed,
+      partial,
+      result.is_err(),
+    );
+    result
+  }
+
+  async fn recover_jobs(
+    &self,
+    completed: &mut u32,
+    partial: &mut bool,
+  ) -> Result<()> {
     for (_, raw) in self.db.scan("images/jobs/").await? {
       let job: Job = serde_json::from_slice(&raw)?;
       let result = match job.phase {
@@ -378,6 +448,13 @@ impl ImageService {
         | Phase::Importing { deadline, .. }
           if deadline > now() =>
         {
+          observe::resource(
+            Operation::ImageStorage,
+            Stage::Pending,
+            Level::Trace,
+            Outcome::Unknown,
+            None,
+          );
           continue;
         }
         Phase::Uploading { .. } | Phase::Importing { .. } => {
@@ -385,8 +462,10 @@ impl ImageService {
         }
         _ => self.finish_cleanup(&job).await,
       };
-      if let Err(e) = result {
-        eprintln!("画像の回収を再試行します。{e}");
+      match result {
+        Ok(true) => *completed = completed.saturating_add(1),
+        Ok(false) => {}
+        Err(_) => *partial = true,
       }
     }
     Ok(())
@@ -490,7 +569,9 @@ mod tests {
       tokio::join!(service.recover(), service.recover());
     a.unwrap();
     b.unwrap();
-    assert!(backend.get(owner, key).await.is_err());
+    assert!(
+      backend.get(owner, key, None, false).await.is_err()
+    );
     let usage = service
       .usage(owner, &mut Batch::default())
       .await

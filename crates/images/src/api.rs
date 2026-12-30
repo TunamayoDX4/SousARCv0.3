@@ -1,5 +1,6 @@
 use super::{
-  Error, Fields, ImageService, Metadata, catalog, now, validate,
+  Error, Fields, ImageService, Metadata, catalog, now, observe,
+  validate,
 };
 use axum::{
   Extension, Json, Router,
@@ -8,12 +9,13 @@ use axum::{
     DefaultBodyLimit, Multipart, Path, Query, State,
     multipart::MultipartError,
   },
-  http::{StatusCode, header},
+  http::{Method, StatusCode, header},
   response::{IntoResponse, Response},
   routing::{get, post},
 };
 use serde::Deserialize;
 use serde_json::json;
+use sousarc_logging::{LogContext, Operation, Stage};
 use sousarc_model::User;
 use sousarc_store::Batch;
 use std::{collections::BTreeMap, sync::Arc};
@@ -111,6 +113,13 @@ async fn list(
     }
   }
   let usage = s.usage(owner, &mut Batch::default()).await?;
+  observe::resource(
+    Operation::ImageFetch,
+    Stage::Lookup,
+    sousarc_logging::Level::Debug,
+    sousarc_logging::Outcome::Success,
+    None,
+  );
   Ok(Json(json!({
     "images":entries, "used_bytes":usage.used, "reserved_bytes":usage.reserved,
     "quota_bytes":s.quota(owner),"max_upload_bytes":s.config.max_upload_bytes,
@@ -122,11 +131,26 @@ async fn original(
   State(s): App,
   Extension(user): Extension<User>,
   Path(key): Path<Uuid>,
+  method: Method,
 ) -> Result<Response, Error> {
   let owner = owner(&user)?;
-  let record = s.read(owner, key).await?;
-  let body =
-    s.backend(&record.storage)?.get(owner, key).await?;
+  let record =
+    s.read(owner, key).await.inspect_err(|error| {
+      observe::rejected(
+        Operation::ImageFetch,
+        Stage::Lookup,
+        error,
+      )
+    })?;
+  let body = s
+    .backend(&record.storage)?
+    .get(
+      owner,
+      key,
+      Some(record.metadata.size_bytes),
+      method == Method::HEAD,
+    )
+    .await?;
   Ok(
     (
       [
@@ -148,7 +172,22 @@ async fn metadata(
   Extension(user): Extension<User>,
   Path(key): Path<Uuid>,
 ) -> Result<Json<Metadata>, Error> {
-  Ok(Json(s.read(owner(&user)?, key).await?.metadata))
+  let record =
+    s.read(owner(&user)?, key).await.inspect_err(|error| {
+      observe::rejected(
+        Operation::ImageFetch,
+        Stage::Lookup,
+        error,
+      )
+    })?;
+  observe::resource(
+    Operation::ImageFetch,
+    Stage::Lookup,
+    sousarc_logging::Level::Debug,
+    sousarc_logging::Outcome::Success,
+    None,
+  );
+  Ok(Json(record.metadata))
 }
 
 #[derive(Deserialize)]
@@ -166,6 +205,22 @@ async fn update(
   Path(key): Path<Uuid>,
   Json(data): Json<Edit>,
 ) -> Result<Json<Metadata>, Error> {
+  let result = update_metadata(&s, &user, key, data).await;
+  result.inspect_err(|error| {
+    observe::rejected(
+      Operation::ImageUpdate,
+      Stage::Verify,
+      error,
+    )
+  })
+}
+
+async fn update_metadata(
+  s: &ImageService,
+  user: &User,
+  key: Uuid,
+  data: Edit,
+) -> Result<Json<Metadata>, Error> {
   let fields = Fields {
     id: data.id,
     display_name: data.display_name,
@@ -175,7 +230,7 @@ async fn update(
     return Err(Error::Invalid);
   }
   Ok(Json(
-    s.update(owner(&user)?, key, data.revision, fields)
+    s.update(owner(user)?, key, data.revision, fields)
       .await?,
   ))
 }
@@ -192,7 +247,16 @@ async fn remove(
   Path(key): Path<Uuid>,
   Json(data): Json<Delete>,
 ) -> Result<StatusCode, Error> {
-  s.remove(owner(&user)?, key, data.revision).await?;
+  let owner = owner(&user)?;
+  s.remove(owner, key, data.revision).await.inspect_err(
+    |error| {
+      observe::rejected(
+        Operation::ImageDelete,
+        Stage::Verify,
+        error,
+      )
+    },
+  )?;
   Ok(StatusCode::NO_CONTENT)
 }
 
@@ -209,9 +273,52 @@ impl From<MultipartError> for Error {
 async fn upload(
   State(s): App,
   Extension(user): Extension<User>,
-  mut form: Multipart,
+  form: Multipart,
 ) -> Result<impl IntoResponse, Error> {
-  let owner = owner(&user)?;
+  let (owner, request, metadata, bytes, permit) =
+    prepare_upload(&s, &user, form).await.inspect_err(
+      |error| {
+        observe::rejected(
+          Operation::ImageWrite,
+          Stage::Prepare,
+          error,
+        )
+      },
+    )?;
+  // Finish a validated upload even if its HTTP response is lost.
+  // The same request_id returns the receipt instead of charging twice.
+  let result = tokio::spawn(LogContext::bind(async move {
+    let _permit = permit;
+    s.register(owner, request, metadata, bytes)
+      .await
+      .inspect_err(|error| {
+        observe::rejected(
+          Operation::ImageWrite,
+          Stage::Commit,
+          error,
+        )
+      })
+  }))
+  .await
+  .map_err(anyhow::Error::from)??;
+  Ok((StatusCode::CREATED, Json(result)))
+}
+
+async fn prepare_upload(
+  s: &ImageService,
+  user: &User,
+  mut form: Multipart,
+) -> Result<
+  (
+    Uuid,
+    Uuid,
+    Metadata,
+    Bytes,
+    tokio::sync::OwnedSemaphorePermit,
+  ),
+  Error,
+> {
+  let owner = owner(user)?;
   let permit = s
     .processing
     .clone()
@@ -270,10 +377,17 @@ async fn upload(
   let size_bytes = bytes.len() as u64;
   // A disconnect cannot release the decoder permit while blocking work continues.
   let (bytes, media_type, width, height, permit) =
-    tokio::task::spawn_blocking(move || {
+    crate::observe::spawn_blocking(move || {
       let (width, height) =
         validate::validate(&bytes, &media_type)
           .map_err(|_| Error::Image)?;
+      observe::resource(
+        Operation::ImageWrite,
+        Stage::Verify,
+        sousarc_logging::Level::Debug,
+        sousarc_logging::Outcome::Success,
+        None,
+      );
       Ok::<_, Error>((bytes, media_type, width, height, permit))
     })
     .await
@@ -288,13 +402,5 @@ async fn upload(
     created_at: now(),
     revision: Uuid::now_v7(),
   };
-  // Finish a validated upload even if its HTTP response is lost.
-  // The same request_id returns the receipt instead of charging twice.
-  let result = tokio::spawn(async move {
-    let _permit = permit;
-    s.register(owner, request, metadata, bytes).await
-  })
-  .await
-  .map_err(anyhow::Error::from)??;
-  Ok((StatusCode::CREATED, Json(result)))
+  Ok((owner, request, metadata, bytes, permit))
 }

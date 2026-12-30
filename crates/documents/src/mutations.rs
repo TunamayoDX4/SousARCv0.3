@@ -10,6 +10,7 @@ mod page_move;
 mod portable;
 pub use portable::transfer_router;
 
+use crate::observe;
 use crate::{
   api::{ApiError, ApiResult, Owner, msgpack, no_store},
   catalog::{
@@ -32,6 +33,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
+use sousarc_logging::{Operation as Logged, Outcome, Stage};
 use sousarc_model::external::{DocumentLink, ExternalAccess};
 use sousarc_model::{
   CreatePage, EditSnapshot, Entry, Kind, ReorderEntries,
@@ -62,18 +64,59 @@ pub fn editor_router(
 ) -> Router {
   Router::new()
     .route("/library/command", post(library::command))
-    .route("/pages", post(create))
-    .route("/documents/{key}/edit-receipt", get(edit_receipt))
-    .route("/workshops/{key}/tree/reorder", post(reorder))
+    .route(
+      "/pages",
+      post(create).layer(middleware::from_fn_with_state(
+        Logged::DocumentWrite,
+        observe::mutation,
+      )),
+    )
+    .route(
+      "/documents/{key}/edit-receipt",
+      get(edit_receipt).layer(middleware::from_fn_with_state(
+        observe::Read(Logged::DocumentRead, Stage::Lookup),
+        observe::read,
+      )),
+    )
+    .route(
+      "/workshops/{key}/tree/reorder",
+      post(reorder).layer(middleware::from_fn_with_state(
+        Logged::DocumentMove,
+        observe::mutation,
+      )),
+    )
     .route(
       "/workshops/{key}/tree/move-entries",
-      post(entry_move::move_entries),
+      post(entry_move::move_entries).layer(
+        middleware::from_fn_with_state(
+          Logged::DocumentMove,
+          observe::mutation,
+        ),
+      ),
     )
     .route(
       "/workshops/{key}/tree/move-page",
-      post(page_move::move_page),
+      post(page_move::move_page).layer(
+        middleware::from_fn_with_state(
+          Logged::DocumentMove,
+          observe::mutation,
+        ),
+      ),
     )
-    .route("/documents/{key}/edit", get(snapshot).post(update))
+    .route(
+      "/documents/{key}/edit",
+      get(snapshot)
+        .layer(middleware::from_fn_with_state(
+          observe::Read(Logged::DocumentRead, Stage::Read),
+          observe::read,
+        ))
+        .merge(post(update).layer(
+          middleware::from_fn_with_state(
+            Logged::DocumentWrite,
+            observe::mutation,
+          ),
+        )),
+    )
     .layer(middleware::map_response(no_store))
     .with_state(Editor {
       store,
@@ -131,7 +174,7 @@ async fn snapshot(
     let row = row.clone();
     let revision = catalog.version(key).revision.to_string();
     let limit = state.max_bytes;
-    return tokio::task::spawn_blocking(move || {
+    return crate::observe::spawn_blocking(move || {
       let body = stored
         .as_deref()
         .map(|value| unpack(value, limit))
@@ -266,7 +309,7 @@ async fn prepare<T: DeserializeOwned + Send + 'static>(
 ) -> Result<Change, ApiError> {
   let bytes =
     msgpack_body(request, state.request_limit).await?;
-  tokio::task::spawn_blocking(move || {
+  crate::observe::spawn_blocking(move || {
     let value = decode_named::<T>(&bytes)
       .map_err(|_| ApiError(StatusCode::BAD_REQUEST))?;
     operation(value).prepare()
@@ -680,8 +723,18 @@ impl Editor {
         // A receipt can be newer than the catalog. Check the
         // revisions before returning any replay result.
         if attempt.commit(&self.store).await? {
+          if replay.is_ok() {
+            if access.is_some() {
+              observe::access(Outcome::Success).await;
+            }
+            observe::success(
+              Logged::DocumentReplay,
+              Stage::Reused,
+            );
+          }
           return replay;
         }
+        observe::retry(Logged::DocumentWrite);
         continue;
       }
 
@@ -689,7 +742,7 @@ impl Editor {
       if let Some(original) = change.body.take() {
         let limit = self.max_bytes;
         replacement = Some(
-          tokio::task::spawn_blocking(move || {
+          crate::observe::spawn_blocking(move || {
             let document =
               original.into_document().map_err(|_| {
                 ApiError(StatusCode::PAYLOAD_TOO_LARGE)
@@ -748,7 +801,7 @@ impl Editor {
       let links = change.links.clone();
       let operations = change.operations.clone();
       let (body, node_keys, index_writes, new_images) =
-        tokio::task::spawn_blocking(
+        crate::observe::spawn_blocking(
           move || -> Result<_, ApiError> {
             let previous = previous_bytes
               .as_deref()
@@ -905,8 +958,13 @@ impl Editor {
       advance(batch, namespace);
       self.hooks.enqueue(batch, &event)?;
       if attempt.commit(&self.store).await? {
+        observe::success(Logged::DocumentWrite, Stage::Commit);
+        if access.is_some() {
+          observe::access(Outcome::Success).await;
+        }
         return Ok(completed);
       }
+      observe::retry(Logged::DocumentWrite);
     }
   }
 }
@@ -975,6 +1033,7 @@ async fn reorder(
     let Some(keys) = siblings
       .placed(source, Some((anchor, input.placement)))?
     else {
+      observe::success(Logged::DocumentMove, Stage::Unchanged);
       return Ok(StatusCode::NO_CONTENT.into_response());
     };
     let mut batch = Batch {
@@ -984,7 +1043,9 @@ async fn reorder(
     OrderRecord::replace(&mut batch, namespace, group, keys)?;
     advance(&mut batch, namespace);
     if state.store.commit(batch).await? {
+      observe::success(Logged::DocumentMove, Stage::Commit);
       return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    observe::retry(Logged::DocumentMove);
   }
 }

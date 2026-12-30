@@ -296,8 +296,13 @@ async fn read(
   if body.len() > MAX_RESPONSE {
     return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
   }
-  Ok(
+  let mut response =
     ([(header::CONTENT_TYPE, "application/json")], body)
-      .into_response(),
-  )
+      .into_response();
+  if page.unchecked > 0 {
+    response
+      .extensions_mut()
+      .insert(crate::observe::Partial);
+  }
+  Ok(response)
 }

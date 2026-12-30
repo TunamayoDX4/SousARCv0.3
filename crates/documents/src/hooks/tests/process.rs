@@ -50,6 +50,7 @@ async fn run_worker(
     .env("SOUSARC_HOOK_TEST_BACKEND", backend)
     .env("SOUSARC_HOOK_TEST_PHASE", phase)
     .stdout(Stdio::null())
+    .stderr(Stdio::null())
     .kill_on_drop(true)
     .spawn()?;
   let status = timeout(Duration::from_secs(45), child.wait()).await

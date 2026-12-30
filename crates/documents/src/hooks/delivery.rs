@@ -12,8 +12,13 @@ use tokio::{
 };
 use uuid::Uuid;
 
-use super::{DocumentEvent, Handler};
+use super::{DocumentEvent, EventType, Handler};
 use crate::catalog::{decode, encode};
+use crate::observe;
+use sousarc_logging::{
+  Code, Event, Level, LogContext, Operation, Outcome, Stage,
+};
+use std::num::NonZeroU16;
 
 const POLL: Duration = Duration::from_millis(250);
 const LEASE_SECONDS: u64 = 15;
@@ -69,62 +74,101 @@ pub(super) async fn run(
   let mut jobs = JoinSet::new();
   let mut active = HashMap::<String, AbortHandle>::new();
   let mut last_scan = HashMap::new();
+  let mut last_invalid = 0u32;
+  let mut scan_failed = false;
   loop {
-    while let Some(result) = jobs.try_join_next() {
-      if result.is_err() {
-        tracing::warn!("document delivery task stopped");
-      }
-    }
-    active.retain(|_, job| !job.is_finished());
-    match store.scan(&prefix).await {
-      Ok(rows) => {
-        let mut claims = HashMap::new();
-        // A consistent, ordered snapshot. Writers CAS the document's
-        // revision, so no earlier revision can appear after this scan.
-        for group in
-          rows.chunk_by(|a, b| lane(&a.0) == lane(&b.0))
-        {
-          let (key, value) = &group[0];
-          let document = lane(key);
-          if active.contains_key(document) {
-            continue;
-          }
-          let head = match decode::<Pending>(value) {
-            Ok(head) => head,
-            Err(_) => {
-              tracing::warn!(queue_key = %key, "invalid document hook record");
-              continue;
-            }
-          };
-          if let Some(token) = head.claim {
-            // Measure an unchanged heartbeat on our own monotonic clock.
-            // A peer with a faster wall clock cannot steal a live claim.
-            let heartbeat = (token, head.ready_at_ms);
-            let since = last_scan
-              .remove(&heartbeat)
-              .unwrap_or_else(Instant::now);
-            claims.insert(heartbeat, since);
-            if since.elapsed()
-              < Duration::from_secs(LEASE_SECONDS)
-            {
-              continue;
-            }
-          } else if head.ready_at_ms > now_ms() {
-            continue;
-          }
-          let job = jobs.spawn(drain(
-            store.clone(),
-            handler.clone(),
-            group.to_vec(),
-          ));
-          active.insert(document.to_owned(), job);
+    observe::independent(async {
+      let start = std::time::Instant::now();
+      while let Some(result) = jobs.try_join_next() {
+        if result.is_err() {
+          observe::job(
+            Operation::HookDelivery,
+            Stage::Stop,
+            Level::Warn,
+            Outcome::Failure,
+            Some(Code::HookFailed),
+            start,
+            0,
+          );
         }
-        last_scan = claims;
       }
-      Err(_) => {
-        tracing::warn!("could not scan pending document hooks")
+      active.retain(|_, job| !job.is_finished());
+      match store.scan(&prefix).await {
+        Ok(rows) => {
+          let mut claims = HashMap::new();
+          let mut invalid = 0u32;
+          // A consistent, ordered snapshot. Writers CAS the document's
+          // revision, so no earlier revision can appear after this scan.
+          for group in
+            rows.chunk_by(|a, b| lane(&a.0) == lane(&b.0))
+          {
+            let (key, value) = &group[0];
+            let document = lane(key);
+            if active.contains_key(document) {
+              continue;
+            }
+            let head = match decode::<Pending>(value) {
+              Ok(head) => head,
+              Err(_) => {
+                invalid = invalid.saturating_add(1);
+                continue;
+              }
+            };
+            if let Some(token) = head.claim {
+              // Measure an unchanged heartbeat on our own monotonic clock.
+              // A peer with a faster wall clock cannot steal a live claim.
+              let heartbeat = (token, head.ready_at_ms);
+              let since = last_scan
+                .remove(&heartbeat)
+                .unwrap_or_else(Instant::now);
+              claims.insert(heartbeat, since);
+              if since.elapsed()
+                < Duration::from_secs(LEASE_SECONDS)
+              {
+                continue;
+              }
+            } else if head.ready_at_ms > now_ms() {
+              continue;
+            }
+            let job = jobs.spawn(LogContext::bind(drain(
+              store.clone(),
+              handler.clone(),
+              group.to_vec(),
+            )));
+            active.insert(document.to_owned(), job);
+          }
+          last_scan = claims;
+          scan_failed = false;
+          if invalid > 0 && last_invalid != invalid {
+            observe::job(
+              Operation::HookDelivery,
+              Stage::Decode,
+              Level::Warn,
+              Outcome::Failure,
+              Some(Code::InvalidResponse),
+              start,
+              invalid,
+            );
+          }
+          last_invalid = invalid;
+        }
+        Err(_) => {
+          if !scan_failed {
+            observe::job(
+              Operation::HookDelivery,
+              Stage::Read,
+              Level::Warn,
+              Outcome::Failure,
+              Some(Code::JobFailed),
+              start,
+              0,
+            );
+            scan_failed = true;
+          }
+        }
       }
-    }
+    })
+    .await;
     sleep(POLL).await;
   }
 }
@@ -135,13 +179,12 @@ async fn drain(
   rows: Vec<Record>,
 ) {
   for (key, value) in rows {
-    match deliver(&store, &handler, &key, value).await {
-      Ok(true) => {}
-      Ok(false) => break,
-      Err(_) => {
-        tracing::warn!(queue_key = %key, "could not deliver document hook");
-        break;
-      }
+    if !matches!(
+      LogContext::bind(deliver(&store, &handler, &key, value))
+        .await,
+      Ok(true)
+    ) {
+      break;
     }
   }
 }
@@ -164,6 +207,49 @@ async fn replace(
     .await
 }
 
+struct Attempt {
+  context: Option<LogContext>,
+  start: Instant,
+  stage: Stage,
+  number: Option<NonZeroU16>,
+}
+
+impl Attempt {
+  fn finish(
+    &mut self,
+    level: Level,
+    outcome: Outcome,
+    code: Option<Code>,
+  ) {
+    let Some(ctx) = self.context.take() else {
+      return;
+    };
+    let mut event = ctx
+      .event(Event::JobRun, level)
+      .operation(Operation::HookDelivery)
+      .stage(self.stage)
+      .outcome(outcome)
+      .duration(self.start.elapsed());
+    if let Some(attempt) = self.number {
+      event = event.attempt(attempt);
+    }
+    if let Some(code) = code {
+      event = event.code(code);
+    }
+    let _ = event.emit();
+  }
+}
+
+impl Drop for Attempt {
+  fn drop(&mut self) {
+    self.finish(
+      Level::Warn,
+      Outcome::Unknown,
+      Some(Code::HookFailed),
+    );
+  }
+}
+
 /// Only a successful, durably acknowledged head permits draining the tail.
 async fn deliver(
   store: &SharedStore,
@@ -171,8 +257,54 @@ async fn deliver(
   key: &str,
   previous: Vec<u8>,
 ) -> Result<bool> {
+  let mut attempt = Attempt {
+    context: LogContext::current(),
+    start: Instant::now(),
+    stage: Stage::Decode,
+    number: None,
+  };
+  let result =
+    deliver_head(store, handler, key, previous, &mut attempt)
+      .await;
+  match &result {
+    Ok(true) => {
+      attempt.finish(Level::Info, Outcome::Success, None)
+    }
+    Ok(false) => attempt.finish(
+      Level::Debug,
+      Outcome::Denied,
+      Some(Code::DbNotApplied),
+    ),
+    Err(_) => {
+      let (outcome, code) = match attempt.stage {
+        Stage::Decode => {
+          (Outcome::Failure, Code::InvalidResponse)
+        }
+        Stage::Persist | Stage::Commit => {
+          (Outcome::Unknown, Code::DbResultUnknown)
+        }
+        _ => (Outcome::Failure, Code::HookFailed),
+      };
+      attempt.finish(Level::Warn, outcome, Some(code));
+    }
+  }
+  result
+}
+
+async fn deliver_head(
+  store: &SharedStore,
+  handler: &Handler,
+  key: &str,
+  previous: Vec<u8>,
+  attempt: &mut Attempt,
+) -> Result<bool> {
   let mut row: Pending = decode(&previous)?;
+  attempt.number = NonZeroU16::new(
+    row.failures.saturating_add(1).min(u16::MAX.into()) as u16,
+  );
+  attempt.stage = Stage::Acquire;
   if row.claim.is_none() && row.ready_at_ms > now_ms() {
+    attempt.stage = Stage::Pending;
     return Ok(false);
   }
   // A delayed claim reply cannot extend the callback's lifetime beyond
@@ -194,23 +326,41 @@ async fn deliver(
 
   // Construct and poll the callback only with a live claim. On a delayed
   // renewal, stop polling it until the store confirms ownership again.
+  attempt.stage = Stage::Dispatch;
+  if let Some(ctx) = &attempt.context {
+    let stage = match row.event.event_type {
+      EventType::PageCreated => Stage::Created,
+      EventType::DocumentUpdated => Stage::Updated,
+    };
+    let _ = ctx
+      .event(Event::JobRun, Level::Debug)
+      .operation(Operation::HookDelivery)
+      .stage(stage)
+      .emit();
+  }
   let event = row.event.clone();
   let effect = async move { handler(event).await };
   tokio::pin!(effect);
   let outcome = loop {
     if Instant::now() >= stop_by {
+      attempt.stage = Stage::Expired;
       return Ok(false);
     }
     tokio::select! {
       biased;
-      () = sleep_until(stop_by) => return Ok(false),
+      () = sleep_until(stop_by) => {
+        attempt.stage = Stage::Expired;
+        return Ok(false);
+      },
       () = sleep(RENEW) => {
+        attempt.stage = Stage::Verify;
         let next_stop = Instant::now() + EFFECT_WINDOW;
         let old_deadline = row.ready_at_ms;
         row.renew();
         let renewed = encode(&row)?;
         let renewal = replace(store, key, claimed, Some(renewed.clone()), old_deadline);
         let Ok(result) = timeout_at(stop_by, renewal).await else {
+          attempt.stage = Stage::Expired;
           return Ok(false);
         };
         if !result? {
@@ -218,6 +368,7 @@ async fn deliver(
         }
         claimed = renewed;
         stop_by = next_stop;
+        attempt.stage = Stage::Dispatch;
       }
       result = &mut effect => break result,
     }
@@ -231,10 +382,125 @@ async fn deliver(
     row.failures = row.failures.saturating_add(1);
     row.ready_at_ms = now_ms() + backoff_ms;
     row.claim = None;
-    tracing::warn!(event_id = %row.event.event_id, "document hook will retry");
-    replace(store, key, claimed, Some(encode(&row)?), deadline)
-      .await?;
+    attempt.stage = Stage::Persist;
+    if replace(
+      store,
+      key,
+      claimed,
+      Some(encode(&row)?),
+      deadline,
+    )
+    .await?
+    {
+      attempt.stage = Stage::Retry;
+      attempt.finish(
+        Level::Warn,
+        Outcome::Failure,
+        Some(Code::JobRetry),
+      );
+    } else {
+      attempt.finish(
+        Level::Warn,
+        Outcome::Failure,
+        Some(Code::HookFailed),
+      );
+    }
     return Ok(false);
   }
+  attempt.stage = Stage::Commit;
   replace(store, key, claimed, None, deadline).await
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::hooks::DocumentHooks;
+  use crate::hooks::tests::{Memory, contract};
+  use std::sync::Arc;
+
+  #[tokio::test]
+  async fn logged_retry_requires_a_saved_delay_and_success_requires_removal()
+   {
+    let store: SharedStore = Arc::new(Memory::default());
+    let mut hooks = DocumentHooks::default();
+    hooks
+      .register("K09_PRIVATE_subscriber", |_| async {
+        anyhow::bail!("K09_PRIVATE_callback_failure")
+      })
+      .unwrap();
+    let event = contract::event("K09_PRIVATE_document", 1);
+    assert!(
+      store
+        .commit(
+          contract::document_batch(&hooks, &event).unwrap()
+        )
+        .await
+        .unwrap()
+    );
+    let (key, value) = store
+      .scan("documents/hooks/queued/")
+      .await
+      .unwrap()
+      .pop()
+      .unwrap();
+    let handler = hooks.subscribers.values().next().unwrap();
+    let (ctx, sink) = crate::observe::tests::capture();
+    ctx
+      .scope(async {
+        assert!(
+          !deliver(&store, handler, &key, value).await.unwrap()
+        );
+        let mut row: Pending =
+          decode(&store.get(&key).await.unwrap().unwrap())
+            .unwrap();
+        assert_eq!(row.failures, 1);
+        assert!(row.ready_at_ms > now_ms());
+        row.ready_at_ms = 0;
+        let value = encode(&row).unwrap();
+        assert!(
+          store
+            .commit(Batch {
+              writes: vec![(key.clone(), Some(value.clone()))],
+              ..Default::default()
+            })
+            .await
+            .unwrap()
+        );
+        let good = DocumentHooks::standard();
+        let handler = good.subscribers.values().next().unwrap();
+        assert!(
+          deliver(&store, handler, &key, value.clone())
+            .await
+            .unwrap()
+        );
+        assert!(
+          !deliver(&store, handler, &key, value).await.unwrap()
+        );
+        assert!(
+          deliver(
+            &store,
+            handler,
+            &key,
+            b"K09_PRIVATE_corrupt".to_vec()
+          )
+          .await
+          .is_err()
+        );
+      })
+      .await;
+    assert!(store.get(&key).await.unwrap().is_none());
+    let rows = sink.rows(Operation::HookDelivery);
+    let results = rows
+      .iter()
+      .filter(|row| row.outcome.is_some())
+      .collect::<Vec<_>>();
+    assert_eq!(results.len(), 4);
+    assert_eq!(results[0].code, Some(Code::JobRetry));
+    assert_eq!(results[0].attempt, Some(1));
+    assert_eq!(results[1].stage, Some(Stage::Commit));
+    assert_eq!(results[1].attempt, Some(2));
+    assert_eq!(results[1].outcome, Some(Outcome::Success));
+    assert_eq!(results[2].outcome, Some(Outcome::Denied));
+    assert_eq!(results[3].code, Some(Code::InvalidResponse));
+  }
 }

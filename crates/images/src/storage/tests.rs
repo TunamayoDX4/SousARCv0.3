@@ -96,7 +96,7 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
     .join(key.to_string());
   assert_eq!(std::fs::read(&path).unwrap(), original);
   store.delete(other, key).await.unwrap();
-  assert!(store.get(other, key).await.is_err());
+  assert!(store.get(other, key, None, false).await.is_err());
   store
     .put(other, key, Bytes::from_static(b"other image"))
     .await
@@ -111,7 +111,7 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
   ));
 
   let store = Storage::open(&config, &images_root).unwrap();
-  let body = store.get(owner, key).await.unwrap();
+  let body = store.get(owner, key, None, false).await.unwrap();
   assert_eq!(
     to_bytes(body, original.len()).await.unwrap(),
     original
@@ -119,8 +119,8 @@ async fn filesystem_persists_original_bytes_and_isolates_owners()
   store.delete(owner, key).await.unwrap();
   store.delete(owner, key).await.unwrap();
   assert!(!path.exists());
-  assert!(store.get(owner, key).await.is_err());
-  assert!(store.get(other, key).await.is_ok());
+  assert!(store.get(owner, key, None, false).await.is_err());
+  assert!(store.get(other, key, None, false).await.is_ok());
 }
 
 #[tokio::test]
@@ -140,9 +140,11 @@ async fn concurrent_filesystem_puts_have_one_winner() {
     store.put(owner, key, second.clone())
   );
   assert_ne!(a.is_ok(), b.is_ok());
-  let stored =
-    to_bytes(store.get(owner, key).await.unwrap(), 6)
-      .await
-      .unwrap();
+  let stored = to_bytes(
+    store.get(owner, key, None, false).await.unwrap(),
+    6,
+  )
+  .await
+  .unwrap();
   assert_eq!(stored, if a.is_ok() { first } else { second });
 }

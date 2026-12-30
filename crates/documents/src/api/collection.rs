@@ -218,7 +218,7 @@ async fn read_snippet(
   };
   let limit = state.max_bytes;
   let title = title.to_owned();
-  tokio::task::spawn_blocking(move || {
+  crate::observe::spawn_blocking(move || {
     Ok(
       sousarc_ssdf::unpack(&body, limit)?
         .collection_snippet(&title),

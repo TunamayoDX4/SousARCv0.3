@@ -165,6 +165,64 @@ fn validates_both_config_limits() {
 }
 
 #[tokio::test]
+async fn logged_browse_only_extends_after_the_checked_write() {
+  use sousarc_logging::{
+    Category, Operation as Logged, Outcome, Stage,
+  };
+  let (_dir, store) = fjall();
+  let access = grant();
+  seed_sprites(&store, &access.user, LIMIT).await.unwrap();
+  let app = external_read_router(store, LIMIT, None);
+  let (ctx, sink) = crate::observe::tests::capture();
+  ctx
+    .scope(async {
+      let path =
+        format!("/sessions/{}", start(&app, &access).await);
+      let touch = format!("{path}/touch");
+      assert_eq!(
+        call(
+          &app,
+          &access,
+          "PATCH",
+          &touch,
+          Some(json!({"base_revision":1}))
+        )
+        .await
+        .0,
+        StatusCode::CONFLICT
+      );
+      assert_eq!(
+        call(
+          &app,
+          &access,
+          "PATCH",
+          &touch,
+          Some(json!({"base_revision":0}))
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+      );
+      let mut denied = access.clone();
+      denied.read = false;
+      assert_eq!(
+        call(&app, &denied, "GET", "/sessions", None).await.0,
+        StatusCode::FORBIDDEN
+      );
+    })
+    .await;
+  let rows = sink.rows(Logged::BrowseExtend);
+  assert_eq!(rows.len(), 2);
+  assert_eq!(rows[0].outcome, Some(Outcome::Denied));
+  assert_eq!(rows[1].stage, Some(Stage::Commit));
+  assert_eq!(rows[1].category, Category::Application);
+  assert!(sink.rows(Logged::AccessCheck).iter().any(|row| {
+    row.category == Category::UserSecurityOps
+      && row.outcome == Some(Outcome::Denied)
+  }));
+}
+
+#[tokio::test]
 async fn sessions_and_reader_destinations_are_bound_to_the_mount()
  {
   let (_dir, store) = fjall();

@@ -29,10 +29,16 @@ pub(super) async fn read(
       return Err(LEGACY);
     }
     codec::read(&mut file, document, image).map_err(|e| {
-      tracing::debug!(%e,"invalid document upload");
       if e.is::<codec::LimitExceeded>() {
         LARGE
       } else {
+        observe::resource(
+          Operation::DocumentTransfer,
+          Stage::Decode,
+          Level::Debug,
+          Outcome::Denied,
+          Some(Code::InvalidResponse),
+        );
         INVALID
       }
     })
@@ -84,6 +90,10 @@ pub(super) async fn receive(
     .count();
   let root = archive.entries[0].entry.clone();
   let id = state.sessions.put_upload(owner.key, file)?;
+  observe::success(
+    Operation::DocumentTransfer,
+    Stage::Accepted,
+  );
   Ok(Json(Received {
     id,
     root,
@@ -104,6 +114,16 @@ pub(super) async fn cancel(
   let mut slot = handle.lock().await;
   slot.closed = true;
   slot.plan = None;
-  state.sessions.remove(owner.key, id);
+  if state.sessions.remove(owner.key, id) {
+    observe::success(
+      Operation::DocumentTransfer,
+      Stage::Cancelled,
+    );
+  } else {
+    observe::success(
+      Operation::DocumentTransfer,
+      Stage::Unchanged,
+    );
+  }
   Ok(StatusCode::NO_CONTENT)
 }

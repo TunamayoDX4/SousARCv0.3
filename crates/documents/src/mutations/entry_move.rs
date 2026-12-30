@@ -107,6 +107,10 @@ pub(super) async fn move_entries(
     input.write(&catalog, namespace, &plan, &mut batch)?;
     if batch.writes.is_empty() {
       if state.store.get(&revision_key).await? == before {
+        crate::observe::success(
+          super::Logged::DocumentMove,
+          super::Stage::Unchanged,
+        );
         return msgpack(&receipt);
       }
       continue;
@@ -114,8 +118,13 @@ pub(super) async fn move_entries(
     batch.checks.push((revision_key.clone(), before));
     advance(&mut batch, namespace);
     if state.store.commit(batch).await? {
+      crate::observe::success(
+        super::Logged::DocumentMove,
+        super::Stage::Commit,
+      );
       return msgpack(&receipt);
     }
+    crate::observe::retry(super::Logged::DocumentMove);
   }
 }
 

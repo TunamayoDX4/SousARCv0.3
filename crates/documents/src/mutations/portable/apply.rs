@@ -55,10 +55,34 @@ pub(super) async fn apply(
   Json(args): Json<Apply>,
 ) -> Result<Json<Applied>> {
   // Complete publication or recovery even if the browser disconnects.
-  tokio::spawn(commit(state, owner.key, id, args))
-    .await
-    .context("join document upload")?
-    .map(|receipt| Json(receipt.result))
+  tokio::spawn(LogContext::bind(async move {
+    let mut uncertain = false;
+    let result =
+      commit(state, owner.key, id, args, &mut uncertain).await;
+    match &result {
+      Ok((_, stage)) => {
+        observe::success(Operation::DocumentImport, *stage)
+      }
+      Err(_) if uncertain => observe::resource(
+        Operation::DocumentImport,
+        Stage::Commit,
+        Level::Error,
+        Outcome::Unknown,
+        Some(Code::DbResultUnknown),
+      ),
+      Err(error) => {
+        observe::rejected(
+          Operation::DocumentImport,
+          Stage::Verify,
+          error.0,
+        )
+        .await
+      }
+    }
+    result.map(|(receipt, _)| Json(receipt.result))
+  }))
+  .await
+  .context("join document upload")?
 }
 
 async fn commit(
@@ -66,19 +90,21 @@ async fn commit(
   owner: Uuid,
   id: Uuid,
   args: Apply,
-) -> Result<Receipt> {
+  uncertain: &mut bool,
+) -> Result<(Receipt, Stage)> {
   let namespace = Namespace::Owner(owner);
   let path =
     namespace.receipt(&format!("transfer/{}", args.request_id));
   let handle = state.sessions.upload(owner, id);
   if let Some(saved) = replay(&state, &path, id, &args).await? {
-    return Ok(saved);
+    return Ok((saved, Stage::Reused));
   }
   let handle = handle?;
   let mut slot = handle.lock().await;
   if slot.closed {
     return replay(&state, &path, id, &args)
       .await?
+      .map(|receipt| (receipt, Stage::Reused))
       .ok_or(MISSING);
   }
   state.sessions.upload(owner, id)?;
@@ -128,6 +154,7 @@ async fn commit(
     .await?;
   let saved = state.store.commit(plan.batch).await;
   if !matches!(saved, Ok(true)) {
+    *uncertain = saved.is_err();
     // Cancellation uses the exact pending job as a condition. Published
     // originals cannot be removed even if a successful DB reply was lost.
     state.images.abort_assets(staged).await?;
@@ -136,12 +163,12 @@ async fn commit(
     {
       slot.closed = true;
       state.sessions.remove(owner, id);
-      return Ok(previous);
+      return Ok((previous, Stage::Confirmed));
     }
     saved?;
     return Err(STALE);
   }
   slot.closed = true;
   state.sessions.remove(owner, id);
-  Ok(receipt)
+  Ok((receipt, Stage::Commit))
 }

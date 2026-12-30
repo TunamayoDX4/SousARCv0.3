@@ -19,6 +19,7 @@ use axum::{
 };
 use sha2::{Digest, Sha256};
 use sousarc_lindera::DictionaryAnalyzer;
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::{
   DocumentHeader, Entry, Kind, Scope, User,
   external::{
@@ -90,12 +91,28 @@ pub fn external_read_router_with_limits(
       sousarc_transport::query::json_query(resolve)
         .layer(DefaultBodyLimit::max(LOCATOR_BYTES)),
     )
-    .route("/documents/{key}/version", get(version))
     .route("/documents/{key}/snapshot", get(snapshot))
     .route("/documents/{key}/dependency", get(dependency))
+    .merge(navigation::routes())
+    .layer(middleware::from_fn_with_state(
+      crate::observe::Read(
+        Operation::DocumentRead,
+        Stage::Read,
+      ),
+      crate::observe::read,
+    ))
+    .route(
+      "/documents/{key}/version",
+      get(version).layer(middleware::from_fn_with_state(
+        crate::observe::Read(
+          Operation::DocumentRead,
+          Stage::Lookup,
+        ),
+        crate::observe::read,
+      )),
+    )
     .merge(batch::internal_routes())
     .merge(images::routes())
-    .merge(navigation::routes())
     .merge(search::external_routes())
     .with_state(DocumentState {
       store,
@@ -184,7 +201,6 @@ impl ReadError {
 
 impl From<anyhow::Error> for ReadError {
   fn from(_: anyhow::Error) -> Self {
-    tracing::error!("external document read failed");
     Self(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")
   }
 }
@@ -457,7 +473,7 @@ where
   F: Future<Output = (Result<Response, E>, Batch)> + Send,
   E: From<anyhow::Error> + From<ReadError>,
 {
-  for _ in 0..STABLE_READ_ATTEMPTS {
+  for attempt in 0..STABLE_READ_ATTEMPTS {
     let before = Generations::load(&state.store, owner).await?;
     let (response, batch) =
       match Catalog::load(&state.store, owner).await {
@@ -470,7 +486,16 @@ where
       .current(&state.store, owner, access, batch)
       .await?
     {
+      if access.is_some() && response.is_ok() {
+        crate::observe::access(
+          sousarc_logging::Outcome::Success,
+        )
+        .await;
+      }
       return response;
+    }
+    if attempt + 1 < STABLE_READ_ATTEMPTS {
+      crate::observe::retry(Operation::DocumentRead);
     }
   }
   Err(
@@ -613,7 +638,7 @@ async fn read_document(
         out.encode(&row.entry.title)?;
         let title = row.entry.title.clone();
         let body = state.store.get(&body_key).await?;
-        return tokio::task::spawn_blocking(move || {
+        return crate::observe::spawn_blocking(move || {
           encode_dependency(out, title, body, max_bytes)
         })
         .await
@@ -623,7 +648,7 @@ async fn read_document(
         metadata(&state.store, &catalog, access, key, row)
           .await?;
       let body = state.store.get(&body_key).await?;
-      tokio::task::spawn_blocking(move || {
+      crate::observe::spawn_blocking(move || {
         encode_snapshot(version, metadata, body, max_bytes)
       })
       .await

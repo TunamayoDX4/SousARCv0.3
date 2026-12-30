@@ -140,6 +140,10 @@ pub(super) async fn move_page(
     }
 
     let Some(keys) = destination.placed(source, anchor)? else {
+      crate::observe::success(
+        super::Logged::DocumentMove,
+        super::Stage::Unchanged,
+      );
       return msgpack(&receipt);
     };
     let mut batch = Batch {
@@ -166,8 +170,13 @@ pub(super) async fn move_page(
     )?;
     advance(&mut batch, namespace);
     if state.store.commit(batch).await? {
+      crate::observe::success(
+        super::Logged::DocumentMove,
+        super::Stage::Commit,
+      );
       return msgpack(&receipt);
     }
+    crate::observe::retry(super::Logged::DocumentMove);
   }
 }
 

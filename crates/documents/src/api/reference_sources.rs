@@ -219,6 +219,7 @@ async fn read(
   let mut out = Output {
     bytes: br#"{"sources":["#.to_vec(),
     limit,
+    incomplete: false,
   };
   for (index, &key) in request.keys.iter().enumerate() {
     if index != 0 {
@@ -239,51 +240,59 @@ async fn read(
       catalog.body_key(row.namespace(access.owner), key);
     let stored = state.store.get(&path).await?;
     let max = state.max_bytes;
-    (out, remaining) = tokio::task::spawn_blocking(move || {
-      let start = out.bytes.len();
-      let available = remaining
-        .map_or(limit - start, |left| left - title.len());
-      let written = out.source(
-        key,
-        &version,
-        &title,
-        stored.as_deref(),
-        available,
-        max,
-      );
-      match (written, remaining) {
-        (Ok(size), Some(_)) => {
-          remaining = Some(available - size)
+    (out, remaining) =
+      crate::observe::spawn_blocking(move || {
+        let start = out.bytes.len();
+        let available = remaining
+          .map_or(limit - start, |left| left - title.len());
+        let written = out.source(
+          key,
+          &version,
+          &title,
+          stored.as_deref(),
+          available,
+          max,
+        );
+        match (written, remaining) {
+          (Ok(size), Some(_)) => {
+            remaining = Some(available - size)
+          }
+          (Ok(_), None) => {}
+          (
+            Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE)),
+            Some(_),
+          ) => {
+            out.bytes.truncate(start);
+            out.limited(key)?;
+          }
+          (Err(error), _) => return Err(error),
         }
-        (Ok(_), None) => {}
-        (
-          Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE)),
-          Some(_),
-        ) => {
-          out.bytes.truncate(start);
-          out.limited(key)?;
-        }
-        (Err(error), _) => return Err(error),
-      }
-      Ok::<_, ApiError>((out, remaining))
-    })
-    .await
-    .context("encode reference source")??;
+        Ok::<_, ApiError>((out, remaining))
+      })
+      .await
+      .context("encode reference source")??;
   }
   out.append(b"]}")?;
-  Ok(
+  let mut response =
     ([(header::CONTENT_TYPE, "application/json")], out.bytes)
-      .into_response(),
-  )
+      .into_response();
+  if out.incomplete {
+    response
+      .extensions_mut()
+      .insert(crate::observe::Partial);
+  }
+  Ok(response)
 }
 
 struct Output {
   bytes: Vec<u8>,
   limit: usize,
+  incomplete: bool,
 }
 
 impl Output {
   fn limited(&mut self, key: Uuid) -> Result<(), ApiError> {
+    self.incomplete = true;
     self.json(&serde_json::json!({"key":key,"limited":true}))
   }
 
