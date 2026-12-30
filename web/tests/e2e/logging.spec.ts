@@ -138,6 +138,9 @@ for (const logInspection of ['defaults', 'trace'] as const) {
       check(authReads.every(r => r.event === 'resource.operation'), 'read.kind')
       const afterLogout = authority.filter(r => r.trace_id === result.signedOut)
       check(afterLogout.filter(r => r.event === 'http.response' && r.status === 401).length === 1, 'read.signed_out')
+      const publicProbe = content.filter(r => r.trace_id === result.signedOut)
+      check(publicProbe.filter(r => r.event === 'http.response' && r.status === 401).length === 1, 'read.public_status')
+      check(!publicProbe.some(r => r.event === 'security.operation'), 'read.public_audit')
       if (logInspection === 'defaults') {
         check(!authReads.some(r => r.outcome === 'success' || r.code === 'AUTH_DENIED'), 'read.noise')
         for (const rows of [authority, content]) {

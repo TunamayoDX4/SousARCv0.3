@@ -869,3 +869,47 @@ async fn denied_permission_ends_locally_before_the_write() {
       .all(|r| r.operation != Some(Operation::DocumentCreate))
   );
 }
+
+#[tokio::test]
+async fn signed_out_probe_is_not_a_denied_protected_operation()
+{
+  const ME: &str = "/api/v1/auth/me";
+  let unauthorized = StatusCode::UNAUTHORIZED;
+  for (method, path, status, access_denied) in [
+    (Method::GET, ME, unauthorized, false),
+    (Method::HEAD, ME, unauthorized, false),
+    (Method::GET, ME, StatusCode::FORBIDDEN, true),
+    (Method::POST, ME, unauthorized, true),
+    (Method::GET, "/api/v1/auth/me/other", unauthorized, true),
+    (Method::GET, "/api/v1/pages", unauthorized, true),
+  ] {
+    let routes = Router::new()
+      .fallback(move || async move { (status, PRIVATE) });
+    let (logger, sink) = capture();
+    let reply = app(authority(routes).await, logger)
+      .oneshot(input(method, path, Body::empty()))
+      .await
+      .unwrap();
+    assert_eq!(reply.status(), status);
+    let _ = to_bytes(reply.into_body(), 1024).await.unwrap();
+    let rows = sink.rows();
+    let public = event(&rows, Event::HttpResponse);
+    assert_eq!(public.status, Some(status.as_u16()));
+    assert_eq!(public.level, Level::Info);
+    let send = event(&rows, Event::UpstreamRequest);
+    assert_eq!(send.status, public.status);
+    assert_eq!(send.trace_id, public.trace_id);
+    if access_denied {
+      let access = event(&rows, Event::SecurityOperation);
+      assert_eq!(
+        access.operation,
+        Some(Operation::AccessCheck)
+      );
+      assert_eq!(access.outcome, Some(Outcome::Denied));
+      assert_eq!(access.code, Some(Code::AuthRejected));
+    } else {
+      assert_eq!(send.operation, Some(Operation::AuthMe));
+      assert!(rows.iter().all(|r| !r.category.is_audit()));
+    }
+  }
+}

@@ -34,7 +34,11 @@ pub(super) fn upstream(
   use Operation::*;
   match path {
     "/api/v1/auth/options" => AuthOptions,
-    "/api/v1/auth/me" => AuthMe,
+    "/api/v1/auth/me"
+      if matches!(*method, Method::GET | Method::HEAD) =>
+    {
+      AuthMe
+    }
     "/api/v1/mcp" => McpCall,
     "/api/v1/search" => DocumentSearch,
     "/api/v1/document-exports" => DocumentExport,
@@ -290,12 +294,17 @@ pub(super) async fn finish(
     return;
   }
   let Some(op) = operation else {
+    // A relayed 401 on the session probe means "signed out".
+    // HTTP and relay observations already cover that read.
+    let session_probe = matches!(
+      response.extensions().get::<Relayed>(),
+      Some(Relayed(Operation::AuthMe))
+    );
     if let Some(Rejection(stage, code)) = rejection {
       access(stage, code).await;
-    } else if matches!(
-      status,
-      StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
-    ) {
+    } else if status == StatusCode::FORBIDDEN
+      || (status == StatusCode::UNAUTHORIZED && !session_probe)
+    {
       access(Stage::Verify, Code::AuthRejected).await;
     }
     return;
@@ -379,7 +388,7 @@ pub(super) async fn finish(
 }
 
 #[derive(Clone, Copy)]
-pub(super) struct Relayed;
+pub(super) struct Relayed(pub Operation);
 
 #[derive(Clone, Copy)]
 pub(super) struct LocalPermission;

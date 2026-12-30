@@ -394,9 +394,11 @@ async fn forward(up: Upstream, req: Request) -> Response {
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
   }
+  let operation =
+    operations::upstream(&parts.method, parts.uri.path());
   let response = relay::send(
     outgoing.body(body),
-    operations::upstream(&parts.method, parts.uri.path()),
+    operation,
     limit_exceeded.as_deref(),
   )
   .await;
@@ -425,7 +427,7 @@ async fn forward(up: Upstream, req: Request) -> Response {
     }
   };
   let mut builder = upstream_response(&response.response)
-    .extension(operations::Relayed);
+    .extension(operations::Relayed(operation));
   // HEAD has no body from which to infer the size of the GET response.
   // Downloads also stream unchanged, with a length fixed at preparation.
   if (parts.method == Method::HEAD
