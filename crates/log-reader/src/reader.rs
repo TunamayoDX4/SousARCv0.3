@@ -792,7 +792,6 @@ fn read_segment(
     || frame.deferred()
     || (!live && frame.pending())
   {
-    check()?;
     if let Some(stop) = budget.check() {
       return Ok(Some(stop));
     }

@@ -83,12 +83,17 @@ impl Framer {
     allowance: u64,
     check: impl Fn() -> Result<(), Error>,
   ) -> Result<Frame, Error> {
+    // 各行の先頭（保留からの再開を含む）と、長い行の途中で
+    // バッファを補充するたびに、許可と中断を確認する。
+    check()?;
     if let Some(row) = self.deferred.take() {
       return Ok(Frame::Row(row));
     }
     let start = self.consumed;
     while self.consumed - start < allowance {
-      check()?;
+      if self.consumed > start {
+        check()?;
+      }
       let buf =
         input.fill_buf().map_err(|_| Error::Incomplete)?;
       if buf.is_empty() {
