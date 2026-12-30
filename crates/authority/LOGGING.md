@@ -133,20 +133,32 @@ Linux の単一保存先専用。管理者はサーバーを停止し、同じ D
 ```
 
 依頼元は `request.json` に `request` の中身だけを置く。
-対象は現存する本人一人。目的は `access_request` または `incident`。
-区間は両端を含み、`from ≤ at ≤ to ≤ 現在`。認可した区間の開始を
+対象は本人一人。目的は `access_request` または `incident`。
+現行 ID の区間は両端を含み、`from ≤ at ≤ to ≤ 現在`。認可した区間の開始を
 `Identity.since` に、区間内の確認時点を `Subject.at` に渡す。
 操作は `Operation::allows_actor` の範囲から重複なく指定する。
+
+削除・改名前の ID では、管理者が旧所有者を確認し、承認の
+`allow_history` を true にする。省略時は許可しない。承認と依頼の両方の
+`action` に、暗号化対応表に保存された元の割当期間を
+`"assignment": {"since":"2026-12-28T00:00:00.000Z","until":"2026-12-30T00:00:00.000Z"}`
+の形で加える。`since ≤ at < until ≤ 現在` の時点で旧 ID と UUID を照合し、
+現時点の同名の利用者に読み替えない。承認した検索期間 `[from, to]` は
+別に指定できるので、削除時刻ちょうどの削除記録も検索できる。
+削除後は削除前の保証期間と照会期限も検証する。v0.3 に ID 変更と削除の
+公開 API はなく、この経路は合成バッチで検証する。旧版で既に消えた
+割当ては復元できない。
 
 ```sh
 sousarc-authority-server --sousarc-root-dir ROOT audit-lookup
 ```
 
-`AuditHandle::lookup_local` は照会開始と結果を永続予約し、承認の
+`AuditHandle::lookup_for_release` は照会開始と結果を永続予約し、承認の
 一回限りの消費と担当者ごとの頻度を検査する。管理側は再認可ごとに
-台帳を開き直し、`sousarc_auth::lookup_user` から正本の ID と UUID を
-照合する。各ページを保護されたメモリに集め、監査の排出後と
-公開直前に承認と正本を再確認する。結果は `timestamp`、`operation`、
+台帳を開き直し、現行 ID なら `sousarc_auth::lookup_user` の正本と照合する。
+各ページをメモリに集め、監査の排出後、公開直前に
+`LocalDisclosure::release` で承認、本人との対応、鍵の世代、欠落、
+保持期限と区画の保留を再確認する。結果は `timestamp`、`operation`、
 `outcome`、`code` だけの配列。検査済みの該当なしは `[]`。
 期限外・不完全・失効・未確定は失敗として扱う。
 管理者は成功時だけ結果を権限のある担当者に渡し、依頼と結果を撤去する。

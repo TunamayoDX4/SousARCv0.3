@@ -42,6 +42,17 @@ pub enum LookupResult {
   Incomplete,
 }
 
+/// Only a complete search may proceed to an external release.
+pub(super) enum Checked {
+  Ready {
+    found: bool,
+    frozen: Vec<u8>,
+    expiry: Option<u64>,
+  },
+  Outside,
+  Incomplete,
+}
+
 /// 本人確認、担当者、承認、対象の同一性・現行区間、理由、
 /// 許可する操作と期間を毎回台帳と正本で照合する。
 #[async_trait::async_trait]
@@ -317,7 +328,7 @@ impl AuditHandle {
     Ok((search.results(request, &actors), deadline))
   }
 
-  async fn recheck(
+  pub(super) async fn recheck(
     &self,
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
@@ -367,8 +378,33 @@ impl AuditHandle {
     request: &Lookup<'_>,
     auth: &dyn Authorizer,
     archive: &dyn Archive,
-    mut page: impl FnMut(&[Record]) -> Result<()> + Send,
+    page: impl FnMut(&[Record]) -> Result<()> + Send,
   ) -> Result<LookupResult> {
+    Ok(
+      match self
+        .lookup_checked(ctx, request, auth, archive, page)
+        .await?
+      {
+        Checked::Ready { found: true, .. } => {
+          LookupResult::Found
+        }
+        Checked::Ready { found: false, .. } => {
+          LookupResult::Empty
+        }
+        Checked::Outside => LookupResult::Outside,
+        Checked::Incomplete => LookupResult::Incomplete,
+      },
+    )
+  }
+
+  pub(super) async fn lookup_checked(
+    &self,
+    ctx: &LogContext,
+    request: &Lookup<'_>,
+    auth: &dyn Authorizer,
+    archive: &dyn Archive,
+    mut page: impl FnMut(&[Record]) -> Result<()> + Send,
+  ) -> Result<Checked> {
     self.context(ctx)?;
     ctx
       .clone()
@@ -446,15 +482,14 @@ impl AuditHandle {
             return Err(Code::AuditLookupDenied);
           }
           Err(Code::AuditExpired) => {
-            return Ok(LookupResult::Outside);
+            return Ok(Checked::Outside);
           }
-          Err(_) => return Ok(LookupResult::Incomplete),
+          Err(_) => return Ok(Checked::Incomplete),
         };
         if rows.is_empty() {
           self
             .recheck(request, auth, archive, &frozen, expiry)
             .await?;
-          return Ok(LookupResult::Empty);
         }
         for chunk in rows.chunks(100) {
           self
@@ -462,7 +497,11 @@ impl AuditHandle {
             .await?;
           page(chunk)?;
         }
-        Ok(LookupResult::Found)
+        Ok(Checked::Ready {
+          found: !rows.is_empty(),
+          frozen,
+          expiry,
+        })
       })
       .await
   }

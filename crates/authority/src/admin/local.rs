@@ -12,8 +12,8 @@ use serde::{Deserialize, Serialize};
 use sousarc_logging::{
   Operation, Reason, Record, Timestamp,
   audit::{
-    Approval, AuditHandle, Authorizer, Identity, Lookup,
-    LookupResult, Purpose, Subject, VerifiedUser,
+    Approval, AuditHandle, Authorizer, Identity,
+    LocalDisclosure, Lookup, Purpose, Subject, VerifiedUser,
   },
 };
 use sousarc_store::SharedStore;
@@ -133,6 +133,13 @@ struct Request {
 }
 
 #[derive(Deserialize, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct ClosedAssignment {
+  since: Timestamp,
+  until: Timestamp,
+}
+
+#[derive(Deserialize, PartialEq)]
 #[serde(
   tag = "type",
   rename_all = "snake_case",
@@ -145,6 +152,7 @@ enum Action {
     from: Timestamp,
     to: Timestamp,
     at: Timestamp,
+    assignment: Option<ClosedAssignment>,
     operations: Vec<Operation>,
     purpose: Justification,
   },
@@ -170,6 +178,8 @@ struct Grant {
   operator_uid: u32,
   operator_verified: bool,
   allow_lookup: bool,
+  #[serde(default)]
+  allow_history: bool,
   allow_keys: bool,
   subject_verified: bool,
   consent: bool,
@@ -193,13 +203,21 @@ impl Request {
         from,
         to,
         at,
+        assignment,
         operations,
         ..
       } => {
         !subject.is_nil()
-          && from <= at
-          && at <= to
+          && from <= to
           && *to <= now
+          && match assignment {
+            Some(closed) => {
+              closed.since <= *at
+                && *at < closed.until
+                && closed.until <= now
+            }
+            None => from <= at && at <= to,
+          }
           && !operations.is_empty()
           && operations.len() <= Operation::ALL.len()
           && operations.iter().enumerate().all(|(i, op)| {
@@ -222,6 +240,7 @@ impl Request {
       from,
       to,
       at,
+      assignment,
       operations,
       purpose,
     } = &self.action
@@ -244,10 +263,10 @@ impl Request {
         identity: Identity {
           user: VerifiedUser::new(*subject)?,
           login,
-          since: *from,
+          since: assignment.as_ref().map_or(*from, |a| a.since),
         },
         at: *at,
-        until: None,
+        until: assignment.as_ref().map(|a| a.until),
       },
       from: *from,
       to: *to,
@@ -324,9 +343,10 @@ impl Ledger {
     let bytes = input(&dir, "grant.json", owner, 0o440)?;
     let grant: Grant =
       serde_json::from_slice(&bytes).map_err(|_| DENIED)?;
-    let allowed = match self.request.action {
-      Action::Lookup { .. } => {
+    let allowed = match &self.request.action {
+      Action::Lookup { assignment, .. } => {
         grant.allow_lookup
+          && (assignment.is_none() || grant.allow_history)
           && grant.subject_verified
           && grant.consent
       }
@@ -349,11 +369,21 @@ impl Ledger {
     store: &SharedStore,
   ) -> Result<(), Code> {
     self.check()?;
-    let Action::Lookup { subject, login, .. } =
-      &self.request.action
+    let Action::Lookup {
+      subject,
+      login,
+      assignment,
+      ..
+    } = &self.request.action
     else {
       return Err(DENIED);
     };
+    // Closed assignments are verified against the encrypted binding by
+    // AuditHandle on every check, including release. The current owner of
+    // this login may be a different account and cannot attest to the past.
+    if assignment.is_some() {
+      return Ok(());
+    }
     let user = sousarc_auth::lookup_user(store, login)
       .await
       .map_err(|_| Code::AuditUnavailable)?
@@ -445,7 +475,7 @@ fn write_facts(
 
 async fn publish(
   ledger: &Ledger,
-  store: &SharedStore,
+  proof: LocalDisclosure<'_>,
   facts: &[Fact],
 ) -> Result<(), Code> {
   let dir = &*ledger.dir;
@@ -453,15 +483,19 @@ async fn publish(
   let mut published = false;
   let result = async {
     write_facts(&mut output, facts)?;
-    ledger.verify_subject(store).await?;
-    renameat2(
-      dir,
-      ".result",
-      dir,
-      "result.json",
-      RenameFlags::RENAME_NOREPLACE,
-    )
-    .map_err(|_| Code::LogIo)?;
+    proof
+      .release(|| {
+        ledger.check()?;
+        renameat2(
+          dir,
+          ".result",
+          dir,
+          "result.json",
+          RenameFlags::RENAME_NOREPLACE,
+        )
+        .map_err(|_| Code::LogIo)
+      })
+      .await?;
     published = true;
     dir.sync_all().map_err(|_| Code::LogIo)
   }
@@ -480,24 +514,31 @@ async fn lookup(
   audit: &AuditHandle,
   ctx: &LogContext,
   writer: &Writer,
-) -> Result<Vec<Fact>, Code> {
+) -> Result<(), Code> {
   let query = ledger.request.lookup()?;
   let authorizer = Authority { ledger, store };
   let mut facts = Vec::new();
   let result = audit
-    .lookup_local(ctx, &query, &authorizer, writer, |page| {
-      ledger.check()?;
-      for record in page {
-        facts.push(fact(record)?);
-      }
-      Ok(())
-    })
-    .await?;
-  match result {
-    LookupResult::Found | LookupResult::Empty => Ok(facts),
-    LookupResult::Outside => Err(Code::AuditExpired),
-    LookupResult::Incomplete => Err(Code::AuditUnavailable),
-  }
+    .lookup_for_release(
+      ctx,
+      &query,
+      &authorizer,
+      writer,
+      |page| {
+        ledger.check()?;
+        for record in page {
+          facts.push(fact(record)?);
+        }
+        Ok(())
+      },
+    )
+    .await;
+  let drained = audit
+    .drain_until(tokio::time::Instant::now() + WRITER_BUDGET)
+    .await;
+  let proof = result?;
+  drained?;
+  publish(ledger, proof, &facts).await
 }
 
 async fn keys(
@@ -543,7 +584,7 @@ pub(crate) async fn run(
   execute(command, layout, config, ctx, writer, &ledger).await
 }
 
-// lookup_local records its own attempt. Record only failures that
+// lookup_for_release records its own attempt. Record only failures that
 // prevent us reaching that boundary, without any request fields.
 async fn denied(
   ctx: &LogContext,
@@ -607,28 +648,21 @@ async fn execute(
       if audit.destination().is_none() {
         return Err(Code::AuditUnavailable);
       }
-      let result = match command {
+      match command {
         Command::AuditLookup => {
-          lookup(ledger, store, &audit, ctx, writer)
-            .await
-            .map(Some)
+          lookup(ledger, store, &audit, ctx, writer).await
         }
         Command::AuditKeys => {
-          keys(ledger, &audit).await.map(|_| None)
+          let result = keys(ledger, &audit).await;
+          let drained = audit
+            .drain_until(
+              tokio::time::Instant::now() + WRITER_BUDGET,
+            )
+            .await;
+          result.and(drained)
         }
         _ => Err(DENIED),
-      };
-      let drained = audit
-        .drain_until(
-          tokio::time::Instant::now() + WRITER_BUDGET,
-        )
-        .await;
-      let facts = result?;
-      drained?;
-      if let Some(facts) = facts {
-        publish(ledger, store, &facts).await?;
       }
-      Ok(())
     })
     .await;
   drop(opened.store);

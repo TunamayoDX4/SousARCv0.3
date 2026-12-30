@@ -2,6 +2,7 @@
 //! destination to its audit originals. Other destinations fail closed.
 use super::*;
 use crate::writer::{Handle, Snapshot, Writer};
+use lookup::Checked;
 use std::io::{BufRead, BufReader, Read};
 use tokio::sync::mpsc;
 
@@ -10,6 +11,45 @@ struct LocalArchive {
   site: DestinationId,
   owner: u64,
   held: Mutex<Option<Snapshot>>,
+}
+
+/// Keeps the exact authorization, state and physical lease alive until
+/// publication. Never persist this value or reuse it for another query.
+#[must_use]
+pub struct LocalDisclosure<'a> {
+  audit: &'a AuditHandle,
+  request: &'a Lookup<'a>,
+  auth: &'a dyn Authorizer,
+  ctx: LogContext,
+  archive: LocalArchive,
+  frozen: Vec<u8>,
+  expiry: Option<u64>,
+}
+
+impl LocalDisclosure<'_> {
+  /// Consume the proof and release synchronously, with no intervening
+  /// await or loss of the archive lease. Failures discard the staged data.
+  pub async fn release(
+    self,
+    publish: impl FnOnce() -> Result<()>,
+  ) -> Result<()> {
+    self
+      .ctx
+      .scope(async {
+        self
+          .audit
+          .recheck(
+            self.request,
+            self.auth,
+            &self.archive,
+            &self.frozen,
+            self.expiry,
+          )
+          .await?;
+        publish()
+      })
+      .await
+  }
 }
 
 impl AuditHandle {
@@ -24,18 +64,57 @@ impl AuditHandle {
     writer: &Writer,
     page: impl FnMut(&[Record]) -> Result<()> + Send,
   ) -> Result<LookupResult> {
+    let archive = self.local_archive(writer)?;
+    self.lookup(ctx, request, auth, &archive, page).await
+  }
+
+  /// Like `lookup_local`, but keep the lease for a final release check
+  /// after draining durable reservations and preparing a protected file.
+  /// The callback may only stage data until `LocalDisclosure::release`.
+  pub async fn lookup_for_release<'a>(
+    &'a self,
+    ctx: &LogContext,
+    request: &'a Lookup<'a>,
+    auth: &'a dyn Authorizer,
+    writer: &Writer,
+    page: impl FnMut(&[Record]) -> Result<()> + Send,
+  ) -> Result<LocalDisclosure<'a>> {
+    let archive = self.local_archive(writer)?;
+    match self
+      .lookup_checked(ctx, request, auth, &archive, page)
+      .await?
+    {
+      Checked::Ready { frozen, expiry, .. } => {
+        Ok(LocalDisclosure {
+          audit: self,
+          request,
+          auth,
+          ctx: ctx.clone().quiet_db(),
+          archive,
+          frozen,
+          expiry,
+        })
+      }
+      Checked::Outside => Err(Code::AuditExpired),
+      Checked::Incomplete => Err(Code::AuditUnavailable),
+    }
+  }
+
+  fn local_archive(
+    &self,
+    writer: &Writer,
+  ) -> Result<LocalArchive> {
     if !Arc::ptr_eq(&writer.logger().0, &self.0.logger.0)
       || self.0.owner == 0
     {
       return Err(Code::AuditUnavailable);
     }
-    let archive = LocalArchive {
+    Ok(LocalArchive {
       writer: writer.handle(),
       site: self.destination().ok_or(Code::AuditUnavailable)?,
       owner: self.0.owner,
       held: Mutex::new(None),
-    };
-    self.lookup(ctx, request, auth, &archive, page).await
+    })
   }
 }
 

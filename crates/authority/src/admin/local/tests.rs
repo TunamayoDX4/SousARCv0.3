@@ -193,7 +193,6 @@ async fn checks_live_account_and_independent_grant_on_every_call()
   assert!(!auth.permits(&mismatched).await);
   assert!(store.commit(account(Uuid::now_v7())).await.unwrap());
   assert!(!auth.permits(&query).await);
-  assert!(publish(&ledger, &store, &[]).await.is_err());
   assert!(!f.area.join("result.json").exists());
   assert!(!f.area.join(".result").exists());
 }
@@ -254,21 +253,14 @@ async fn local_query_discloses_only_the_selected_fact_once() {
   let req = request(user, from, Timestamp::now().unwrap());
   let ledger = f.ledger(&req);
   f.authorize(&f.grant(&req));
-  let facts = lookup(&ledger, &store, &audit, &ctx, &writer)
+  lookup(&ledger, &store, &audit, &ctx, &writer)
     .await
     .unwrap();
-  assert_eq!(facts.len(), 1);
-  audit
-    .drain_until(
-      tokio::time::Instant::now() + Duration::from_secs(5),
-    )
-    .await
-    .unwrap();
-  publish(&ledger, &store, &facts).await.unwrap();
   let path = f.area.join("result.json");
   assert_eq!(path.metadata().unwrap().mode() & 0o7777, 0o600);
   let bytes = fs::read(&path).unwrap();
   let result: Value = serde_json::from_slice(&bytes).unwrap();
+  assert_eq!(result.as_array().unwrap().len(), 1);
   assert_eq!(result[0]["operation"], "login.finish");
   assert_eq!(result[0]["outcome"], "success");
   assert_eq!(result[0].as_object().unwrap().len(), 4);
@@ -277,8 +269,213 @@ async fn local_query_discloses_only_the_selected_fact_once() {
       .await
       .is_err()
   );
-  assert!(publish(&ledger, &store, &[]).await.is_err());
+  drop(ledger);
+  let mut other = req;
+  other["id"] = json!(Uuid::now_v7());
+  other["action"]["operations"] = json!(["logout"]);
+  let ledger = f.ledger(&other);
+  f.authorize(&f.grant(&other));
+  assert_eq!(
+    lookup(&ledger, &store, &audit, &ctx, &writer).await,
+    Err(Code::LogIo)
+  );
   assert!(fs::read(&path).unwrap() == bytes);
+  assert!(!f.area.join(".result").exists());
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+#[tokio::test]
+async fn revoke_or_change_after_scan_prevents_publication() {
+  let f = Fixture::new();
+  let writer = f.writer();
+  let ctx = writer.logger().root().unwrap();
+  let store = sousarc_fjall::open(&f.layout.db()).unwrap();
+  let audit = AuditHandle::open(
+    store.clone(),
+    writer.logger(),
+    &f.layout.data(),
+  )
+  .await
+  .unwrap();
+  let user = Uuid::now_v7();
+  let from = Timestamp::now().unwrap();
+  let action = Change::Grant(
+    Operation::LoginFinish,
+    VerifiedUser::new(user).unwrap(),
+  );
+  assert!(matches!(
+    audit.commit(&ctx, account(user), None, action).await,
+    Ok(Commit::Applied(_))
+  ));
+  for change in 0..3 {
+    let req = request(user, from, Timestamp::now().unwrap());
+    let ledger = f.ledger(&req);
+    let mut grant = f.grant(&req);
+    f.authorize(&grant);
+    let auth = Authority {
+      ledger: &ledger,
+      store: &store,
+    };
+    let query = ledger.request.lookup().unwrap();
+    let mut facts = Vec::new();
+    let proof = audit
+      .lookup_for_release(
+        &ctx,
+        &query,
+        &auth,
+        &writer,
+        |page| {
+          for row in page {
+            facts.push(fact(row)?);
+          }
+          Ok(())
+        },
+      )
+      .await
+      .unwrap();
+    assert_eq!(facts.len(), 1);
+    match change {
+      0 => {
+        grant["consent"] = json!(false);
+        f.authorize(&grant);
+      }
+      1 => {
+        audit.rotate(Reason::Manual).await.unwrap();
+      }
+      _ => assert!(
+        store.commit(account(Uuid::now_v7())).await.unwrap()
+      ),
+    }
+    assert!(publish(&ledger, proof, &facts).await.is_err());
+    assert!(!f.area.join("result.json").exists());
+    assert!(!f.area.join(".result").exists());
+  }
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+}
+
+async fn important_at(
+  f: &Fixture,
+  audit: &AuditHandle,
+  op: Operation,
+) -> Timestamp {
+  audit
+    .drain_until(
+      tokio::time::Instant::now() + Duration::from_secs(5),
+    )
+    .await
+    .unwrap();
+  fs::read(f.layout.log().join("user_important_ops.log"))
+    .unwrap()
+    .split_inclusive(|b| *b == b'\n')
+    .map(|line| Record::from_line(line).unwrap())
+    .find(|r| r.operation == Some(op))
+    .unwrap()
+    .timestamp
+}
+
+#[tokio::test]
+async fn closed_assignment_requires_explicit_approval_and_original_owner()
+ {
+  let f = Fixture::new();
+  let writer = f.writer();
+  let ctx = writer.logger().root().unwrap();
+  let store = sousarc_fjall::open(&f.layout.db()).unwrap();
+  let audit = AuditHandle::open(
+    store.clone(),
+    writer.logger(),
+    &f.layout.data(),
+  )
+  .await
+  .unwrap();
+  let old = Uuid::now_v7();
+  let new = Uuid::now_v7();
+  let registration = |id| {
+    Change::Register(
+      VerifiedUser::new(id).unwrap(),
+      "private-user",
+    )
+  };
+  assert!(matches!(
+    audit
+      .commit(&ctx, account(old), None, registration(old))
+      .await,
+    Ok(Commit::Applied(_))
+  ));
+  let since =
+    important_at(&f, &audit, Operation::AccountCreate).await;
+  tokio::time::sleep(Duration::from_millis(3)).await;
+  let delete = Change::Delete(Identity {
+    login: "private-user",
+    user: VerifiedUser::new(old).unwrap(),
+    since,
+  });
+  let mut batch = Batch::default();
+  batch
+    .writes
+    .push(("auth/account/private-user".into(), None));
+  assert!(matches!(
+    audit.commit(&ctx, batch, None, delete).await,
+    Ok(Commit::Applied(_))
+  ));
+  let until =
+    important_at(&f, &audit, Operation::AccountDelete).await;
+  assert!(matches!(
+    audit
+      .commit(&ctx, account(new), None, registration(new))
+      .await,
+    Ok(Commit::Applied(_))
+  ));
+  let mut req = request(old, since, until);
+  req["action"]["operations"] =
+    json!(["account.create", "account.delete"]);
+  req["action"]["at"] = json!(since);
+  req["action"]["assignment"] =
+    json!({"since":since, "until":until});
+  let ledger = f.ledger(&req);
+  f.authorize(&f.grant(&req));
+  assert!(ledger.check().is_err());
+  drop(ledger);
+  for (field, value) in [
+    ("subject", json!(new)),
+    ("at", json!(until)),
+    (
+      "assignment",
+      json!({"since":Timestamp::from_millis(since.millis()-1).unwrap(),"until":until}),
+    ),
+  ] {
+    let mut wrong = req.clone();
+    wrong["id"] = json!(Uuid::now_v7());
+    wrong["action"][field] = value;
+    let ledger = f.ledger(&wrong);
+    let mut grant = f.grant(&wrong);
+    grant["allow_history"] = json!(true);
+    f.authorize(&grant);
+    assert!(
+      lookup(&ledger, &store, &audit, &ctx, &writer)
+        .await
+        .is_err()
+    );
+    assert!(!f.area.join("result.json").exists());
+  }
+  let ledger = f.ledger(&req);
+  let mut grant = f.grant(&req);
+  grant["allow_history"] = json!(true);
+  f.authorize(&grant);
+  lookup(&ledger, &store, &audit, &ctx, &writer)
+    .await
+    .unwrap();
+  let bytes = fs::read(f.area.join("result.json")).unwrap();
+  let facts: Value = serde_json::from_slice(&bytes).unwrap();
+  assert_eq!(facts.as_array().unwrap().len(), 2);
+  for (i, (ts, op)) in
+    [(since, "account.create"), (until, "account.delete")]
+      .into_iter()
+      .enumerate()
+  {
+    assert!(facts[i]["timestamp"] == json!(ts));
+    assert!(facts[i]["operation"] == op);
+    assert_eq!(facts[i].as_object().unwrap().len(), 4);
+  }
   writer.shutdown(Duration::from_secs(5)).await.unwrap();
 }
 

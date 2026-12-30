@@ -15,6 +15,7 @@ mod outbox;
 #[cfg(all(test, target_os = "linux"))]
 mod tests;
 
+pub use archive::LocalDisclosure;
 pub use delivery::Delivery;
 pub use keys::{KeySlot, KeyStore, KeyStoreLock};
 pub use lookup::{
