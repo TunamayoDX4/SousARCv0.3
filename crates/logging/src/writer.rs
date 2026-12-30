@@ -1,5 +1,5 @@
 //! 役割ごとに一つの書込スレッドを起動する。
-//! Linux で開いたディレクトリ FD を固定して列挙し、
+//! Linux と macOS では開いたディレクトリ FD を固定して列挙し、
 //! ファイル操作は親 FD からの相対名で行う。配置検査済みの
 //! `Layout::log()` と `Layout::data()` を渡す。
 //! ログの設定検証に成功してから `open` を呼ぶ。
@@ -79,13 +79,13 @@ pub mod transfer;
 mod health;
 pub use health::Status;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(crate) mod fs;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod maintenance;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod queue;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod storage;
 
 #[derive(
@@ -118,7 +118,7 @@ impl Destination {
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Failure {
   Io,
@@ -129,10 +129,10 @@ pub(crate) enum Failure {
   Rotation,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 type Result<T, E = Failure> = std::result::Result<T, E>;
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Failure {
   fn code(self) -> crate::Code {
     match self {
@@ -146,21 +146,21 @@ impl Failure {
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl From<io::Error> for Failure {
   fn from(_: io::Error) -> Self {
     Self::Io
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl From<nix::errno::Errno> for Failure {
   fn from(_: nix::errno::Errno) -> Self {
     Self::Io
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl From<Failure> for EmitFailure {
   fn from(e: Failure) -> Self {
     match e {
@@ -171,7 +171,7 @@ impl From<Failure> for EmitFailure {
   }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 type Result<T, E = EmitFailure> = std::result::Result<T, E>;
 
 /// A bounded, read-only view of the selected role's files.
@@ -262,15 +262,15 @@ impl Read for SegmentReader {
 /// A clone does not own the writer or postpone shutdown.
 #[derive(Clone)]
 pub struct Handle {
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   queue: Arc<queue::Queue>,
 }
 
 impl Handle {
   pub fn status(&self) -> Status {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return self.queue.status();
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     Status::default()
   }
 
@@ -279,9 +279,9 @@ impl Handle {
   pub async fn snapshot(
     &self,
   ) -> Result<Snapshot, EmitFailure> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return self.queue.snapshot(false).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     Err(EmitFailure::Io)
   }
 
@@ -290,9 +290,9 @@ impl Handle {
   pub async fn audit_snapshot(
     &self,
   ) -> Result<Snapshot, EmitFailure> {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return self.queue.snapshot(true).await;
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     Err(EmitFailure::Io)
   }
 }
@@ -301,9 +301,9 @@ impl Handle {
 pub struct Writer {
   logger: Logger,
   handle: Handle,
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   done: tokio::sync::oneshot::Receiver<Result<(), EmitFailure>>,
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   thread: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -330,7 +330,7 @@ impl Writer {
     Self::start(Service::Authority, settings, log, data, true)
   }
 
-  #[cfg(not(target_os = "linux"))]
+  #[cfg(not(any(target_os = "linux", target_os = "macos")))]
   fn start(
     _: Service,
     _: LoggingSettings,
@@ -341,7 +341,7 @@ impl Writer {
     Err(EmitFailure::Io)
   }
 
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   fn start(
     service: Service,
     settings: LoggingSettings,
@@ -393,7 +393,7 @@ impl Writer {
   /// Close all submissions, drain accepted items, sync and
   /// join. On timeout the thread retains its lock until it
   /// finishes. A lost receipt must be retried by the owner.
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   pub async fn shutdown(
     mut self,
     timeout: Duration,
@@ -419,7 +419,7 @@ impl Writer {
     result
   }
 
-  #[cfg(not(target_os = "linux"))]
+  #[cfg(not(any(target_os = "linux", target_os = "macos")))]
   pub async fn shutdown(
     self,
     _: Duration,
@@ -428,7 +428,7 @@ impl Writer {
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Drop for Writer {
   fn drop(&mut self) {
     self.handle.queue.close();

@@ -1,10 +1,8 @@
 #![cfg(unix)]
 
-use std::{
-  fs,
-  os::unix::process::CommandExt,
-  process::{Command, Stdio},
-};
+#[cfg(target_os = "linux")]
+use std::{fs, process::Stdio};
+use std::{os::unix::process::CommandExt, process::Command};
 
 fn installer() -> Command {
   let mut command =

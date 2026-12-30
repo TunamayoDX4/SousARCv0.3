@@ -1,4 +1,7 @@
-use crate::{Error, Grant, LogFile, Target};
+use crate::LogFile;
+#[cfg(target_os = "linux")]
+use crate::{Error, Grant, Target};
+#[cfg(target_os = "linux")]
 use regex::{Regex, RegexBuilder};
 use sousarc_log_schema::{
   Code, Event, Level, Outcome, Record, Service, Timestamp,
@@ -104,10 +107,12 @@ pub struct Query {
   pub term: Option<Term>,
 }
 
+#[cfg(target_os = "linux")]
 fn selected<T: PartialEq>(list: &[T], value: T) -> bool {
   list.is_empty() || list.contains(&value)
 }
 
+#[cfg(target_os = "linux")]
 impl Query {
   pub(crate) fn selects(&self, target: Target) -> bool {
     selected(&self.sources, target.source)
@@ -162,11 +167,13 @@ impl Query {
   }
 }
 
+#[cfg(target_os = "linux")]
 pub(crate) struct Filter {
   pub query: Query,
   regex: Option<Regex>,
 }
 
+#[cfg(target_os = "linux")]
 impl Filter {
   pub fn new(
     mut query: Query,
@@ -231,6 +238,7 @@ impl Filter {
   }
 }
 
+#[cfg(target_os = "linux")]
 fn matches_field(
   r: &Record,
   field: Field,

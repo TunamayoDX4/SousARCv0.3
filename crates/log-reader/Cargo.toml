@@ -6,13 +6,13 @@ publish = false
 
 [dependencies]
 sousarc-log-schema.workspace = true
+blake3 = "1"
+
+[target.'cfg(target_os = "linux")'.dependencies]
 serde.workspace = true
 serde_json.workspace = true
 time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
 regex = "1"
-blake3 = "1"
-
-[target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
 [dev-dependencies]

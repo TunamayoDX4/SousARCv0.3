@@ -209,14 +209,14 @@ struct Encoded {
 
 /// The last write boundary accepts only an encoded projection of a
 /// validated record. Keep the file classification and bytes inseparable.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy)]
 pub(crate) struct LogLine<'a> {
   destination: crate::writer::Destination,
   bytes: &'a [u8],
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl<'a> LogLine<'a> {
   pub(crate) fn destination(
     self,
@@ -238,7 +238,7 @@ impl<'a> LogLine<'a> {
 }
 
 impl Prepared {
-  #[cfg(target_os = "linux")]
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
   pub(crate) fn lines(
     &self,
   ) -> impl Iterator<Item = LogLine<'_>> {

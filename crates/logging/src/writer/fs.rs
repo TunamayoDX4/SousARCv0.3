@@ -3,7 +3,7 @@
 use super::{Failure, Result};
 use nix::{
   errno::Errno,
-  fcntl::{self, AtFlags, OFlag, RenameFlags},
+  fcntl::{self, AtFlags, OFlag},
   sys::stat::{self, FileStat, Mode, SFlag},
   unistd::{self, UnlinkatFlags},
 };
@@ -53,7 +53,10 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
   }
   Ok(Entry {
     id: Identity {
+      #[cfg(target_os = "linux")]
       dev: stat.st_dev,
+      #[cfg(target_os = "macos")]
+      dev: u64::from(stat.st_dev.cast_unsigned()),
       inode: stat.st_ino,
     },
     len: stat.st_size.try_into().map_err(|_| Failure::Io)?,
@@ -87,7 +90,10 @@ impl Directory {
     let root = if path.is_absolute() { "/" } else { "." };
     // Administrators may grant search (0711) but no directory listing
     // on ancestors. Keep each hop pinned, including the final open.
+    #[cfg(target_os = "linux")]
     let search = DIRECTORY | OFlag::O_PATH;
+    #[cfg(target_os = "macos")]
+    let search = DIRECTORY | OFlag::O_SEARCH;
     let mut dir = fcntl::open(root, search, Mode::empty())?;
     for component in path.components() {
       match component {
@@ -297,13 +303,23 @@ impl Directory {
   pub fn rename(&self, from: &str, to: &str) -> Result<()> {
     self.entry(from)?.ok_or(Failure::Io)?;
     Self::check_name(to)?;
+    #[cfg(target_os = "linux")]
     fcntl::renameat2(
       &self.file,
       from,
       &self.file,
       to,
-      RenameFlags::RENAME_NOREPLACE,
+      fcntl::RenameFlags::RENAME_NOREPLACE,
     )?;
+    #[cfg(target_os = "macos")]
+    rustix::fs::renameat_with(
+      &self.file,
+      from,
+      &self.file,
+      to,
+      rustix::fs::RenameFlags::NOREPLACE,
+    )
+    .map_err(|_| Failure::Io)?;
     self.sync()
   }
 

@@ -48,7 +48,9 @@ fn protected(start: fn() -> Result<(), Failure>) -> ExitCode {
 
 pub(crate) enum Failure {
   Usage,
+  #[cfg(target_os = "linux")]
   Terminal,
+  #[cfg(target_os = "linux")]
   Permission,
   Io,
   #[cfg(not(target_os = "linux"))]
@@ -65,10 +67,12 @@ fn diagnostic(error: Failure) -> ExitCode {
       2,
       "引数が不正です。sousarc-logs --help を参照してください。\n",
     ),
+    #[cfg(target_os = "linux")]
     Failure::Terminal => (
       1,
       "対話端末が必要です。標準入力と標準出力を確認してください。\n",
     ),
+    #[cfg(target_os = "linux")]
     Failure::Permission => (
       1,
       "閲覧許可を確認できません。閲覧用の grant.json を確認してください。\n",

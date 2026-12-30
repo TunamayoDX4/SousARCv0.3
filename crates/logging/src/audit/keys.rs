@@ -51,7 +51,7 @@ impl Secret {
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) struct FileKeys {
   data: std::path::PathBuf,
   // Preserve identity (including across rename/replacement) after
@@ -59,17 +59,17 @@ pub(super) struct FileKeys {
   pinned: std::sync::OnceLock<crate::writer::fs::Directory>,
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub(super) struct FileKeys;
 
 impl FileKeys {
   pub(super) fn new(data: &Path) -> Self {
-    #[cfg(target_os = "linux")]
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
     return Self {
       data: data.to_owned(),
       pinned: std::sync::OnceLock::new(),
     };
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
       let _ = data;
       Self
@@ -77,7 +77,7 @@ impl FileKeys {
   }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 mod file {
   use super::*;
   use crate::writer::{Failure, fs::Directory};
@@ -227,7 +227,7 @@ mod file {
   }
 }
 
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 #[async_trait::async_trait]
 impl KeyStore for FileKeys {
   async fn lock(&self) -> Result<Box<dyn KeyStoreLock>> {

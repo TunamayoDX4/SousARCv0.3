@@ -1,9 +1,9 @@
 use super::Destination;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use super::Failure;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use crate::{Code, LogWrapperDiagnostic, Service};
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 use std::{
   collections::HashMap,
   sync::{Arc, Mutex},
@@ -36,24 +36,24 @@ pub struct Status {
   pub unhealthy: Vec<Destination>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 #[derive(Clone, Copy, Eq, Hash, PartialEq)]
 struct Issue(Option<Destination>, Code);
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 struct History {
   last: Instant,
   count: u32,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub(super) struct Health {
   pub status: Arc<Mutex<Status>>,
   service: Service,
   issues: HashMap<Issue, History>,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 impl Health {
   pub fn new(
     service: Service,
@@ -171,7 +171,10 @@ impl Health {
   }
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(
+  test,
+  any(target_os = "linux", target_os = "macos")
+))]
 mod tests {
   use super::*;
 
