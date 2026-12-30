@@ -137,6 +137,12 @@ viewer_inodes() {
 verify
 if [[ -e $payload/usr/bin/sousarc-logs ]]; then
   check_viewer
+  "$installer" verify --dest "$dest" --with-logs
+  mkdir missing-viewer
+  for file in "${viewer_files[@]}"; do mv "$file" missing-viewer/; done
+  refuse "$installer" verify --dest "$dest" --with-logs
+  for file in "${viewer_files[@]}"; do mv "missing-viewer/${file##*/}" "$file"; done
+  rmdir missing-viewer
 else
   test ! -e "$viewer"
 fi

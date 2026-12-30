@@ -83,6 +83,9 @@ pub enum Task {
   Verify {
     #[arg(long, value_name = "DIR")]
     dest: PathBuf,
+    /// Require a compatible, signed log viewer even when all its files are absent.
+    #[arg(long)]
+    with_logs: bool,
   },
   /// Generate standalone keys or internal mutual TLS certificates.
   #[command(subcommand)]
@@ -238,7 +241,7 @@ pub fn execute(
         &source, options, operation, submission,
       );
     }
-    Task::Verify { dest }
+    Task::Verify { dest, .. }
     | Task::Keys(commands::KeyAction::Mtls { dest }) => {
       Some(dest)
     }
@@ -272,7 +275,9 @@ pub fn execute(
         distribution::issue_internal(dest)?
       }
       Task::DevCerts { dir } => certs::generate(dir)?,
-      Task::Verify { dest } => distribution::verify(dest)?,
+      Task::Verify { dest, with_logs } => {
+        distribution::verify(dest, *with_logs)?
+      }
       _ => bail!("この操作は cargo xtask で実行してください。"),
     }
     Ok(tui::Flow::Done)

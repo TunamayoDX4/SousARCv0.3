@@ -198,7 +198,7 @@ fn standalone_verify_and_help_follow_the_supplied_command()
   navigate(&mut m, &[Enter, Esc, Enter]);
   let task = submit(&mut m, "root").unwrap();
   assert!(
-    matches!(&task, Task::Verify { dest } if dest == Path::new("root"))
+    matches!(&task, Task::Verify { dest, with_logs: false } if dest == Path::new("root"))
   );
   assert_eq!(m.finish(&task, Flow::Done), Flow::Back);
   assert_eq!(m.page(), Page::Complete(Job::Signatures));

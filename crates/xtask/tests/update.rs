@@ -875,6 +875,15 @@ fn viewer_selection_is_explicit_and_all_four_files_are_checked()
     fs::rename(&backup, path).unwrap();
   }
   p.ok(&verify);
+  let required = ["verify", "--dest", "app", "--with-logs"];
+  p.ok(&required);
+  // A server-only deployment and the loss of all viewer files look
+  // identical on disk. Check the operator's explicit requirement.
+  for path in files {
+    fs::remove_file(path).unwrap();
+  }
+  p.ok(&verify);
+  p.fail(&required);
 }
 
 #[cfg(target_os = "linux")]

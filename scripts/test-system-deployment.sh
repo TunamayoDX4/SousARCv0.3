@@ -63,6 +63,7 @@ check_denied runuser -u sousarc-authority -- "$xtask" deploy --dest / --from /op
 apply deploy authority
 "$xtask" verify --dest /
 if [[ -e /opt/authority/usr/bin/sousarc-logs ]]; then
+  "$xtask" verify --dest / --with-logs
   test "$(stat -c '%a %U:%G' "$viewer")" = '755 root:root'
   for file in "${viewer_files[@]:1}"; do
     test "$(stat -c '%a %U:%G' "$file")" = '644 root:root'

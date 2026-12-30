@@ -388,6 +388,7 @@ impl Menu {
       Input(Path(Signatures)) => {
         return Ok(Run(Task::Verify {
           dest: self.path(Signatures),
+          with_logs: false,
         }));
       }
       Input(Path(job @ (Ed25519 | Mtls | DevCerts))) => {

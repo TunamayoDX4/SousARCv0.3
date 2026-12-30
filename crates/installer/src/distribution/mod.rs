@@ -110,8 +110,15 @@ pub struct Options {
   pub sha256: Option<String>,
 }
 
-pub(crate) fn verify(dest: &Path) -> Result<()> {
+pub(crate) fn verify(
+  dest: &Path,
+  with_logs: bool,
+) -> Result<()> {
   verified(dest, |_, found| {
+    ensure!(
+      !with_logs || found.logs.is_some(),
+      crate::diagnostic::Cause::LogsMissing
+    );
     for (&role, info) in &found.roles {
       report(Some(role), info)?;
     }

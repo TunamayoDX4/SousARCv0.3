@@ -629,7 +629,7 @@ mod tests {
       assert!(parse(args).without_workspace());
     }
     assert!(
-      matches!(task, Task::Common(Shared::Verify { ref dest }) if dest == Path::new("production"))
+      matches!(task, Task::Common(Shared::Verify { ref dest, with_logs: false }) if dest == Path::new("production"))
     );
     assert!(workspace(Some(&task))?.as_os_str().is_empty());
     Ok(())

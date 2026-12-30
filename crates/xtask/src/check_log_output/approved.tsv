@@ -276,8 +276,8 @@ fixture-io	crates/installer/src/distribution/bundle.rs	tests	fn v3_checks_viewer
 validated-build-info	crates/installer/src/distribution/mod.rs		fn report (server : Option < Role > , info : & BuildInfo ,) -> Result < () >	expect (clippy :: disallowed_methods , reason = "Validated public build metadata and fixed version label only")
 validated-build-info	crates/installer/src/distribution/mod.rs		fn report (server : Option < Role > , info : & BuildInfo ,) -> Result < () >	sha256:056d799605aa33ed348cbef1e966d47712ed2b1c05fc297c5053883e29f90edb
 validated-build-info	crates/installer/src/distribution/mod.rs		fn report (server : Option < Role > , info : & BuildInfo ,) -> Result < () >	std :: io :: stdout ()
-validated-build-info	crates/installer/src/distribution/mod.rs		fn verify (dest : & Path) -> Result < () >	report (None , web)
-validated-build-info	crates/installer/src/distribution/mod.rs		fn verify (dest : & Path) -> Result < () >	report (Some (role) , info)
+validated-build-info	crates/installer/src/distribution/mod.rs		fn verify (dest : & Path , with_logs : bool ,) -> Result < () >	report (None , web)
+validated-build-info	crates/installer/src/distribution/mod.rs		fn verify (dest : & Path , with_logs : bool ,) -> Result < () >	report (Some (role) , info)
 fixture-io	crates/installer/src/distribution/plan.rs	tests	fn accepted_settings_share_publication_and_rollback_with_artifacts () -> Result < () >	fs :: write (a . config () , "# original\n")
 fixture-io	crates/installer/src/distribution/plan.rs	tests	fn accepted_settings_share_publication_and_rollback_with_artifacts () -> Result < () >	fs :: write (a . db () . join ("data") , "persistent")
 fixture-io	crates/installer/src/distribution/plan.rs	tests	fn accepted_settings_share_publication_and_rollback_with_artifacts () -> Result < () >	fs :: write (c . config () , "# operator change\n")
