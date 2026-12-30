@@ -4,7 +4,7 @@ use crate::{
   Code, LoggingSettings, Service, Timestamp,
   writer::{
     Destination, Failure,
-    fs::{Directory, Identity},
+    fs::{Directory, Entry, Identity},
     storage::{
       catalog::{self, State},
       recognize,
@@ -16,7 +16,6 @@ use sousarc_log_reader::{Export, LogFile, Target};
 use std::{
   collections::{BTreeMap, BTreeSet},
   fs::File,
-  os::unix::fs::MetadataExt,
   path::{Path, PathBuf},
 };
 
@@ -38,29 +37,21 @@ struct Stamp {
   changed: (i64, i64),
 }
 
+impl From<Entry> for Stamp {
+  fn from(entry: Entry) -> Self {
+    Self {
+      id: entry.id,
+      len: entry.len,
+      changed: entry.changed,
+    }
+  }
+}
+
 impl Stamp {
   fn read(dir: &Directory, name: &str) -> Result<(File, Self)> {
-    let before = dir
-      .entry(name)
-      .map_err(Failure::code)?
-      .ok_or(Code::LogIo)?;
-    let file = dir.read(name).map_err(Failure::code)?;
-    let meta = file.metadata().map_err(|_| Code::LogIo)?;
-    let entry = dir
-      .entry(name)
-      .map_err(Failure::code)?
-      .ok_or(Code::LogIo)?;
-    if entry.id != before.id || entry.len < meta.len() {
-      return Err(Code::LogRotation);
-    }
-    Ok((
-      file,
-      Self {
-        id: entry.id,
-        len: meta.len(),
-        changed: (meta.ctime(), meta.ctime_nsec()),
-      },
-    ))
+    let (file, pinned) =
+      dir.read_prefix(name).map_err(Failure::code)?;
+    Ok((file, pinned.into()))
   }
 }
 
@@ -166,11 +157,7 @@ impl Source {
       .entry(catalog::STATE)
       .map_err(Failure::code)?
       .ok_or(Code::LogIo)?;
-    Ok(Stamp {
-      id: entry.id,
-      len: entry.len,
-      changed: entry.changed,
-    })
+    Ok(entry.into())
   }
 
   // The writer records its intent before renaming or unlinking. A

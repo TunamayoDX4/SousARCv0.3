@@ -86,6 +86,71 @@ fn fixture() -> (tempfile::TempDir, Session, Source, Writer) {
 }
 
 #[tokio::test]
+async fn opening_a_live_file_pins_a_prefix_while_it_grows() {
+  let (_root, _session, source, writer) = fixture();
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let name = DEST.file_name();
+  let file = source.log.append(name).unwrap();
+  std::thread::scope(|scope| {
+    scope.spawn(|| {
+      for len in 1..=16_384 {
+        file.set_len(len).unwrap();
+      }
+    });
+    let mut previous = 0;
+    for _ in 0..2048 {
+      let (pinned, stamp) =
+        Stamp::read(&source.log, name).unwrap();
+      assert!(stamp.len >= previous);
+      assert!(pinned.metadata().unwrap().len() >= stamp.len);
+      previous = stamp.len;
+    }
+  });
+}
+
+#[tokio::test]
+async fn a_changed_timestamp_requires_matching_bytes_even_at_the_same_length()
+ {
+  for closed in [false, true] {
+    let (_root, session, mut source, writer) = fixture();
+    writer
+      .logger()
+      .root()
+      .unwrap()
+      .event(Event::ServiceStart, Level::Info)
+      .emit()
+      .unwrap();
+    writer.shutdown(Duration::from_secs(5)).await.unwrap();
+    let name = DEST.file_name();
+    if closed {
+      rotate(&source, true);
+    }
+    let file = source.log.append(name).unwrap();
+    let (_, before) = Stamp::read(&source.log, name).unwrap();
+    assert!(before.len > 0);
+    source.refresh(&session).unwrap().unwrap();
+    // The metadata change of an append can precede the new length.
+    tokio::time::sleep(Duration::from_millis(12)).await;
+    file
+      .set_modified(std::time::SystemTime::UNIX_EPOCH)
+      .unwrap();
+    let (_, after) = Stamp::read(&source.log, name).unwrap();
+    assert!(before.changed != after.changed);
+    if closed {
+      assert_eq!(
+        source.verify(&session),
+        Err(Code::LogRotation)
+      );
+      continue;
+    }
+    source.verify(&session).unwrap();
+    file.set_len(0).unwrap();
+    file.set_len(before.len).unwrap();
+    assert_eq!(source.verify(&session), Err(Code::LogRotation));
+  }
+}
+
+#[tokio::test]
 async fn reread_and_publish_reject_a_rewritten_growing_prefix()
 {
   for streaming in [false, true] {

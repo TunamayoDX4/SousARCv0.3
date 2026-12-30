@@ -309,7 +309,11 @@ impl Directory {
     Ok(())
   }
 
-  fn file(&self, name: &str, flags: OFlag) -> Result<File> {
+  fn open_checked(
+    &self,
+    name: &str,
+    flags: OFlag,
+  ) -> Result<(File, Entry)> {
     let before = self.entry(name)?;
     if before.is_none() && !flags.contains(OFlag::O_CREAT) {
       return Err(Failure::Io);
@@ -321,11 +325,34 @@ impl Directory {
       PRIVATE,
     )?);
     let actual = check(stat::fstat(&file)?, false)?;
-    if before.is_some_and(|e| e.id != actual.id) {
+    if before
+      .is_some_and(|e| e.id != actual.id || e.len > actual.len)
+    {
       return Err(Failure::Io);
     }
+    Ok((file, actual))
+  }
+
+  fn file(&self, name: &str, flags: OFlag) -> Result<File> {
+    let (file, actual) = self.open_checked(name, flags)?;
     self.verify(name, actual.id, actual.len)?;
     Ok(file)
+  }
+
+  // Only the view publisher reads a captured prefix while the
+  // writer can append. Other callers require exact lengths.
+  #[cfg(all(target_os = "linux", feature = "log-view"))]
+  pub(in crate::writer) fn read_prefix(
+    &self,
+    name: &str,
+  ) -> Result<(File, Entry)> {
+    let (file, pinned) =
+      self.open_checked(name, OFlag::O_RDONLY)?;
+    let entry = self.entry(name)?.ok_or(Failure::Io)?;
+    if entry.id != pinned.id || entry.len < pinned.len {
+      return Err(Failure::Rotation);
+    }
+    Ok((file, pinned))
   }
 
   pub fn create(&self, name: &str) -> Result<File> {

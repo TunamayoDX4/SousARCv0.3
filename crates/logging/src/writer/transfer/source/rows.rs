@@ -231,12 +231,11 @@ impl Block {
     let expected = self.stamp.ok_or(Code::AuditIntegrity)?;
     if actual.id != expected.id
       || actual.len < expected.len
-      || (actual.len == expected.len && actual != expected)
       || (self.closed && actual != expected)
     {
       return Err(Code::LogRotation);
     }
-    Ok((file, actual.len > expected.len))
+    Ok((file, actual != expected))
   }
 
   // A second pass must observe exactly the same bytes, even in a
@@ -289,10 +288,10 @@ impl Block {
     session: &Session,
   ) -> Result<()> {
     session.check()?;
-    let (mut file, grown) = self.reopen(log)?;
-    // Growth during staging is safe only if the published prefix
-    // is intact. The next poll will process the appended bytes.
-    if grown {
+    let (mut file, changed) = self.reopen(log)?;
+    // An append can update ctime before the length. Recheck every
+    // captured byte in either case and leave new bytes for next time.
+    if changed {
       self.prefix(
         session,
         &mut file,
