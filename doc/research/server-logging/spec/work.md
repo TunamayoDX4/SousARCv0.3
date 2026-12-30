@@ -6,12 +6,12 @@
 
 | 段階 | 担当 | 統合前に確認すること |
 | --- | --- | --- |
-| 0 契約 | K00 | 許可する型と項目、書込・監査・終了の境界、依存定義と拒否例が固定された |
-| 1 基盤 | K01〜K06 | 安全な起動、出力、鍵・監査予約、Reader、漏洩検査、周辺診断を合成入力で独立に検証できた |
-| 2 利用側 | K07〜K11 | 両 DB、認証、文書・画像、配備・移行、TUI が基盤を使い、既存機能を維持した |
-| 3 本体 | K12・K13 | 既存の危険な出力を置換し、両サーバーを別々に安全な入口から起動できた |
-| 4 配布 | K14 | 各6本、署名・更新・復元、管理操作、読取用受渡し、対応版を確認できた |
-| 5 統合 | K15 → K16 | 本番と同じ組合せで回帰試験し、独立したレビューで漏洩・欠落・誤帰属・運用上の残件を評価した |
+| 0 契約 | [K00 共通契約・統合](#k00) | 許可する型と項目、書込・監査・終了の境界、依存定義と拒否例が固定された |
+| 1 基盤 | [K01 設定・起動](#k01) ・ [K02 書込・停止](#k02) ・ [K03 鍵・照会](#k03) ・ [K04 Reader](#k04) ・ [K05 逸脱検査](#k05) ・ [K06 Web・検証画面](#k06) | 安全な起動、出力、鍵・監査予約、Reader、漏洩検査、周辺診断を合成入力で独立に検証できた |
+| 2 利用側 | [K07 DB](#k07) ・ [K08 認証・権限](#k08) ・ [K09 文書・画像](#k09) ・ [K10 配備診断](#k10) ・ [K11 TUI](#k11) | 両 DB、認証、文書・画像、配備・移行、TUI が基盤を使い、既存機能を維持した |
+| 3 本体 | [K12 Authority](#k12) ・ [K13 Content](#k13) | 既存の危険な出力を置換し、両サーバーを別々に安全な入口から起動できた |
+| 4 配布 | [K14 配布](#k14) | 各6本、署名・更新・復元、管理操作、読取用受渡し、対応版を確認できた |
+| 5 統合 | [K15 結合検証](#k15) → [K16 独立レビュー](#k16) | 本番と同じ組合せで回帰試験し、独立したレビューで漏洩・欠落・誤帰属・運用上の残件を評価した |
 
 同じ段階で編集範囲が重ならない担当を並行に置く。各段階の完了時、親は成果を検査・統合し確定 SHA を記録する。次の段階は原則その統合版から開始する。待ち時間を減らす場合でも各節の依存をすべて含む同一の検証済みコミットを基点にする。
 
@@ -25,86 +25,120 @@
 
 ## 担当別指示
 
+<a id="k00"></a>
+
 ### K00　共通契約と統合責任者
 
 - 依存は承認した仕様版。`crates/log-schema/`、`crates/logging/src/{lib,context,record,diagnostic}.rs`、全依存宣言とロック、実装に必要な最小のクレート構成を所有する。`crates/log-reader/`、`crates/logs/` の初期ターゲットは用意後に K04・K11 へ引き渡す。[仮想ワークスペース](../../../../Cargo.toml#L1)のルート直下の `tests/` は Cargo に自動検出されない。新設 `crates/log-checks/` に検査用パッケージ `sousarc-log-checks`、共通の `src/lib.rs` と `tests/{safety,e2e}.rs` を用意し、K05・K15 へ渡す。実行物には含めない。他担当のモジュールの中身は変更しない。
 - [Schema](schema.md)と[辞書](diagnostics.md)を型に反映。`LogContext`、`EventRef`、`RefSet`、`LogWrapper`、`LogWrapperDiagnostic`、発行結果、`Writer`、`AuditHandle`、権限拡大と縮小・監査だけの競合を含む保護操作の種別、秘匿区間、保守ログ引渡し型、終了通知、`Reader` 用の検証済みレコード、監査予約・配送先の版を固定する。先行段階では捕捉用の試験実装だけを許可し、実処理がないときに成功を返さない。
 - 全担当へ型・依存機能・例と拒否例を渡す。Q01、Q04、Q05。準備後に `cargo tree` で通常・試験・機能別の依存と循環を検査する。
 
+<a id="k01"></a>
+
 ### K01　設定・配置と安全な起動診断
 
 - K00 後。`crates/{config,startup,transport}/` と `crates/layout/src/{paths,runtime}.rs`。設定と設定検査、論理パス、固定診断、panic 制御、両側で再利用する TLS 受入ラッパーを担当する。`crates/{authority,content}/src/startup_tests.rs` と同2クレートの `tests/startup.rs` の診断期待値もこの段階で同時に修正し、その後に K12・K13 へ移管する。
 - [TOML](runtime.md) と [TLS の境界](technology.md) を K02・K10・K12・K13 に引き渡す。既存の `StartupError` 呼出しを段階移行できるよう受けても出さない互換境界を用意し、出力の禁止は初日から適用。[Authority の設定パス](../../../../crates/authority/src/startup_tests.rs#L76)と [TLS パス](../../../../crates/authority/src/startup_tests.rs#L263)、[Content](../../../../crates/content/src/startup_tests.rs#L32)の試験で固定の工程と対処、実パスの不在を検査。`crates/xtask/tests/preview_startup.rs` の [パスを期待する試験](../../../../crates/xtask/tests/preview_startup.rs#L668)も [StartupError の対象表示](../../../../crates/xtask/src/preview.rs#L150) に依存するため同時に移行し、K10 へ渡す。Q02〜Q03、Q06、Q09、Q16。
+
+<a id="k02"></a>
 
 ### K02　JSONL 出力・監視と停止
 
 - K00 後。`crates/logging/src/{writer,queue,rotation,health,subscriber,maintenance}` のファイルとサブモジュール。設定は K00 の値型を受け、配備の実パスと役割は起動側が与える。
 - [書込・切替・権限・容量と保守ログ引渡し](runtime.md)、[エラー要約](contract.md)、[Layer](safety.md)を実装し、追記・同期の結果、再開位置、状態、停止ハンドルを K03・K04・K12・K13 へ渡す。Q01、Q02、Q04、Q05、Q11、Q12。書込先の片側だけが失敗する試験を含める。
 
+<a id="k03"></a>
+
 ### K03　Authority の鍵・監査予約・本人照会
 
 - K00 後。`crates/logging/src/audit.rs`、`crates/logging/src/audit/`。共通の `Store` 契約を読み、専用プレフィックス、比較条件、鍵ストア、対応表、未配送処理、認可済みの照会関数を実装する。CLI の引数や実際の認証入口は担当外。
 - [監査保証](audit.md)に従い、予約を業務 Batch に追加する関数、失効用予備枠、世代競合と確定不明の戻り値、合成の ID 変更・削除を K08・K12 に渡す。Q02、Q07、Q09〜Q12。単体は試験用 Store と意図的な停止位置を用いる。
+
+<a id="k04"></a>
 
 ### K04　JSONL の読込・検索
 
 - K00 後。`crates/log-reader/`。入力元の権限検査、世代と行位置、復号、検索式、重複・衝突・関連参照、読取中断を実装。鍵やサーバーへの依存は追加しない。
 - [読込契約](reader.md)（原本の矛盾検出を管理側でも再利用）と[検査例](fixtures.md)から、許可済みの結果、診断理由、未走査範囲、再開位置を K11 に渡す。Q02、Q04、Q05、Q13。実装済み writer なしでも開始できる。
 
+<a id="k05"></a>
+
 ### K05　逸脱検査と合成データ
 
 - K00 後。`crates/xtask/src/check_log_output.rs` と同名のサブディレクトリ、`clippy.toml` の検査規則、`crates/log-checks/src/`、`crates/log-checks/tests/safety.rs` とその試験データ。xtask への登録は K10、許可表の最終承認は K00。
 - [検査規則](safety.md)と[出力監査](server-output.md)を基に、逸脱を混ぜる検査、出力捕捉器、禁止値と期待件数を全担当に渡す。`cargo test --locked -p sousarc-log-checks --test safety` で先に実行する。Q01〜Q03、Q14。例外の追加・温存を成功扱いしない。
+
+<a id="k06"></a>
 
 ### K06　Web・ブラウザー・検証画面
 
 - K00 後。`web/`、`src/static-doc/` と関連するブラウザー試験。[周辺監査](tool-output.md)の文書移動、応答の未知詳細、認証診断、コピーや保存、トレース出力を修正する。別ディレクトリの試験や旧モックは変更候補を K15 に渡す。
 - 認証・編集・再取得・通知の挙動は維持する。Q02、Q03、Q14、Q15。[保守 CLI の E2E](../../../../web/tests/e2e/harness.ts#L440)は DB ごとの停止要否を維持し、K12 後の結合試験を K15 に渡す。対象パッケージの型検査・既存試験・ブラウザーの診断捕捉を実施する。将来の運用 Web は担当外。
 
+<a id="k07"></a>
+
 ### K07　DB の観測
 
 - K00・K01・K02 後。`crates/{fjall,postgres}/`、`crates/logging/src/storage.rs` と付随試験。`crates/store/` の契約は変更しない。[計測付き open](technology.md) と終了ハンドル、`Store` の計測ラッパー、SQL 出力抑止を担当する。
 - 既存の `SharedStore` を維持し、K08・K12・K13 に確定結果と関連参照を渡す。Q02、Q05、Q07、Q11。隔離 PostgreSQL で通常無効の契約試験まで行う。配送処理の計測再帰がないことを検査する。
+
+<a id="k08"></a>
 
 ### K08　認証・登録・外部権限
 
 - K00・K02・K03 後。`crates/{auth,webauthn}/`。旧 PAT・OAuth 監査を除去し、[認証の確定箇所](sites.md)で保護対象の監査予約を追加。PAT 縮小と業務条件を保った失効、OAuth 同意の一回性、復旧の秘匿を検査する。認証器・復旧処理の詳細を出力しない。
 - K12 に起動時の監査ハンドル受渡し、拒否時の制限、失効と更新の例外、確定後の結果を提供する。Q02、Q05、Q08〜Q11。K07 の新規 API を待たず既存 Store で試験可能。複数発行元とリプレイを含む。
 
+<a id="k09"></a>
+
 ### K09　文書・画像・ジョブ・共通ライブラリ
 
 - K00・K02 後。`crates/{documents,document-archive,images,lindera,mcp,model,search,ssdf}/`。既存 tracing と標準エラーの撤去、文書・画像変更、配送、再処理、保存の観測が対象。利用者向けの応答本文や業務上の ID は維持する。
 - [文書・画像・ジョブの確定点](sites.md)に従い K12・K13 へ接続する。Q01、Q02、Q05、Q14、Q15。権限照会と資源変更の区別、応答後の確定、依存の直接出力を確認する。
+
+<a id="k10"></a>
 
 ### K10　配備・保守・移行の出力対策
 
 - K00・K01・K05 後。`crates/{installer,xtask,ssdf-migrate}/`（K05 専有分を除く。K01 後に `preview_startup.rs` の試験も引き継ぐ）、`crates/layout/src/` の K01 専有分以外、`scripts/`。対話画面、取引の退避情報、変換パイプ、Cargo・systemd・curl、ビルド情報の生成と検証、設定編集・ディレクトリ権限を担当する。
 - [周辺監査](tool-output.md)の各行を処理し、K05 の検査をコマンドに登録する。xtask 自身の実パス出力は同じ変更で固定診断に置き換え、既存試験の期待値を更新する。K14 へ検査済みの既設更新・配布経路を引き渡す。Q01〜Q03、Q12、Q14、Q16。旧設定の読込と保守 CLI の終了値を検査する。
 
+<a id="k11"></a>
+
 ### K11　独立バイナリ sousarc-logs
 
 - K00・K04 後。`crates/logs/`。読取許可を確認し、[TUI](reader.md)のファイル選択、色と文字、全体・項目別検索、エラー詳細、参照移動・戻る、追従、端末復元を実装する。UI から生のログや入力文字列を診断へ出さない。
 - K14 に CLI の定義、非 TTY の終了値、対応 OS と入力形式を引き渡す。Q02、Q04、Q13。疑似端末での中断・狭幅・日本語・復元まで確認し、画面部品だけの試験と分ける。
+
+<a id="k12"></a>
 
 ### K12　Authority の起動・接続・確定結果
 
 - K01〜K05・K07〜K09 後。`crates/authority/`。サーバーと CLI の既存出力を除去し、設定、稼働中の保守ログ引渡し、監査初期化、相互 TLS 受入、ルーター外側、外部認可、旧 MCP、ジョブ、停止を接続。非公開管理操作からの本人照会、鍵交代、監査用受渡しの入口も担当する。
 - [役割ごとの計測点](sites.md)で初期化前から終了まで確認。K13 と別の Worktree で、内部ヘッダーの正常・不正・未指定を模擬して K15 へ渡す。Q01〜Q12、Q15。正常な確定と業務エラーを上流応答の有無に左右されず確認する。
 
+<a id="k13"></a>
+
 ### K13　Content の公開入口・上流接続・応答
 
 - K01・K02・K04・K05・K07・K09 後。`crates/content/`。旧 `AuditIdentity` の診断用収集を廃止し、公開 TLS・Axum、外部 ID の破棄、API の問い合わせ ID、5経路すべての送信・応答・本文、ローカル拒否、キャッシュとジョブ、停止を接続する。
 - [中継の試験](sites.md)で HTTP 未成立、要求再利用、`QUERY`、旧 Authority、応答喪失を模擬して K15 へ渡す。Q01〜Q08、Q12、Q15。Authority の本人照合用鍵や UUID を使わず、監査エラーを転記しない。Content 側の読取用受渡しも担当する。
+
+<a id="k14"></a>
 
 ### K14　配布・更新・互換性
 
 - K10〜K13 後。K10 の統合完了後、その担当から `installer`・`xtask`・`layout` の配布関連ファイル、`scripts/` の配布試験を引き継ぐ。並行編集不可。署名・索引・アーカイブ・CLI の追加を[配布案](reader.md)に沿って行う。
 - 新規、片側更新、明示選択、既設ツールを更新しない場合、対応版違反、復元を K15 に引き渡す。Q03、Q12〜Q14、Q16。旧インストーラが新しい索引を扱えない場合の停止手順を用意する。
 
+<a id="k15"></a>
+
 ### K15　結合検証と運用引き継ぎ
 
 - K00〜K14 後。`crates/log-checks/tests/e2e.rs` と専用の試験データ、`doc/implement/` の関連する実装手順、既存ツール表で担当外とした旧モックや試験報告の対策。K05 の捕捉器を使用し全 Q01〜Q16 と [work.md の「段階移行と切戻し」](work.md)を検証する。`cargo test --locked -p sousarc-log-checks --test e2e` と `cargo test --locked --workspace`、隔離 Postgres の保留試験、両 DB の保守 E2E を含める。発見した不具合のコードは各所有者に戻す。
 - 親に条件別の検査表、差分、負荷測定、未対応の構成と切戻し試験結果を渡す。旧出力が残る構成では配布を許可しない。先行する文書を実装完了と扱わない。
+
+<a id="k16"></a>
 
 ### K16　独立レビュー
 
@@ -138,6 +172,7 @@ base = git("rev-parse", "--verify", "HEAD^{commit}")
 require(re.fullmatch("[0-9a-f]{40}", base), "invalid base")
 path = "doc/research/server-logging/spec/work.md"
 body = git("show", f"{base}:{path}")
+body = re.sub(r'(?m)^<a id="k\d\d"></a>\n\n', "", body)
 common = body.split("## 共通指示\n", 1)[1].split("\n## 担当別指示", 1)[0]
 sections = re.split(r"(?m)^### (?=K\d\d　)", body.split("\n## 段階移行", 1)[0])
 by_id = {s[:3]: s for s in sections[1:]}
