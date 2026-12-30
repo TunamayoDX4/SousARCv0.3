@@ -114,6 +114,22 @@ fn labels_and_diagnostics_agree_with_published_tables() {
     operations,
     Operation::ALL.iter().map(|n| n.as_str()).collect()
   );
+  let resource = schema["allOf"]
+    .as_array()
+    .unwrap()
+    .iter()
+    .find(|rule| {
+      rule["if"]["properties"]["event"]["enum"]
+        == json!(["resource.operation"])
+    })
+    .unwrap();
+  let allowed =
+    resource["then"]["properties"]["operation"]["enum"]
+      .as_array()
+      .unwrap();
+  for op in Operation::ALL {
+    assert_eq!(op.is_resource(), allowed.contains(&json!(op)));
+  }
   assert_eq!(Code::ALL.len(), 73);
   for c in Code::ALL {
     assert!(DICTIONARY.contains(&format!(

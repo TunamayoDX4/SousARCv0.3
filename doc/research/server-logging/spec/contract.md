@@ -46,7 +46,7 @@
 | --- | --- | --- |
 | application | `service.start`、`service.stop`、`component.ready`、`job.run`、`log.health` | 起動・停止の段階、機能の準備結果、回収・再配送などの処理結果、出力障害や欠落件数 |
 | application | `http.response`、`http.body`、`client.tls` | 後述の秘匿対象を除く。応答生成には method、route、status、duration_ms。本文転送終了・中断は別結果。公開 TLS は Content のみ |
-| application | `resource.operation` | 許可した operation と outcome 必須。文書・画像の確定、閲覧やハンドル操作など。本人や資源の識別子は残さない |
+| application | `resource.operation` | 許可した operation と outcome 必須。文書・画像の確定、閲覧やハンドル操作、認証設定・セッション・OAuth 公開情報の照会など。本人や資源の識別子は残さない |
 | db | `db.open`、`db.pool`、`db.operation`、`db.close` | driver 必須。操作には operation、所要時間。作成・更新・削除を伴う確定は INFO、通常の個別読取は DEBUG。比較不一致・期限到達で `false` のときは `outcome=denied`、`DB_NOT_APPLIED` とし、業務成功や DB 障害と扱わない |
 | conn_content / conn_authority | `connection.tls`、`connection.close`、`upstream.request`、`upstream.body` | 秘匿対象の要求・本文は発行しない。接続を確認した段階だけを記録。上流要求と本文の結果は Content 側。相手の HTTP エラーは受信成功と状態コードを記録 |
 | user_important_ops | `account.operation` | operation と outcome が必要。Authority は登録確定・表示名更新、Content は対応する経路の中継結果。ID 変更と削除は対象機能追加時 |

@@ -2308,6 +2308,57 @@ mod audited {
   use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[tokio::test]
+  async fn auth_reads_are_not_component_startup_events() {
+    use sousarc_logging::{Event, Level};
+
+    let fixture = AuditFixture::new(
+      Arc::new(MemoryStore::default()),
+      config_without_smtp(),
+    )
+    .await;
+    let client = Client {
+      app: fixture.auth.router(),
+      pre: None,
+      session: None,
+    };
+    client.call("/options", None).await.expect(200);
+    client.call("/me", None).await.expect(401);
+    for (op, status) in [
+      (Operation::AuthMe, StatusCode::SERVICE_UNAVAILABLE),
+      (
+        Operation::OauthDiscovery,
+        StatusCode::TOO_MANY_REQUESTS,
+      ),
+    ] {
+      let result = fixture
+        .auth
+        .access(op, async |_| Err::<(), _>(status))
+        .await;
+      assert_eq!(result, Err(status));
+    }
+    let rows = fixture.rows().await;
+    let options = operation(&rows, Operation::AuthOptions);
+    let session = operation(&rows, Operation::AuthMe);
+    let discovery = operation(&rows, Operation::OauthDiscovery);
+    assert_eq!(options.len(), 1);
+    assert_eq!(session.len(), 2);
+    assert_eq!(discovery.len(), 1);
+    for row in options.iter().chain(&session).chain(&discovery)
+    {
+      assert_eq!(row.event, Event::ResourceOperation);
+      assert!(row.actor_hash.is_none() && row.key_id.is_none());
+    }
+    assert_eq!(options[0].level, Level::Debug);
+    assert_eq!(options[0].outcome, Some(Outcome::Success));
+    assert_eq!(session[0].level, Level::Debug);
+    assert_eq!(session[0].code, Some(Code::AuthDenied));
+    assert_eq!(session[1].level, Level::Error);
+    assert_eq!(session[1].code, Some(Code::AuthUnavailable));
+    assert_eq!(discovery[0].level, Level::Warn);
+    assert_eq!(discovery[0].code, Some(Code::RateLimited));
+  }
+
+  #[tokio::test]
   async fn registration_login_reauth_and_verified_recovery_share_the_account_only()
    {
     let mut harness = Harness::start().await;

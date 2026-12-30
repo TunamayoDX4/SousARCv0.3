@@ -36,6 +36,8 @@ async fn prepare(
 
 ## 確定と失敗
 
+認証設定の取得・セッション確認・OAuth の公開情報取得は `application.log` の `resource.operation` に分類する。成功とセッション確認時の未ログイン判定は DEBUG にし、通常の 401 は HTTP 境界で観測する。レート制限は WARN、サービス障害は ERROR を維持する。`component.ready` は起動時の準備状況に使う。
+
 [observation.rs](src/observation.rs) は抽出前の操作分類、確定済みの判定、取り消し時の観測を管理する。公開応答は既存の形式を維持する。権限発行は業務バッチと監査予約が同時に確定した場合だけ成功する。監査側だけの競合は `AuditHandle` 内で再試行し、既存の業務比較条件と排他的な Unix 秒の期限を維持する。
 
 | 確定点 | 監査と応答 |

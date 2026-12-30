@@ -448,7 +448,10 @@ impl Operation {
   pub const fn is_resource(self) -> bool {
     matches!(
       self,
-      Self::ExternalCleanup
+      Self::AuthOptions
+        | Self::AuthMe
+        | Self::OauthDiscovery
+        | Self::ExternalCleanup
         | Self::DocumentRead
         | Self::DocumentWrite
         | Self::DocumentTransfer

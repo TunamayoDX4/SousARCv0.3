@@ -206,10 +206,17 @@ impl Call {
       } else if op.is_security() {
         Event::SecurityOperation
       } else {
-        Event::ComponentReady
+        // Public settings, session checks and OAuth metadata are reads,
+        // including when invoked outside the authentication router.
+        Event::ResourceOperation
       };
-      let level = if event == Event::ComponentReady
-        && decision.outcome == Outcome::Success
+      // A signed-out browser routinely checks its session. The HTTP
+      // boundary already records the 401. Keep the detailed decision
+      // opt-in, without hiding a rate limit or a failed store read.
+      let level = if event == Event::ResourceOperation
+        && (decision.outcome == Outcome::Success
+          || (op == Operation::AuthMe
+            && decision.code == Some(Code::AuthDenied)))
       {
         Level::Debug
       } else {

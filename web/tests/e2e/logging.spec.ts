@@ -97,13 +97,16 @@ async function exercise(page: Page, base: string, id: string, trace: string, par
         return res.ok ? res.headers.get('x-request-id') : null
       }))
       const logout = await request('logout', {})
+      const signedOut = await request('me')
+      await signedOut.arrayBuffer()
       const recoveries = []
       for (const user of [id, 'missing-' + id]) {
         const recovery = await request('recovery/start', { id: user, method: 'code' })
         recoveries.push(recovery.ok && !recovery.headers.has('x-request-id'))
       }
       return {
-        key, receipts, recoveries, ok: me.ok && profile.ok && logout.ok,
+        key, receipts, recoveries, ok: me.ok && profile.ok && logout.ok && signedOut.status === 401,
+        signedOut: signedOut.headers.get('x-request-id'),
         trace: profile.headers.get('x-request-id'),
         internal: profile.headers.has('x-sousarc-trace-id') || profile.headers.has('x-sousarc-parent-span-id'),
       }
@@ -124,13 +127,19 @@ for (const logInspection of ['defaults', 'trace'] as const) {
       const result = await exercise(page, harness.base, id, foreign, parent)
       check(result.ok && cookies.length && typeof result.key === 'string', 'operation')
       check(!result.internal && result.recoveries.every(Boolean), 'headers')
-      const traces = [result.trace, ...result.receipts]
+      const traces = [result.trace, result.signedOut, ...result.receipts]
       check(traces.every(v => v && v !== foreign && /^[a-f0-9]{32}$/.test(v)) && new Set(traces).size === traces.length, 'receipts')
       const logs = await harness.stopForLogInspection()
       const secrets = [id, foreign, parent, ...cookies, result.key, result.key.replaceAll('-', '')]
       const authority = await readRole(logs, 'authority', secrets)
       const content = await readRole(logs, 'content', secrets)
+      const authReads = authority.filter(r =>
+        r.operation === 'auth.options' || r.operation === 'auth.me' || r.operation === 'oauth.discovery')
+      check(authReads.every(r => r.event === 'resource.operation'), 'read.kind')
+      const afterLogout = authority.filter(r => r.trace_id === result.signedOut)
+      check(afterLogout.filter(r => r.event === 'http.response' && r.status === 401).length === 1, 'read.signed_out')
       if (logInspection === 'defaults') {
+        check(!authReads.some(r => r.outcome === 'success' || r.code === 'AUTH_DENIED'), 'read.noise')
         for (const rows of [authority, content]) {
           check(rows.every(r => r.level !== 'DEBUG' && r.level !== 'TRACE'), 'default.level')
           // A slow database or a genuinely new TLS connection may still be observable.
@@ -138,6 +147,12 @@ for (const logInspection of ['defaults', 'trace'] as const) {
           check(!reads.some(r => r.level === 'INFO' && r.event !== 'connection.tls'), 'default.noise')
         }
       } else {
+        const denied = afterLogout.filter(r => r.operation === 'auth.me')
+        check(denied.length === 1 && denied[0].level === 'DEBUG' && denied[0].code === 'AUTH_DENIED', 'read.detail')
+        for (const id of result.receipts) {
+          const checks = authReads.filter(r => r.trace_id === id && r.operation === 'auth.me')
+          check(checks.length === 1 && checks[0].level === 'DEBUG' && checks[0].outcome === 'success', 'read.success')
+        }
         for (const trace of traces) {
           const local = content.filter(r => r.trace_id === trace)
           const remote = authority.filter(r => r.trace_id === trace)

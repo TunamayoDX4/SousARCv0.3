@@ -195,6 +195,7 @@
         "properties": {
           "operation": {
             "enum": [
+              "auth.options","auth.me","oauth.discovery",
               "external.cleanup","document.read","document.write","document.transfer","document.export","document.import",
               "document.search","mcp.call","external.request","document.preview","search.snapshot","search.authorize",
               "image.fetch","external.json","external.image","library.change","document.move","document.replay",
