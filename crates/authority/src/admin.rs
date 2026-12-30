@@ -3,17 +3,12 @@
 use super::{Command, Failure};
 use sousarc_config::AuthorityFile;
 use sousarc_layout::Layout;
-use sousarc_logging::{Code, LogContext, writer::Writer};
+use sousarc_logging::{LogContext, writer::Writer};
 
 #[cfg(target_os = "linux")]
 mod local;
 #[cfg(target_os = "linux")]
-pub(crate) use local::{owner, run};
-
-#[cfg(not(target_os = "linux"))]
-pub(crate) fn owner(_: &Layout) -> Result<String, Code> {
-  Err(Code::AuthDenied)
-}
+pub(crate) use local::run;
 
 #[cfg(not(target_os = "linux"))]
 pub(crate) async fn run(
@@ -23,5 +18,5 @@ pub(crate) async fn run(
   _: &LogContext,
   _: &Writer,
 ) -> Result<(), Failure> {
-  Err(Code::AuditLookupDenied.into())
+  Err(sousarc_logging::Code::AuditLookupDenied.into())
 }

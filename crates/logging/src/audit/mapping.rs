@@ -24,6 +24,44 @@ fn valid_id(login: &str) -> bool {
     })
 }
 
+/// 保守対象をプロセス引数から分離する。表示・診断用の型には変換しない。
+pub struct MaintenanceOwner(Zeroizing<String>);
+
+impl MaintenanceOwner {
+  #[cfg(any(target_os = "linux", target_os = "macos"))]
+  pub fn read(data: &Path) -> Result<Self> {
+    use crate::writer::fs::Directory;
+    const DENIED: Code = Code::AuditLookupDenied;
+    let dir = Directory::open(data)
+      .and_then(|dir| dir.existing("log-admin"))
+      .map_err(|_| DENIED)?;
+    let entry =
+      dir.entry("owner").map_err(|_| DENIED)?.ok_or(DENIED)?;
+    let bytes = Zeroizing::new(
+      dir.read_bytes("owner", 33).map_err(|_| DENIED)?,
+    );
+    dir
+      .verify("owner", entry.id, entry.len)
+      .map_err(|_| DENIED)?;
+    let value =
+      std::str::from_utf8(&bytes).map_err(|_| DENIED)?;
+    let id = value.strip_suffix('\n').unwrap_or(value);
+    if entry.len != bytes.len() as u64 || !valid_id(id) {
+      return Err(DENIED);
+    }
+    Ok(Self(Zeroizing::new(id.to_owned())))
+  }
+
+  #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+  pub fn read(_: &Path) -> Result<Self> {
+    Err(Code::AuthDenied)
+  }
+
+  pub fn as_str(&self) -> &str {
+    &self.0
+  }
+}
+
 struct Binding {
   user: VerifiedUser,
   login: Zeroizing<String>,

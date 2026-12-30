@@ -1,5 +1,5 @@
 use super::{
-  Failure, WRITER_BUDGET, admin,
+  Failure, WRITER_BUDGET,
   cli::{Command, Notice},
   config::PreparedConfig,
   notify,
@@ -8,7 +8,7 @@ use sousarc_config::AuthorityFile;
 use sousarc_layout::Layout;
 use sousarc_logging::{
   Code, Event, Level, LogContext, Operation, Outcome, Stage,
-  storage::DbFailure, writer::Writer,
+  audit::MaintenanceOwner, storage::DbFailure, writer::Writer,
 };
 use sousarc_store::SharedStore;
 use std::time::Instant;
@@ -153,11 +153,15 @@ async fn apply(
     Command::Reindex { owner, .. } => (owner, None),
     _ => unreachable!(),
   };
-  let owner = match owner {
+  let protected;
+  let owner = match owner.as_deref() {
     Some(value) => value,
-    None => admin::owner(layout)?,
+    None => {
+      protected = MaintenanceOwner::read(&layout.data())?;
+      protected.as_str()
+    }
   };
-  let lookup = sousarc_auth::lookup_user(store, &owner);
+  let lookup = sousarc_auth::lookup_user(store, owner);
   let user = match ctx {
     Some(ctx) => ctx.clone().quiet_db().scope(lookup).await,
     None => lookup.await,

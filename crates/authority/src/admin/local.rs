@@ -10,7 +10,7 @@ use nix::{
 };
 use serde::{Deserialize, Serialize};
 use sousarc_logging::{
-  Operation, Reason, Record, Timestamp,
+  Code, Operation, Reason, Record, Timestamp,
   audit::{
     Approval, AuditHandle, Authorizer, Identity,
     LocalDisclosure, Lookup, Purpose, Subject, VerifiedUser,
@@ -117,13 +117,6 @@ fn workspace(layout: &Layout) -> Result<File, Code> {
   );
   private(&dir)?;
   Ok(dir)
-}
-
-pub(crate) fn owner(layout: &Layout) -> Result<String, Code> {
-  let dir = workspace(layout)?;
-  let bytes = input(&dir, "owner", geteuid().as_raw(), 0o600)?;
-  let id = std::str::from_utf8(&bytes).map_err(|_| DENIED)?;
-  Ok(id.strip_suffix('\n').unwrap_or(id).to_owned())
 }
 
 #[derive(Deserialize, PartialEq)]

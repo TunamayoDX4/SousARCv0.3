@@ -25,7 +25,7 @@ pub use lookup::{
   Approval, Archive, Authorizer, Lookup, LookupResult, Purpose,
   Subject, Visit,
 };
-pub use mapping::Identity;
+pub use mapping::{Identity, MaintenanceOwner};
 
 use crate::*;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};

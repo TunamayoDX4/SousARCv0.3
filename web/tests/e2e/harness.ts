@@ -101,6 +101,7 @@ export async function prepareHarnessRoot(
   }
   await mkdir(join(root, dataDir('authority'), 'images'), { mode: 0o700 })
   await mkdir(join(root, dataDir('authority'), 'log-keys'), { mode: 0o700 })
+  await mkdir(join(root, dataDir('authority'), 'log-admin'), { mode: 0o700 })
   await mkdir(join(root, share, 'dictionaries'))
   return {
     authorityDictionary: await dictionarySetting(root, 'authority', dictionaries.authority),
@@ -474,11 +475,13 @@ mail_from="sousarc@localhost.test"
     async function updateDocuments(command: 'seed-sprites' | 'reindex', user: string) {
       if (backend === 'fjall') await stop(auth)
       try {
-        childOutput('maintenance',
-          authorityBin,
-          [command, '--owner', user, '--sousarc-root-dir', dir],
-          { env },
-        )
+        const owner = join(dir, dataDir('authority'), 'log-admin/owner')
+        await writeFile(owner, user, { mode: 0o600, flag: 'wx' })
+        try {
+          childOutput('maintenance', authorityBin, [command, '--owner-file', '--sousarc-root-dir', dir], { env })
+        } finally {
+          await rm(owner)
+        }
       } finally {
         if (backend === 'fjall') {
           auth = startAuthority()
