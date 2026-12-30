@@ -72,9 +72,13 @@ pub async fn serve_view(
 #[cfg(target_os = "linux")]
 use sousarc_log_reader::{Grant, Permission};
 #[cfg(target_os = "linux")]
-use std::sync::{
-  Arc,
-  atomic::{AtomicBool, Ordering},
+use std::{
+  cell::Cell,
+  sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+  },
+  time::{Duration, Instant},
 };
 
 #[cfg(target_os = "linux")]
@@ -93,15 +97,15 @@ struct Session {
   permit: Permission,
   grant: Grant,
   stop: Arc<AtomicBool>,
+  started: Cell<Instant>,
+  published_until: Cell<Option<crate::Timestamp>>,
 }
 
 #[cfg(target_os = "linux")]
 impl Session {
   fn current(&self) -> Option<Grant> {
-    if self.stop.load(Ordering::Acquire) {
-      return None;
-    }
-    self.permit.current()
+    self.check().ok()?;
+    Some(self.grant.clone())
   }
 
   fn check(&self) -> Result<(), Code> {
@@ -110,7 +114,46 @@ impl Session {
     {
       return Err(Code::AuditLookupDenied);
     }
+    // Bound the entire refresh, including retries, extraction and
+    // staging. Keep checking the OLD publication during that work.
+    if self.started.get().elapsed() >= Duration::from_secs(3600)
+    {
+      return Err(Code::LogCapacity);
+    }
+    if self.published_until.get().is_some_and(|until| {
+      !crate::Timestamp::now().is_ok_and(|now| now < until)
+    }) {
+      return Err(Code::LogRotation);
+    }
     Ok(())
+  }
+
+  fn begin(&self, output: &mut view::View) -> Result<(), Code> {
+    self.started.set(Instant::now());
+    if let Some(until) = self.published_until.get()
+      && crate::Timestamp::now()
+        .map_err(|_| Code::LogRotation)?
+        >= until
+    {
+      // An idle poll reached a retention boundary. Withdraw first,
+      // then recompute the surviving rows with a fresh cutoff.
+      output.withdraw()?;
+      self.published_until.set(None);
+    }
+    self.check()
+  }
+
+  fn delay(&self) -> Result<Duration, Code> {
+    let now =
+      crate::Timestamp::now().map_err(|_| Code::LogRotation)?;
+    let until = self
+      .published_until
+      .get()
+      .unwrap_or(self.grant.expires())
+      .min(self.grant.expires());
+    let remaining =
+      (until.millis() - now.millis()).clamp(0, 200);
+    Ok(Duration::from_millis(remaining as u64))
   }
 }
 
@@ -135,19 +178,28 @@ fn run(
     permit,
     grant,
     stop,
+    started: Cell::new(Instant::now()),
+    published_until: Cell::new(None),
   };
   let mut source =
     source::Source::open(service, settings, log, data, view)?;
   let mut output = view::View::open(&session, service)?;
   let mut integrity_reported = false;
   let result = loop {
-    if let Err(code) = session.check().and_then(|_| {
+    let next = session.begin(&mut output).and_then(|_| {
       output.check()?;
       if let Some(export) = source.refresh(&session)? {
         let conflict = !export.integrity.conflicts.is_empty();
+        let expires = source.expires();
+        // Until the exchange, protect both the previous output and
+        // the rows being staged, even if the new deadline is later.
+        let old =
+          session.published_until.get().unwrap_or(expires);
+        session.published_until.set(Some(old.min(expires)));
         output.publish(&session, export, || {
           source.verify(&session)
         })?;
+        session.published_until.set(Some(expires));
         if conflict && !integrity_reported {
           crate::diagnose(
             crate::LogWrapperDiagnostic::new(
@@ -158,11 +210,13 @@ fn run(
         }
         integrity_reported = conflict;
       }
-      Ok(())
-    }) {
-      break Err(code);
+      session.check()?;
+      session.delay()
+    });
+    match next {
+      Ok(delay) => std::thread::sleep(delay),
+      Err(code) => break Err(code),
     }
-    std::thread::sleep(std::time::Duration::from_millis(200));
   };
   output.close()?;
   if session.stop.load(Ordering::Acquire) {

@@ -1,7 +1,7 @@
 //! Read-only snapshots of the writer's catalog and its pinned files.
 use super::Session;
 use crate::{
-  Code, LogEventId, LoggingSettings, Service, Timestamp,
+  Code, LoggingSettings, Service, Timestamp,
   writer::{
     Destination, Failure,
     fs::{Directory, Identity},
@@ -23,10 +23,13 @@ use std::{
 mod rows;
 #[cfg(test)]
 mod tests;
-use rows::{Block, Budget};
+use rows::{Block, Candidates, Index};
 
 type Result<T> = std::result::Result<T, Code>;
-const MAX_SEGMENTS: usize = 16_384;
+// The writer's 64 MiB catalog cannot encode this many
+// segments (each entry exceeds 128 bytes). Also bound a
+// directory full of untracked names.
+const MAX_SEGMENTS: usize = 1 << 19;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct Stamp {
@@ -84,9 +87,11 @@ pub(super) struct Source {
   state_dir: Directory,
   catalog: Option<Catalog>,
   blocks: BTreeMap<u64, Block>,
-  candidates: BTreeSet<LogEventId>,
+  index: Option<Index>,
+  candidates: Option<Candidates>,
   now: Timestamp,
   refresh_at: Option<Timestamp>,
+  expires: Timestamp,
 }
 
 impl Source {
@@ -119,6 +124,8 @@ impl Source {
     {
       return Err(Code::LogInvalid);
     }
+    let now =
+      Timestamp::now().map_err(|_| Code::LogRotation)?;
     Ok(Self {
       service,
       settings,
@@ -128,9 +135,11 @@ impl Source {
       state_dir,
       catalog: None,
       blocks: BTreeMap::new(),
-      candidates: BTreeSet::new(),
-      now: Timestamp::now().map_err(|_| Code::LogRotation)?,
+      index: Some(Index::default()),
+      candidates: Some(Candidates::default()),
+      now,
       refresh_at: None,
+      expires: now,
     })
   }
 
@@ -207,15 +216,15 @@ impl Source {
     )
     .map_err(|_| Code::LogIo)?;
     let mut names = BTreeSet::new();
-    for item in dir.iter() {
+    for (i, item) in dir.iter().enumerate() {
       session.check()?;
+      if i >= MAX_SEGMENTS {
+        return Err(Code::LogCapacity);
+      }
       let item = item.map_err(|_| Code::LogIo)?;
       if let Ok(name) = item.file_name().to_str()
         && recognize(self.service, name).is_some()
       {
-        if names.len() >= MAX_SEGMENTS {
-          return Err(Code::LogCapacity);
-        }
         names.insert(name.to_owned());
       }
     }
@@ -227,8 +236,24 @@ impl Source {
       &self.catalog.as_ref().ok_or(Code::AuditIntegrity)?.state;
     let mut names = self.names(session)?;
     let mut live = BTreeSet::new();
-    let mut budget = Budget::default();
-    let mut changed = false;
+    let limit = (u64::from(self.settings.operational_cap_mib)
+      + u64::from(self.settings.audit_cap_mib))
+      << 20;
+    // The catalog lengths are lower bounds. Skip even the
+    // temporary index when the history is already known to be large.
+    if self.index.is_some() {
+      let mut lower = 0_u64;
+      for segment in &state.entries {
+        if !segment.removing && self.now < segment.expires {
+          lower = lower.saturating_add(segment.length);
+        }
+      }
+      if lower > sousarc_log_reader::MAX_BYTES {
+        self.index = None;
+      }
+    }
+    let mut bytes = 0_u64;
+    let mut changed = self.candidates.is_none();
     for segment in &state.entries {
       session.check()?;
       let mut name = segment.name();
@@ -264,6 +289,15 @@ impl Source {
       if segment.removing || self.now >= segment.expires {
         continue;
       }
+      bytes = bytes
+        .checked_add(stamp.len)
+        .ok_or(Code::LogCapacity)?;
+      if bytes > limit {
+        return Err(Code::LogCapacity);
+      }
+      if bytes > sousarc_log_reader::MAX_BYTES {
+        self.index = None;
+      }
       let target = Target {
         source: match self.service {
           Service::Authority => 1,
@@ -291,19 +325,39 @@ impl Source {
         .blocks
         .entry(segment.generation)
         .or_insert_with(|| Block::new(target));
-      let previous =
-        block.update(session, &mut budget, input)?;
-      changed |=
-        block.affects(previous, session, &self.candidates);
+      let retention_changed =
+        block.update(session, input, |row, line| {
+          if let Some(selected) = &mut self.candidates {
+            changed |= selected
+              .consider(session, self.now, target, &row)?;
+          }
+          Index::add(
+            &mut self.index,
+            segment.generation,
+            row,
+            line,
+          );
+          Ok(())
+        })?;
+      if retention_changed {
+        // Cached per-row expiry and eligibility both depend on days.
+        self.index = None;
+        self.candidates = None;
+        changed = true;
+      }
     }
     if !names.is_empty() {
       return Err(Code::LogRotation);
     }
-    self.blocks.retain(|generation, block| {
+    self.blocks.retain(|generation, _| {
       if live.contains(generation) {
         return true;
       }
-      changed |= block.affects(0, session, &self.candidates);
+      if let Some(index) = &mut self.index {
+        index.remove(*generation);
+      }
+      self.candidates = None;
+      changed = true;
       false
     });
     Ok(changed)
@@ -314,9 +368,8 @@ impl Source {
     session: &Session,
   ) -> Result<Option<Export>> {
     self.check_paths()?;
-    let mut changed = false;
-    // A writer may finish a rotation while we are opening the files.
-    // Retry only for a changed checkpoint or a moving active end.
+    // A rotation can finish during either pass. Retry the whole
+    // operation only when the catalog checkpoint changed.
     for _ in 0..3 {
       session.check()?;
       let stamp = self.checkpoint()?;
@@ -326,42 +379,80 @@ impl Source {
         return Err(Code::LogRotation);
       }
       self.now = now;
-      changed |= self.refresh_at.is_some_and(|at| now >= at);
-      let result =
+      if self.refresh_at.is_some_and(|at| now >= at) {
+        self.candidates = None;
+      }
+      let scanned =
         self.load(stamp).and_then(|_| self.scan(session));
-      if self.checkpoint()? != stamp {
-        changed = true;
-        continue;
+      if scanned.is_err() {
+        // A failed attempt may have indexed a partial suffix.
+        self.index = None;
       }
-      changed |= result?;
-      if !changed && self.refresh_at.is_some() {
-        return Ok(None);
+      let result = scanned
+        .and_then(|changed| self.prepare(session, changed));
+      session.check()?;
+      if self.checkpoint()? == stamp {
+        return result;
       }
-      let (export, until) = rows::export(
+      self.candidates = None;
+    }
+    Err(Code::LogRotation)
+  }
+
+  fn prepare(
+    &mut self,
+    session: &Session,
+    changed: bool,
+  ) -> Result<Option<Export>> {
+    if self.candidates.is_none() {
+      self.candidates = Some(rows::candidates(
         session,
         &self.log,
         &self.blocks,
-        now,
-        &mut self.candidates,
+        self.index.as_ref(),
+        self.now,
+      )?);
+    }
+    let selected =
+      self.candidates.as_ref().ok_or(Code::AuditIntegrity)?;
+    if changed || self.refresh_at.is_none() {
+      let (export, expires) = rows::export(
+        session,
+        &self.log,
+        &self.blocks,
+        self.index.as_ref(),
+        self.now,
+        selected,
       )?;
       let state = &self
         .catalog
         .as_ref()
         .ok_or(Code::AuditIntegrity)?
         .state;
+      self.expires = state
+        .entries
+        .iter()
+        .filter(|s| !s.removing && s.expires > self.now)
+        .map(|s| s.expires)
+        .fold(expires, Timestamp::min);
       self.refresh_at = Some(
-        state
-          .entries
-          .iter()
-          .filter(|s| !s.removing && s.expires > now)
-          .map(|s| s.expires)
-          .min()
-          .unwrap_or(until)
-          .min(until),
+        selected
+          .future
+          .unwrap_or(self.expires)
+          .min(self.expires),
       );
       return Ok(Some(export));
     }
-    Err(Code::LogRotation)
+    // A newly appended future row can advance the next refresh
+    // even if the current publication is unchanged.
+    if let Some(at) = selected.future {
+      self.refresh_at = self.refresh_at.map(|old| old.min(at));
+    }
+    Ok(None)
+  }
+
+  pub fn expires(&self) -> Timestamp {
+    self.expires
   }
 
   fn check_snapshot(&self) -> Result<()> {

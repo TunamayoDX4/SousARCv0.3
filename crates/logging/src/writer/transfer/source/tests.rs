@@ -1,3 +1,4 @@
+use super::super::view::View;
 use super::*;
 use crate::{
   Category, Event, Level, Operation, Outcome, writer::Writer,
@@ -71,6 +72,8 @@ fn fixture() -> (tempfile::TempDir, Session, Source, Writer) {
     grant: permit.current().unwrap(),
     permit,
     stop: Arc::default(),
+    started: std::time::Instant::now().into(),
+    published_until: None.into(),
   };
   let settings = LoggingSettings::for_service(SERVICE);
   let writer =
@@ -84,7 +87,16 @@ fn fixture() -> (tempfile::TempDir, Session, Source, Writer) {
 #[tokio::test]
 async fn reread_and_publish_reject_a_rewritten_growing_prefix()
 {
+  for streaming in [false, true] {
+    check_rewritten_prefix(streaming).await;
+  }
+}
+
+async fn check_rewritten_prefix(streaming: bool) {
   let (_root, session, mut source, writer) = fixture();
+  if streaming {
+    source.index = None;
+  }
   writer
     .logger()
     .root()
@@ -110,8 +122,9 @@ async fn reread_and_publish_reject_a_rewritten_growing_prefix()
       &session,
       &source.log,
       &source.blocks,
+      source.index.as_ref(),
       source.now,
-      &mut source.candidates,
+      source.candidates.as_ref().unwrap(),
     ),
     Err(Code::LogRotation)
   ));
@@ -119,71 +132,121 @@ async fn reread_and_publish_reject_a_rewritten_growing_prefix()
 }
 
 #[tokio::test]
+async fn old_publication_deadline_interrupts_a_streaming_replacement()
+ {
+  let (root, session, mut source, writer) = fixture();
+  source.index = None;
+  writer
+    .logger()
+    .root()
+    .unwrap()
+    .event(Event::JobRun, Level::Info)
+    .operation(Operation::HookDelivery)
+    .outcome(Outcome::Success)
+    .observe()
+    .await
+    .unwrap();
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let mut output = View::open(&session, SERVICE).unwrap();
+  let first = source.refresh(&session).unwrap().unwrap();
+  output
+    .publish(&session, first, || source.verify(&session))
+    .unwrap();
+  let path = root.path().join("view/var/log/sousarc");
+  let published = path.join("content/application.log");
+  assert!(published.exists());
+  session.published_until.set(Some(source.expires()));
+
+  // Simulate the old cutoff reaching equality during the last
+  // verification. The new snapshot itself is still valid.
+  source.candidates = None;
+  let replacement = source.refresh(&session).unwrap().unwrap();
+  let result = output.publish(&session, replacement, || {
+    session
+      .published_until
+      .set(Some(Timestamp::now().unwrap()));
+    source.verify(&session)
+  });
+  assert_eq!(result, Err(Code::LogRotation));
+  assert!(!path.join(".content").exists());
+  output.close().unwrap();
+  assert!(!published.exists());
+}
+
+#[tokio::test]
 async fn follows_closed_fixed_and_consecutive_generations_in_order()
  {
-  let (_root, session, mut source, writer) = fixture();
-  let ctx = writer.logger().root().unwrap();
-  let mut lines = Vec::new();
-  for _ in 0..4 {
-    let event = ctx
-      .event(Event::JobRun, Level::Info)
-      .operation(Operation::HookDelivery)
-      .outcome(Outcome::Success);
-    let record = event.build().unwrap();
-    lines.push(record.to_line().unwrap());
-  }
-  writer.shutdown(Duration::from_secs(5)).await.unwrap();
-  let path = source.log_path.join(DEST.file_name());
-  let catalog = source.state_path.join(catalog::STATE);
-  fs::write(&path, &lines[0]).unwrap();
-  source.refresh(&session).unwrap().unwrap();
-  rotate(&source, true);
-  assert!(source.refresh(&session).unwrap().is_none());
-  let state = &source.catalog.as_ref().unwrap().state;
-  let closed =
-    state.entries.iter().find(|s| s.dest == DEST).unwrap();
-  source
-    .log
-    .rename(DEST.file_name(), &closed.name())
-    .unwrap();
-  source.log.create(DEST.file_name()).unwrap();
-  let mut state = State::load(
-    &source.state_dir,
-    source.log.id().unwrap(),
-    SERVICE,
-    source.now,
-  )
-  .unwrap();
-  let id =
-    source.log.entry(DEST.file_name()).unwrap().unwrap().id;
-  state
-    .add(
-      DEST,
-      id,
-      state.high,
-      source.settings.application_days,
-      0,
+  // Exercise the same branch as a history that has discarded
+  // its row index, with only four synthetic records.
+  for streaming in [false, true] {
+    let (_root, session, mut source, writer) = fixture();
+    if streaming {
+      source.index = None;
+    }
+    let ctx = writer.logger().root().unwrap();
+    let mut lines = Vec::new();
+    for _ in 0..4 {
+      let event = ctx
+        .event(Event::JobRun, Level::Info)
+        .operation(Operation::HookDelivery)
+        .outcome(Outcome::Success);
+      let record = event.build().unwrap();
+      lines.push(record.to_line().unwrap());
+    }
+    writer.shutdown(Duration::from_secs(5)).await.unwrap();
+    let path = source.log_path.join(DEST.file_name());
+    let catalog = source.state_path.join(catalog::STATE);
+    fs::write(&path, &lines[0]).unwrap();
+    source.refresh(&session).unwrap().unwrap();
+    rotate(&source, true);
+    assert!(source.refresh(&session).unwrap().is_none());
+    let state = &source.catalog.as_ref().unwrap().state;
+    let closed =
+      state.entries.iter().find(|s| s.dest == DEST).unwrap();
+    source
+      .log
+      .rename(DEST.file_name(), &closed.name())
+      .unwrap();
+    source.log.create(DEST.file_name()).unwrap();
+    let mut state = State::load(
+      &source.state_dir,
+      source.log.id().unwrap(),
+      SERVICE,
+      source.now,
     )
     .unwrap();
-  state.save(&source.state_dir).unwrap();
-  fs::write(&path, &lines[1]).unwrap();
-  rotate(&source, false);
-  fs::write(&path, &lines[2]).unwrap();
-  rotate(&source, false);
-  fs::write(&path, &lines[3]).unwrap();
-  let before = fs::read(&catalog).unwrap();
-  let export = source.refresh(&session).unwrap().unwrap();
-  source.verify(&session).unwrap();
-  assert_eq!(export.lines.len(), 4);
-  for (row, original) in export.lines.iter().zip(lines) {
-    assert!(row.line == original);
+    let id =
+      source.log.entry(DEST.file_name()).unwrap().unwrap().id;
+    state
+      .add(
+        DEST,
+        id,
+        state.high,
+        source.settings.application_days,
+        0,
+      )
+      .unwrap();
+    state.save(&source.state_dir).unwrap();
+    fs::write(&path, &lines[1]).unwrap();
+    rotate(&source, false);
+    fs::write(&path, &lines[2]).unwrap();
+    rotate(&source, false);
+    fs::write(&path, &lines[3]).unwrap();
+    let before = fs::read(&catalog).unwrap();
+    let export = source.refresh(&session).unwrap().unwrap();
+    source.verify(&session).unwrap();
+    assert_eq!(export.lines.len(), 4);
+    for (row, original) in export.lines.iter().zip(lines) {
+      assert!(row.line == original);
+    }
+    assert_eq!(fs::read(catalog).unwrap(), before);
+    let first =
+      &source.catalog.as_ref().unwrap().state.entries[0];
+    fs::remove_file(source.log_path.join(first.name()))
+      .unwrap();
+    assert!(matches!(
+      source.refresh(&session),
+      Err(Code::LogRotation)
+    ));
   }
-  assert_eq!(fs::read(catalog).unwrap(), before);
-  let first =
-    &source.catalog.as_ref().unwrap().state.entries[0];
-  fs::remove_file(source.log_path.join(first.name())).unwrap();
-  assert!(matches!(
-    source.refresh(&session),
-    Err(Code::LogRotation)
-  ));
 }

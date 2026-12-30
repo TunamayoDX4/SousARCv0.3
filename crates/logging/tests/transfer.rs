@@ -1,7 +1,7 @@
 #![cfg(all(target_os = "linux", feature = "log-view"))]
 
 use sousarc_log_reader::{
-  MAX_BYTES, MAX_EVENTS, Mode, Permission, Query, Reader, Stop,
+  MAX_EVENTS, Mode, Permission, Query, Reader, Stop,
 };
 use sousarc_logging::{
   writer::{Writer, transfer::serve_view},
@@ -136,7 +136,15 @@ async fn wait_for(
   path: &Path,
   predicate: impl Fn(&[u8]) -> bool,
 ) -> Vec<u8> {
-  timeout(STOP, async {
+  wait_for_with_limit(path, STOP, predicate).await
+}
+
+async fn wait_for_with_limit(
+  path: &Path,
+  limit: Duration,
+  predicate: impl Fn(&[u8]) -> bool,
+) -> Vec<u8> {
+  timeout(limit, async {
     loop {
       if let Ok(bytes) = fs::read(path)
         && predicate(&bytes)
@@ -467,11 +475,32 @@ async fn published_events_resume_beyond_the_reader_window() {
 
 #[tokio::test]
 async fn large_history_is_checked_before_narrow_publication() {
-  let layout = Layout::new(Service::Authority);
+  check_history(64, MAX_LINE, STOP).await;
+}
+
+#[tokio::test]
+#[ignore = "generates 256 MiB plus one generation and decodes over 262,144 lines per pass"]
+async fn long_history_exceeds_both_reader_limits() {
+  check_history(256, 1024, Duration::from_secs(180)).await;
+}
+
+#[tokio::test]
+#[ignore = "generates more than 256 MiB in fewer than 20,000 lines"]
+async fn long_history_exceeds_only_reader_bytes() {
+  check_history(256, MAX_LINE, Duration::from_secs(180)).await;
+}
+
+async fn check_history(
+  segment_mib: u32,
+  width: usize,
+  limit: Duration,
+) {
+  let mut layout = Layout::new(Service::Authority);
+  layout.settings.segment_mib = segment_mib;
   layout.writer().shutdown(STOP).await.unwrap();
   let mut visible = example(11);
   visible.timestamp =
-    Timestamp::from_millis(visible.timestamp.millis() - 1000)
+    Timestamp::from_millis(visible.timestamp.millis() - 2000)
       .unwrap();
   let mut old = visible.clone();
   old.timestamp =
@@ -482,18 +511,23 @@ async fn large_history_is_checked_before_narrow_publication() {
     .append(true)
     .open(layout.log.join(name))
     .unwrap();
-  // Valid, maximum-length records. The first copy is outside
+  // Valid, padded records. The first copy is outside
   // the grant and precedes the candidate that conflicts with it.
-  let mut padded = vec![b' '; MAX_LINE];
+  let mut padded = vec![b' '; width];
+  let mut batch = Vec::new();
   let segment = (layout.settings.segment_mib as usize) << 20;
-  for n in 0..segment / MAX_LINE {
+  for n in 0..segment / width {
     if n != 0 {
       old.log_event_id = format!("{n:032x}").parse().unwrap();
     }
     let line = old.to_line().unwrap();
-    padded[MAX_LINE - line.len()..].copy_from_slice(&line);
-    append_bytes(&mut file, padded.clone());
+    padded[width - line.len()..].copy_from_slice(&line);
+    batch.extend_from_slice(&padded);
+    if batch.len() >= 64 * 1024 {
+      append_bytes(&mut file, std::mem::take(&mut batch));
+    }
   }
+  append_bytes(&mut file, batch);
   assert_eq!(file.metadata().unwrap().len(), segment as u64);
   drop(file);
   // Let the writer close and rename the full segment. Its next
@@ -523,28 +557,101 @@ async fn large_history_is_checked_before_narrow_publication() {
   let mut valid = visible.clone();
   valid.log_event_id =
     "11223344556677881122334455667788".parse().unwrap();
-  for row in [&visible, &hidden, &valid] {
+  let mut another = valid.clone();
+  another.log_event_id =
+    "22334455667788991122334455667788".parse().unwrap();
+  for row in [&visible, &hidden, &valid, &another] {
     append(&layout, row);
   }
   let mut policy = layout.policy(true, &[name]);
   policy["start"] = serde_json::json!(visible.timestamp);
   policy["end"] = serde_json::json!(
-    Timestamp::from_millis(visible.timestamp.millis() + 1)
+    Timestamp::from_millis(visible.timestamp.millis() + 1000)
       .unwrap()
   );
   layout.grant(&policy);
   let mut job = layout.start();
   let path = layout.published().join(name);
-  let expected =
-    valid.clone().without_actor().to_line().unwrap();
-  assert!(published(&path, &mut job).await == expected);
+  let expected = [
+    valid.clone().without_actor().to_line().unwrap(),
+    another.clone().without_actor().to_line().unwrap(),
+  ]
+  .concat();
+  tokio::select! {
+    _ = &mut job => panic!("publisher stopped before publication"),
+    bytes = wait_for_with_limit(&path, limit, |b| !b.is_empty()) => {
+      assert!(bytes == expected);
+    }
+  }
   assert!(!layout.published().join("error.log").exists());
+  let permit = Permission::open(&layout.view).unwrap();
+  let mut reader = Reader::open(
+    move || permit.current(),
+    Query::default(),
+    Mode::Snapshot,
+  )
+  .unwrap();
+  assert_eq!(reader.scan().unwrap().matches, 2);
   // A conflicting copy first seen during follow withdraws the ID.
   valid.actor_hash = Some("0".repeat(64).parse().unwrap());
+  let mut file = OpenOptions::new()
+    .append(true)
+    .open(layout.log.join(name))
+    .unwrap();
+  let mut partial = valid.to_line().unwrap();
+  assert_eq!(partial.pop(), Some(b'\n'));
+  append_bytes(&mut file, partial);
+  sleep(Duration::from_millis(350)).await;
+  assert!(fs::read(&path).unwrap() == expected);
+  append_bytes(&mut file, b"\n".to_vec());
+  // This ID was not a candidate in the first publication. Its
+  // earlier copy lies at the other end of the archived history.
+  old.timestamp = visible.timestamp;
+  append(&layout, &old);
+  let expected = another.without_actor().to_line().unwrap();
+  wait_for_with_limit(&path, limit, |b| b == expected).await;
+  policy["revision"] = serde_json::json!(2);
+  // Trigger another refresh, then replace the grant during follow.
   append(&layout, &valid);
-  wait_for(&path, |b| b.is_empty()).await;
-  layout.revoke(job).await;
-  policy["start"] = serde_json::json!(old.timestamp);
+  sleep(Duration::from_millis(350)).await;
+  layout.grant(&policy);
+  assert_eq!(
+    timeout(STOP, job).await.unwrap().unwrap(),
+    Err(Code::AuditLookupDenied)
+  );
+  assert!(!layout.published().exists());
+  policy["start"] = serde_json::json!(
+    Timestamp::from_millis(visible.timestamp.millis() - 1)
+      .unwrap()
+  );
+  layout.grant(&policy);
+  assert_eq!(layout.rejected().await, Code::LogCapacity);
+  assert!(!layout.view.join("var").exists());
+}
+
+#[tokio::test]
+async fn hidden_copies_are_charged_before_publication() {
+  let layout = Layout::new(Service::Authority);
+  layout.writer().shutdown(STOP).await.unwrap();
+  let row = example(11);
+  let mut hidden = row.clone();
+  hidden.timestamp =
+    Timestamp::from_millis(row.timestamp.millis() - 1).unwrap();
+  let line = hidden.to_line().unwrap();
+  let mut padded = vec![b' '; MAX_LINE];
+  padded[MAX_LINE - line.len()..].copy_from_slice(&line);
+  let mut file = OpenOptions::new()
+    .append(true)
+    .open(layout.log.join(row.file_name()))
+    .unwrap();
+  // The sole eligible row fits. Its earlier copies alone exhaust
+  // the 64 MiB estimate after accounting for every original.
+  for _ in 0..sousarc_log_reader::MAX_MEMORY / (MAX_LINE * 2) {
+    append_bytes(&mut file, padded.clone());
+  }
+  append(&layout, &row);
+  let mut policy = layout.policy(true, &[row.file_name()]);
+  policy["start"] = serde_json::json!(row.timestamp);
   layout.grant(&policy);
   assert_eq!(layout.rejected().await, Code::LogCapacity);
   assert!(!layout.view.join("var").exists());
@@ -593,10 +700,13 @@ async fn rejects_unauthorized_files_untrusted_paths_and_capacity()
     OpenOptions::new().write(true).open(&target).unwrap();
   file.set_len(64 << 20).unwrap();
   assert_eq!(layout.rejected().await, Code::LogInvalid);
-  file.set_len(MAX_BYTES + 1).unwrap();
+  let limit = (u64::from(layout.settings.operational_cap_mib)
+    + u64::from(layout.settings.audit_cap_mib))
+    << 20;
+  file.set_len(limit + 1).unwrap();
   assert_eq!(layout.rejected().await, Code::LogCapacity);
   assert!(!layout.view.join("var").exists());
-  assert_eq!(file.metadata().unwrap().len(), MAX_BYTES + 1);
+  assert_eq!(file.metadata().unwrap().len(), limit + 1);
 }
 
 #[tokio::test]
@@ -633,6 +743,35 @@ async fn never_replaces_existing_or_foreign_files_and_withdraws_on_catalog_loss(
   );
   assert!(!published.exists());
   assert!(!layout.catalog().exists());
+}
+
+#[tokio::test]
+async fn retention_withdraws_expired_rows_and_republishes_survivors()
+ {
+  let layout = Layout::new(Service::Content);
+  layout.writer().shutdown(STOP).await.unwrap();
+  let mut expiring = example(2);
+  let mut remaining = example(9);
+  expiring.refs = None;
+  remaining.refs = None;
+  expiring.timestamp = Timestamp::from_millis(
+    remaining.timestamp.millis()
+      - i64::from(layout.settings.application_days)
+        * 86_400_000
+      + 1500,
+  )
+  .unwrap();
+  append(&layout, &expiring);
+  append(&layout, &remaining);
+  layout.grant(&layout.policy(false, &["application.log"]));
+  let job = layout.start();
+  let path = layout.published().join("application.log");
+  let expected = remaining.to_line().unwrap();
+  let both =
+    [expiring.to_line().unwrap(), expected.clone()].concat();
+  wait_for(&path, |b| b == both).await;
+  wait_for(&path, |b| b == expected).await;
+  layout.revoke(job).await;
 }
 
 #[tokio::test]

@@ -399,11 +399,15 @@ impl View {
     self.check()
   }
 
-  pub fn close(&mut self) -> Result<()> {
-    let mut result = Ok(());
+  pub fn withdraw(&mut self) -> Result<()> {
     if let Some(mut area) = self.public.take() {
-      result = area.remove();
+      area.remove()?;
     }
+    Ok(())
+  }
+
+  pub fn close(&mut self) -> Result<()> {
+    let result = self.withdraw();
     if self.parents.is_empty() {
       return result;
     }
