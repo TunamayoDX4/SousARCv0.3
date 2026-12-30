@@ -237,12 +237,19 @@ impl Fixture {
   fn script(&self, name: &str, body: &str) {
     write(
       &self.root().join("fake-bin").join(name),
-      format!("#!/bin/sh\nset -eu\n{body}\n").as_bytes(),
+      format!("#!/bin/sh\nset -eu\nPREVIEW_ROOT=$TMPDIR\nread -r PREVIEW_MODE < \"$TMPDIR/mode\"\nread -r PREVIEW_DEPLOYMENT < \"$TMPDIR/deployment\"\n[ -z \"${{SOUSARC_DATABASE_URL-}}${{RUST_LOG-}}${{HTTPS_PROXY-}}\" ]\n{body}\n").as_bytes(),
       0o700,
     );
   }
 
   fn environment(&self, program: &Path, mode: &str) -> Command {
+    fs::write(self.root().join("mode"), format!("{mode}\n"))
+      .unwrap();
+    fs::write(
+      self.root().join("deployment"),
+      format!("{}\n", self.deployment.display()),
+    )
+    .unwrap();
     let mut command = Command::new(program);
     command
       .current_dir(self.root())
@@ -251,9 +258,9 @@ impl Fixture {
       .env("HOME", self.root().join("home"))
       .env("XDG_RUNTIME_DIR", self.root().join("runtime"))
       .env("TMPDIR", self.root())
-      .env("PREVIEW_ROOT", self.root())
-      .env("PREVIEW_DEPLOYMENT", &self.deployment)
-      .env("PREVIEW_MODE", mode)
+      .env("SOUSARC_DATABASE_URL", "SENSITIVE_DB")
+      .env("RUST_LOG", "trace")
+      .env("HTTPS_PROXY", "SENSITIVE_PROXY")
       .env("GIT_CONFIG_NOSYSTEM", "1");
     command
   }
@@ -326,7 +333,7 @@ impl Fixture {
     for (unit, expected) in
       [AUTHORITY, CONTENT].into_iter().zip(expected)
     {
-      assert_eq!(self.state(unit).trim(), expected, "{unit}");
+      assert_eq!(self.state(unit).trim(), expected);
     }
   }
 
@@ -393,7 +400,12 @@ impl Drop for Fixture {
           fs::read_link(format!("/proc/{pid}/exe"))
           && exe.starts_with(&self.deployment)
         {
-          let _ = Command::new("/bin/kill").arg(pid).status();
+          let _ = Command::new("/bin/kill")
+            .arg(pid)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status();
         }
       }
     }
@@ -623,21 +635,20 @@ esac
 
 fn success(command: &mut Command) {
   let output = command.output().unwrap();
-  assert!(output.status.success(), "{command:?}: {output:?}");
+  assert!(output.status.success());
 }
 
 fn diagnostic(output: Output) -> String {
-  assert_eq!(output.status.code(), Some(1), "{output:?}");
+  assert_eq!(output.status.code(), Some(1));
   let stderr = String::from_utf8(output.stderr).unwrap();
-  assert!(stderr.starts_with(HEADER), "{stderr}");
-  assert_eq!(stderr.matches(HEADER).count(), 1, "{stderr}");
+  assert!(stderr.starts_with(HEADER));
+  assert_eq!(stderr.matches(HEADER).count(), 1);
   assert_eq!(
     stderr
       .lines()
       .filter(|line| line.starts_with("工程　"))
       .count(),
-    1,
-    "{stderr}"
+    1
   );
   assert!(stderr.contains("修正　"));
   assert!(!stderr.contains("SENSITIVE_"));
@@ -662,10 +673,7 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
     let error = diagnostic(
       fixture.command("start", "").output().unwrap(),
     );
-    assert!(
-      error.contains("別の xtask がロックを保持"),
-      "{error}"
-    );
+    assert!(error.contains("別の xtask がロックを保持"));
     assert!(error.contains("実行中の xtask の完了を待って"));
     assert!(!error.contains(path.to_str().unwrap()));
     assert!(!error.contains(fixture.root().to_str().unwrap()));
@@ -680,7 +688,7 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
       .output()
       .unwrap(),
   );
-  assert!(error.contains("設定項目　HOME"), "{error}");
+  assert!(error.contains("設定項目　HOME"));
 
   fixture.content_config(
     18443,
@@ -689,16 +697,13 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
   let error = diagnostic(
     fixture.command("restart", "").output().unwrap(),
   );
-  assert!(
-    error.contains("設定項目　content.ui_dir"),
-    "{error}"
-  );
+  assert!(error.contains("設定項目　content.ui_dir"));
   fixture.content_config(18443, "");
 
   fixture.database("postgresql");
   let error =
     diagnostic(fixture.command("start", "").output().unwrap());
-  assert!(error.contains("database.env"), "{error}");
+  assert!(error.contains("database.env"));
   fixture.database("fjall");
 
   let ca = fixture
@@ -723,10 +728,7 @@ fn preflight_reports_the_missing_input_or_invalid_setting() {
   fs::remove_file(&tls).unwrap();
   let error =
     diagnostic(fixture.command("start", "").output().unwrap());
-  assert!(
-    error.contains("設定項目　authority.client_ca"),
-    "{error}"
-  );
+  assert!(error.contains("設定項目　authority.client_ca"));
   write(&tls, b"test TLS", 0o640);
 
   fs::remove_file(fixture.layout(Role::Authority).executable())
@@ -753,8 +755,7 @@ fn command_errors_discard_child_output_and_preserve_the_original_failure()
   );
   assert!(
     error.contains("systemctl の照会が失敗")
-      && !error.contains("22"),
-    "{error}"
+      && !error.contains("22")
   );
   for action in ["stop", "status"] {
     let output = fixture
@@ -786,11 +787,10 @@ fn command_errors_discard_child_output_and_preserve_the_original_failure()
     assert!(!error.contains(CONTENT));
     assert!(!error.contains("23"));
     assert!(!error.contains(fixture.root().to_str().unwrap()));
-    assert!(error.contains(note), "{error}");
+    assert!(error.contains(note));
     if mode == "restore-failure" {
       assert!(
-        !error.contains(AUTHORITY) && !error.contains("24"),
-        "{error}"
+        !error.contains(AUTHORITY) && !error.contains("24")
       );
     } else {
       fixture.assert_state(["inactive", "inactive"]);
@@ -813,8 +813,7 @@ fn startup_wait_reports_the_units_after_five_seconds() {
     !error.contains(AUTHORITY) && !error.contains(CONTENT)
   );
   assert!(
-    error.contains("5 秒") && error.contains("復元しました"),
-    "{error}"
+    error.contains("5 秒") && error.contains("復元しました")
   );
 }
 
@@ -881,7 +880,7 @@ fn refuses_units_from_other_worktrees_or_deployment_roots() {
   let error = diagnostic(
     fixture.command("restart", "").output().unwrap(),
   );
-  assert!(error.contains("別の worktree"), "{error}");
+  assert!(error.contains("別の worktree"));
   fs::write(
     &directory,
     format!("{}\n", fixture.root().display()),
@@ -895,8 +894,7 @@ fn refuses_units_from_other_worktrees_or_deployment_roots() {
       .unwrap(),
   );
   assert!(
-    error.contains("実行パスまたは配備ルートが一致しません"),
-    "{error}"
+    error.contains("実行パスまたは配備ルートが一致しません")
   );
   assert_eq!(fs::read(&operations).unwrap(), original);
   let exec = fixture.unit_file(CONTENT, "exec");
@@ -919,8 +917,7 @@ fn refuses_units_from_other_worktrees_or_deployment_roots() {
       fixture.command("deploy", "").output().unwrap(),
     );
     assert!(
-      error.contains("実行パスまたは配備ルートが一致しません"),
-      "{error}"
+      error.contains("実行パスまたは配備ルートが一致しません")
     );
     for action in ["stop", "status"] {
       assert!(
@@ -950,8 +947,8 @@ fn deployment_restores_artifacts_when_https_responds_but_units_are_inactive()
       .output()
       .unwrap(),
   );
-  assert!(error.contains("HTTPS は応答しました"), "{error}");
-  assert!(error.contains("復元しました"), "{error}");
+  assert!(error.contains("HTTPS は応答しました"));
+  assert!(error.contains("復元しました"));
   fixture.assert_state(["inactive", "inactive"]);
   assert_eq!(fixture.snapshot(), previous);
   fixture.assert_backup(&previous);
@@ -970,6 +967,9 @@ fn deployment_restores_a_previously_running_service_after_start_failure()
   success(
     fixture
       .environment(Path::new("systemctl"), "")
+      .env_remove("SOUSARC_DATABASE_URL")
+      .env_remove("RUST_LOG")
+      .env_remove("HTTPS_PROXY")
       .args(["--user", "stop", "--", CONTENT]),
   );
   fixture.assert_state(["active", "inactive"]);
@@ -983,10 +983,9 @@ fn deployment_restores_a_previously_running_service_after_start_failure()
   );
   assert!(
     error.contains("systemctl の実行に失敗")
-      && !error.contains("23"),
-    "{error}"
+      && !error.contains("23")
   );
-  assert!(error.contains("復元しました"), "{error}");
+  assert!(error.contains("復元しました"));
   fixture.assert_state(["active", "inactive"]);
   assert_eq!(fixture.snapshot(), previous);
   fixture.assert_backup(&previous);
@@ -1037,7 +1036,7 @@ fn dynamic_content_port_allows_start_but_blocks_deploy_before_build()
   fixture.content_config(0, "");
   fixture.script("curl", CURL);
   let output = fixture.command("start", "").output().unwrap();
-  assert!(output.status.success(), "{output:?}");
+  assert!(output.status.success());
   assert!(
     String::from_utf8_lossy(&output.stderr)
       .contains("HTTPS 応答は未確認")
@@ -1048,8 +1047,7 @@ fn dynamic_content_port_allows_start_but_blocks_deploy_before_build()
     diagnostic(fixture.command("deploy", "").output().unwrap());
   assert!(
     error.contains("content.listen")
-      && error.contains("固定ポート"),
-    "{error}"
+      && error.contains("固定ポート")
   );
   assert_eq!(fs::read(&operations).unwrap(), before);
   fixture.assert_state(["active", "active"]);
@@ -1089,10 +1087,7 @@ fn invalid_deployment_is_rejected_before_service_changes() {
   for action in ["restart", "deploy"] {
     let error =
       diagnostic(fixture.command(action, "").output().unwrap());
-    assert!(
-      error.contains("署名") || error.contains("検査"),
-      "{error}"
-    );
+    assert!(error.contains("署名") || error.contains("検査"));
     assert_eq!(fs::read(&operations).unwrap(), original);
     fixture.assert_state(["active", "active"]);
   }
@@ -1112,10 +1107,7 @@ fn rejects_unsafe_deployment_root_before_querying_units() {
         .output()
         .unwrap(),
     );
-    assert!(
-      error.contains("設定項目　SOUSARC_ROOT_DIR"),
-      "{error}"
-    );
+    assert!(error.contains("設定項目　SOUSARC_ROOT_DIR"));
   }
   assert!(!fixture.root().join("runtime/operations").exists());
 }
@@ -1131,7 +1123,7 @@ fn environment_file_must_be_unambiguous_and_match_the_driver() {
       .output()
       .unwrap(),
   );
-  assert!(error.contains("複数"), "{error}");
+  assert!(error.contains("複数"));
   fixture.database("postgresql");
   write(&fixture.database_env(), b"TEST_CONFIG=example", 0o640);
   let error = diagnostic(
@@ -1140,7 +1132,7 @@ fn environment_file_must_be_unambiguous_and_match_the_driver() {
       .output()
       .unwrap(),
   );
-  assert!(error.contains("環境ファイル"), "{error}");
+  assert!(error.contains("環境ファイル"));
   fixture.assert_state(["active", "active"]);
   success(&mut fixture.command("stop", "env-missing"));
 }
@@ -1184,10 +1176,7 @@ fn preview_rejects_wrong_session_limits_before_stopping_units()
   for action in ["restart", "deploy", "start"] {
     let error =
       diagnostic(fixture.command(action, "").output().unwrap());
-    assert!(
-      error.contains("authority.session_idle_seconds"),
-      "{error}"
-    );
+    assert!(error.contains("authority.session_idle_seconds"));
     assert_eq!(fs::read(&operations).unwrap(), before);
     fixture.assert_state(["active", "active"]);
   }
@@ -1214,10 +1203,10 @@ fn preview_probes_the_local_listener_under_the_public_mount() {
   );
   success(&mut fixture.command("start", ""));
   let output = fixture.command("deploy", "").output().unwrap();
-  assert!(output.status.success(), "{output:?}");
+  assert!(output.status.success());
   assert!(
     String::from_utf8_lossy(&output.stdout)
-      .contains("https://127.0.0.1:18443/apps/arc/")
+      .contains("UI HTTP 200、未認証 API HTTP 401")
   );
   success(&mut fixture.command("stop", ""));
 }
@@ -1265,19 +1254,13 @@ fn preview_rechecks_tls_and_cross_service_constraints_before_stop()
       // Invalid upstream URLs now fail when the configuration is read,
       // before startup can compare the two services.
       if invalid.contains("localhost:0") {
-        assert!(
-          error.contains("content.authority_url"),
-          "{error}"
-        );
-        assert!(error.contains("ポートに 0"), "{error}");
+        assert!(error.contains("content.authority_url"));
+        assert!(error.contains("ポートに 0"));
       } else if invalid.contains("/apps/..") {
-        assert!(
-          error.contains("content.authority_url"),
-          "{error}"
-        );
-        assert!(error.contains("HTTPS オリジン"), "{error}");
+        assert!(error.contains("content.authority_url"));
+        assert!(error.contains("HTTPS オリジン"));
       } else {
-        assert!(error.contains("check startup"), "{error}");
+        assert!(error.contains("check startup"));
       }
       if invalid.contains("public-ca.pem") {
         assert!(error.contains("check startup"));
@@ -1303,9 +1286,9 @@ fn a_process_that_dies_after_exec_is_not_ready_without_https() {
       .output()
       .unwrap(),
   );
-  assert!(error.contains("起動直後"), "{error}");
-  assert!(error.contains("失敗記録"), "{error}");
-  assert!(!error.contains("復元できません"), "{error}");
+  assert!(error.contains("起動直後"));
+  assert!(error.contains("失敗記録"));
+  assert!(!error.contains("復元できません"));
   fixture.assert_state(["failed", "inactive"]);
   for unit in [AUTHORITY, CONTENT] {
     assert_eq!(

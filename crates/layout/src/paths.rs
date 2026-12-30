@@ -133,6 +133,16 @@ impl Layout {
     self.resolve(&self.paths.log_state())
   }
 
+  /// Parent-first for upgrading an existing deployment. These paths are
+  /// derived, keeping older signed build-info and manifests readable.
+  pub fn logging_directories(
+    &self,
+  ) -> impl Iterator<Item = PathBuf> {
+    [self.log_state(), self.log_maintenance()]
+      .into_iter()
+      .chain(self.log_keys())
+  }
+
   pub fn log_maintenance(&self) -> PathBuf {
     self.log_state().join("maintenance")
   }

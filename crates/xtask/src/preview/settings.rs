@@ -170,15 +170,16 @@ impl Preview {
     .map_err(|error| {
       failure(classified(&error, "起動構成を確認できません。"))
     })?;
-    if report.failures > 0 {
-      let details =
-        report.lines.join("\n").replace('\n', "\n　");
-      return Err(failure(format!("設定・TLS・辞書・保存先の確認で {} 件の問題を検出しました。", report.failures))
-        .with_note(details).into());
+    if report.failures() > 0 {
+      return Err(
+        anyhow::Error::new(failure(
+          "設定・TLS・辞書・保存先の確認に失敗しました。"
+            .to_owned(),
+        ))
+        .context(report),
+      );
     }
-    for warning in report.lines {
-      eprintln!("{warning}");
-    }
+    report.write_warnings()?;
     if listen.ip().is_unspecified() {
       listen.set_ip(if listen.is_ipv4() {
         IpAddr::V4(Ipv4Addr::LOCALHOST)

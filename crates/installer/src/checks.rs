@@ -4,13 +4,14 @@ mod startup;
 pub use startup::preview_preflight;
 mod systemd;
 
-use crate::display::{
-  config_error, path as safe_path, path_error,
+use crate::display::{config_error, path_error};
+use crate::{
+  commands::Check, diagnostic::Cause, distribution, settings,
 };
-use crate::{commands::Check, display, distribution, settings};
 use anyhow::{Context, Result, ensure};
 use sousarc_config::Inspection;
 use sousarc_layout::{BuildInfo, Role};
+use std::io::Write;
 use std::{collections::BTreeMap, path::Path};
 
 pub(crate) fn run(check: &Check) -> Result<()> {
@@ -35,32 +36,124 @@ pub(crate) fn inspect(check: &Check) -> Result<Report> {
 
 #[derive(Default)]
 pub struct Report {
-  pub lines: Vec<String>,
-  pub failures: usize,
+  findings: Vec<Finding>,
+  failures: usize,
   /// Keep the preflight diagnostic short when preview invokes the same checks.
   pub(crate) problems_only: bool,
 }
 
-impl Report {
-  fn pass(&mut self, message: impl AsRef<str>) {
-    if !self.problems_only {
-      self.lines.push(format!("正常  {}", message.as_ref()));
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+  Pass,
+  Failure,
+  Unchecked,
+  Warning,
+}
+
+struct Finding {
+  outcome: Outcome,
+  detail: String,
+}
+
+impl std::fmt::Display for Finding {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    let label = match self.outcome {
+      Outcome::Pass => "正常",
+      Outcome::Failure => "失敗",
+      Outcome::Unchecked => "未確認",
+      Outcome::Warning => "警告",
+    };
+    write!(f, "{label}  {}", self.detail)
+  }
+}
+
+impl std::fmt::Display for Report {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    write!(f, "検証失敗 {} 項目", self.failures)?;
+    for finding in &self.findings {
+      // The preview report already has one outer startup stage. Indent
+      // nested check details so they belong to that single diagnostic.
+      for line in finding.to_string().lines() {
+        write!(f, "\n　{line}")?;
+      }
     }
+    Ok(())
+  }
+}
+
+impl std::fmt::Debug for Report {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    std::fmt::Display::fmt(self, f)
+  }
+}
+
+impl Report {
+  #[cfg(test)]
+  pub(crate) fn example() -> Self {
+    let mut report = Self::default();
+    report.pass("署名");
+    report.fail("authority.listen");
+    report
+  }
+
+  pub fn write_warnings(&self) -> Result<()> {
+    let mut output = std::io::stderr().lock();
+    for finding in &self.findings {
+      if finding.outcome == Outcome::Warning {
+        writeln!(output, "{finding}")?;
+      }
+    }
+    Ok(())
+  }
+
+  pub fn failures(&self) -> usize {
+    self.failures
+  }
+
+  pub fn lines(&self) -> Vec<String> {
+    self.findings.iter().map(ToString::to_string).collect()
+  }
+
+  fn record(
+    &mut self,
+    outcome: Outcome,
+    detail: impl AsRef<str>,
+  ) {
+    if self.problems_only
+      && matches!(outcome, Outcome::Pass | Outcome::Unchecked)
+    {
+      return;
+    }
+    self.failures += usize::from(outcome == Outcome::Failure);
+    self.findings.push(Finding {
+      outcome,
+      detail: detail.as_ref().to_owned(),
+    });
+  }
+
+  fn pass(&mut self, message: impl AsRef<str>) {
+    self.record(Outcome::Pass, message);
   }
 
   fn fail(&mut self, message: impl AsRef<str>) {
-    self.failures += 1;
-    self.lines.push(format!("失敗  {}", message.as_ref()));
+    self.record(Outcome::Failure, message);
   }
 
   fn unchecked(&mut self, message: impl AsRef<str>) {
-    if !self.problems_only {
-      self.lines.push(format!("未確認  {}", message.as_ref()));
-    }
+    self.record(Outcome::Unchecked, message);
   }
 
   fn warn(&mut self, message: impl AsRef<str>) {
-    self.lines.push(format!("警告  {}", message.as_ref()));
+    self.record(Outcome::Warning, message);
   }
 
   fn check<T>(
@@ -74,21 +167,30 @@ impl Report {
         Some(value)
       }
       Err(error) => {
-        self.fail(format!("{label}\n{error:#}"));
+        let detail = if let Some(diagnostic) =
+          error.downcast_ref::<sousarc_startup::StartupError>()
+        {
+          diagnostic.to_string()
+        } else if let Some(io) =
+          error.downcast_ref::<std::io::Error>()
+        {
+          sousarc_startup::io_cause(io)
+        } else {
+          "対象の配置・設定と読取権限を確認してください。"
+            .to_owned()
+        };
+        self.fail(format!("{label}\n{detail}"));
         None
       }
     }
   }
 
   fn finish(self) -> Result<()> {
-    for line in self.lines {
-      println!("{line}");
+    let mut out = std::io::stdout().lock();
+    for finding in self.findings {
+      writeln!(out, "{finding}")?;
     }
-    ensure!(
-      self.failures == 0,
-      "検証に失敗しました（{} 項目）。",
-      self.failures
-    );
+    ensure!(self.failures == 0, Cause::Checks(self.failures));
     Ok(())
   }
 }
@@ -98,9 +200,8 @@ fn validate_source(
   source: &settings::Source,
 ) -> Option<Inspection> {
   let label = format!(
-    "{} の設定ファイル（構文・型・意味） {}",
-    source.role.name(),
-    safe_path(&source.path)
+    "{} の設定ファイル（構文・型・意味）",
+    source.role.name()
   );
   report.check(
     &label,
@@ -129,14 +230,14 @@ fn environment(
 ) {
   let role = role.name();
   for (name, settings) in &config.environment {
-    let label = if display::visible_env(name) {
-      format!("{role} 環境変数名 {name}")
-    } else {
-      let keys =
-        settings.iter().copied().collect::<Vec<_>>().join("、");
-      report.warn(format!("{role} {keys} の環境変数名は安全のため表示できません。設定を確認してください。"));
-      format!("{role} {keys} 環境変数名 {}", display::HIDDEN)
-    };
+    let keys =
+      settings.iter().copied().collect::<Vec<_>>().join("、");
+    let label = format!("{role} {keys} 環境変数");
+    if !crate::display::visible_env(name) {
+      report.warn(format!(
+        "{role} {keys} 環境変数名を確認してください。"
+      ));
+    }
     if !check_process {
       continue;
     }
@@ -185,7 +286,10 @@ fn check_public_url(
     Ok(()) => report.pass(
       "content.public_url の公開オリジンと配置パスが両サービスで一致",
     ),
-    Err(error) => report.fail(error.to_string()),
+    Err(error) => {
+      let reason = error.downcast_ref::<Cause>().unwrap_or(&Cause::PublicOrigin);
+      report.fail(reason.to_string());
+    }
   }
 }
 
@@ -199,8 +303,8 @@ fn schema_version(
     Some(version) if version == expected => report.pass(format!(
       "{component} SSDF スキーマ版 {version}（一致）"
     )),
-    Some(version) => report.fail(format!(
-      "{component} SSDF スキーマ版 {version}（検証ツール の {expected} と不一致）"
+    Some(_) => report.fail(format!(
+      "{component} SSDF スキーマ版（検証ツールと不一致）"
     )),
     None => report.fail(format!(
       "{component} SSDF スキーマ版 不明（ビルド情報 v1、比較不可）"
@@ -214,7 +318,7 @@ fn ssdf(dest: &Path) -> Result<Report> {
     report.pass(
       "配備済み成果物の署名・ハッシュ・ビルド情報・権限・鍵",
     );
-    report.lines.push(format!(
+    report.pass(format!(
       "検証ツール SSDF スキーマ版 {}",
       sousarc_ssdf::SCHEMA_VERSION
     ));

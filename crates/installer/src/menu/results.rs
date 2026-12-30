@@ -37,16 +37,20 @@ impl Results {
   fn new(result: Result<Report>) -> Self {
     let (title, details) = match result {
       Ok(report) => {
-        let title = if report.failures == 0 {
+        let title = if report.failures() == 0 {
           "検証結果　失敗なし".to_owned()
         } else {
-          format!("検証結果　{} 項目で失敗", report.failures)
+          format!("検証結果　{} 項目で失敗", report.failures())
         };
-        (title, report.lines.join("\n"))
+        (title, report.lines().join("\n"))
       }
       Err(error) => (
         "検証を完了できませんでした".into(),
-        format!("{error:#}"),
+        crate::diagnostic::Diagnostic::new(
+          crate::diagnostic::Stage::Check,
+          &error,
+        )
+        .to_string(),
       ),
     };
     Self {
@@ -114,14 +118,7 @@ mod tests {
   #[test]
   fn failures_include_details_and_can_be_rechecked_or_left()
   -> Result<()> {
-    let mut page = Results::new(Ok(Report {
-      lines: vec![
-        "正常  署名".into(),
-        "失敗  authority.listen".into(),
-      ],
-      failures: 1,
-      ..Report::default()
-    }));
+    let mut page = Results::new(Ok(Report::example()));
     let mut term = Terminal::new(TestBackend::new(38, 10))?;
     term.draw(|frame| page.draw(frame))?;
     let screen = term

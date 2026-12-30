@@ -77,7 +77,7 @@ pub(crate) fn standalone(
     publish.push(relative);
   }
   output.publish(stage, &publish)?;
-  println!("Compiled artifacts: {}", output.root.display());
+  sousarc_installer::diagnostic::Progress::Compiled.send()?;
   Ok(())
 }
 
@@ -148,22 +148,20 @@ fn copy_executable(
 fn workspace_packages(
   workspace: &Path,
 ) -> Result<BTreeMap<String, String>> {
-  let output = compile_cargo()
-    .current_dir(workspace)
-    .args([
+  use sousarc_installer::diagnostic::Cause;
+  let (status, bytes) = sousarc_installer::child::capture(
+    compile_cargo().current_dir(workspace).args([
       "metadata",
       "--locked",
       "--no-deps",
       "--format-version=1",
-    ])
-    .output()
-    .context("Read Cargo workspace metadata")?;
-  ensure!(
-    output.status.success(),
-    "Cargo metadata failed: {}",
-    String::from_utf8_lossy(&output.stderr)
-  );
-  let metadata: Value = serde_json::from_slice(&output.stdout)?;
+    ]),
+    16 * 1024 * 1024,
+  )
+  .context(Cause::InvalidOutput)?;
+  ensure!(status.success(), Cause::BuildProcess);
+  let metadata: Value = serde_json::from_slice(&bytes)
+    .context(Cause::InvalidOutput)?;
   let members = metadata["workspace_members"]
     .as_array()
     .context("Missing workspace_members")?;
@@ -178,6 +176,12 @@ fn workspace_packages(
       let name = package["name"]
         .as_str()
         .context("Missing package name")?;
+      ensure!(
+        !name.is_empty()
+          && name.bytes().all(|b| b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_')),
+        Cause::InvalidOutput
+      );
       names.insert(id.to_owned(), name.to_owned());
     }
   }
@@ -252,8 +256,8 @@ fn build_wasm(
     workspace,
     release,
     out,
-    Command::new("wasm-pack"),
-    Command::new(npm),
+    sousarc_installer::child::command("wasm-pack"),
+    sousarc_installer::child::command(npm),
   )
 }
 
@@ -399,9 +403,11 @@ touch "$out/lindera_wasm.js" "$out/lindera_wasm.d.ts" "$out/lindera_wasm_bg.wasm
       [(false, "--dev"), (true, "--release")]
     {
       let out = workspace.join(expected);
-      let mut wasm = Command::new("/bin/sh");
+      let mut wasm =
+        sousarc_installer::child::command("/bin/sh");
       wasm.args(["-ec", fake_wasm, "wasm-pack"]);
-      let mut npm = Command::new("/bin/sh");
+      let mut npm =
+        sousarc_installer::child::command("/bin/sh");
       npm.args(["-ec", fake_npm, "npm"]);
       build_wasm_with(workspace, release, &out, wasm, npm)
         .unwrap();

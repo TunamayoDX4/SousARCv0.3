@@ -134,11 +134,118 @@ impl Policy {
     {
       unix::Entry::open(path)?
         .check(rule, self.accounts.owner(rule.owner)?)
+        .context(crate::diagnostic::Cause::InvalidPermissions)
     }
     #[cfg(not(unix))]
     {
       check_entry(path, rule)
     }
+  }
+
+  /// An old installation can be missing the new directories. Validate
+  /// every present entry before creating anything, and never repair a
+  /// pre-existing inode or rename mutable state into a rollback tree.
+  pub(crate) fn check_logging(
+    &self,
+    layout: &Layout,
+    allow_missing: bool,
+  ) -> Result<()> {
+    let root = layout.root();
+    #[cfg(unix)]
+    let owner = Owner::Runtime(layout.role());
+    self.check(root, &layout.data())?;
+    self.check(root, &layout.log())?;
+    if layout.role() == Role::Content {
+      let keys = layout.data().join("log-keys");
+      ensure!(
+        matches!(keys.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound),
+        crate::diagnostic::Cause::InvalidPermissions
+      );
+    }
+    for dir in layout.logging_directories() {
+      match dir.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+          if allow_missing {
+            continue;
+          }
+          anyhow::bail!(
+            crate::diagnostic::Cause::MissingLogDirectory
+          )
+        }
+        Ok(meta) => ensure!(
+          meta.is_dir(),
+          crate::diagnostic::Cause::InvalidPermissions
+        ),
+        Err(e) => return Err(e.into()),
+      }
+      self.check(root, &dir)?;
+    }
+    for dir in [layout.log(), layout.log_state()]
+      .into_iter()
+      .chain(layout.log_keys())
+    {
+      if allow_missing
+        && matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+      {
+        continue;
+      }
+      #[cfg(unix)]
+      {
+        let rule = self.rule(root, &dir)?;
+        unix::Entry::open(&dir)?
+          .check_tree(
+            Rule {
+              file: Some(0o600),
+              ..rule
+            },
+            self.accounts.owner(owner)?,
+          )
+          .context(
+            crate::diagnostic::Cause::InvalidPermissions,
+          )?;
+      }
+      #[cfg(not(unix))]
+      self.check_tree(root, &dir)?;
+    }
+    Ok(())
+  }
+
+  #[cfg(not(unix))]
+  fn check_tree(&self, root: &Path, dir: &Path) -> Result<()> {
+    self.check(root, dir)?;
+    if dir.is_dir() {
+      for item in std::fs::read_dir(dir)? {
+        self.check_tree(root, &item?.path())?;
+      }
+    }
+    Ok(())
+  }
+
+  pub(crate) fn prepare_logging(
+    &self,
+    layout: &Layout,
+  ) -> Result<()> {
+    self.check_logging(layout, true)?;
+    for dir in layout.logging_directories() {
+      if matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)
+      {
+        #[cfg(unix)]
+        {
+          let parent = unix::Entry::open(crate::parent(&dir))?;
+          let owner = self
+            .accounts
+            .owner(Owner::Runtime(layout.role()))?;
+          parent.create_directory(
+            &dir,
+            self.rule(layout.root(), &dir)?,
+            owner,
+          )?;
+        }
+        #[cfg(not(unix))]
+        crate::staging::create_private_dir(&dir)?;
+      }
+    }
+    self.check_logging(layout, false)
   }
 
   fn rule(&self, root: &Path, path: &Path) -> Result<Rule> {
@@ -287,6 +394,7 @@ fn role_rule(path: &Path, layout: &Layout) -> Option<Rule> {
   }
   for base in [
     layout.db(),
+    layout.log_state(),
     connect_keys.join("private"),
     connect_keys.join("public"),
     layout.log(),
@@ -298,7 +406,12 @@ fn role_rule(path: &Path, layout: &Layout) -> Option<Rule> {
       return Some(rule);
     }
   }
-  if role == Role::Authority {
+  if let Some(keys) = layout.log_keys() {
+    if let Some(rule) =
+      Rule::tree(path, &keys, runtime, 0o700, 0o600)
+    {
+      return Some(rule);
+    }
     return Rule::tree(
       path,
       &layout.images(),

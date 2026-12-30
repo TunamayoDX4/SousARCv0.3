@@ -29,13 +29,9 @@ pub(crate) fn validate_public_url(
     .as_ref()
     .is_some_and(|url| url.origin_url() != public.origin_url())
   {
-    bail!(
-      "content.public_url と auth.public_origin の公開オリジンが不一致です。ホスト名とポートを確認してください。"
-    );
+    bail!(crate::diagnostic::Cause::PublicOrigin);
   }
-  bail!(
-    "content.public_url と auth.public_path の配置パスが不一致です。直下では auth.public_path を省略してください。"
-  );
+  bail!(crate::diagnostic::Cause::PublicPath);
 }
 
 pub(crate) fn public_url_guidance(role: Role) -> &'static str {
@@ -49,13 +45,16 @@ pub(crate) fn public_url_guidance(role: Role) -> &'static str {
   }
 }
 
-pub(crate) fn report_single_service(files: &[Revision]) {
+pub(crate) fn report_single_service(
+  files: &[Revision],
+) -> Result<()> {
   if let [file] = files {
-    println!(
-      "未確認  {}",
-      public_url_guidance(file.source.role)
-    );
+    crate::diagnostic::Progress::SingleService(
+      file.source.role,
+    )
+    .send()?;
   }
+  Ok(())
 }
 
 #[derive(Clone, Eq, PartialEq)]

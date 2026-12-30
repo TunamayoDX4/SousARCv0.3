@@ -34,10 +34,8 @@ pub(crate) fn prepare(
   let digest = bundle::write(stage.path(), roles)?;
   crate::check_absent(&out)?;
   fs::rename(stage.path(), &out)?;
-  println!(
-    "システム用の準備物  {}\nSHA-256  {digest}\n管理者は信頼できる xtask で deploy または update --dest / --from DIR --sha256 HEX を実行してください。",
-    out.display()
-  );
+  sousarc_installer::diagnostic::Progress::Bundle(&digest)
+    .send()?;
   Ok(())
 }
 

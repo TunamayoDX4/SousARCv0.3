@@ -70,7 +70,8 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
   'form: loop {
     let action = run(view)?;
     let mut state = S::default();
-    // Keep subprocess output in the ordinary terminal and retain the form
+    // Retain the form across attempts. The ordinary terminal only receives
+    // approved progress and the fixed failure notice.
     // across attempts. Returning to the form lets the user change arguments.
     loop {
       let error = match perform(view, &action, &mut state) {
@@ -81,14 +82,10 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
         }
         Err(error) => error,
       };
-      let mut failure = Failure {
-        details: format!("{error:#}"),
-        scroll: Scroll::default(),
-      };
+      let mut failure = Failure::new(&error);
       loop {
-        let choice = run(&mut failure).with_context(|| {
-          format!("Display operation failure: {error:#}")
-        })?;
+        let choice = run(&mut failure)
+          .context("Display operation failure")?;
         match choice {
           Recovery::Retry => break,
           Recovery::Back => continue 'form,
@@ -103,6 +100,7 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
 }
 
 pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
+  anyhow::ensure!(available(), "対話端末が必要です。");
   let mut restore = RestoreTerminal(true);
   let result = (|| -> io::Result<_> {
     enable_raw_mode()?;
@@ -124,7 +122,9 @@ pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
       }
     }
   })();
-  restore.restore().context("Restore the terminal")?;
+  restore
+    .restore()
+    .context(crate::diagnostic::Cause::TerminalRestore)?;
   result.context("Run the interactive terminal")
 }
 
@@ -174,13 +174,29 @@ struct Failure {
 }
 
 impl Failure {
-  fn show_logs(&self) -> io::Result<()> {
-    {
-      let mut output = io::stdout().lock();
-      writeln!(output, "\n{}", self.details)?;
-      writeln!(output, "Enter でエラー画面に戻ります。")?;
-      output.flush()?;
+  fn new(error: &anyhow::Error) -> Self {
+    Self {
+      details: crate::diagnostic::Diagnostic::new(
+        crate::diagnostic::Stage::Menu,
+        error,
+      )
+      .to_string(),
+      scroll: Scroll::default(),
     }
+  }
+
+  fn write_details(
+    &self,
+    mut output: impl Write,
+  ) -> io::Result<()> {
+    writeln!(output, "\n{}", self.details)?;
+    writeln!(output, "Enter でエラー画面に戻ります。")?;
+    output.flush()
+  }
+
+  fn show_logs(&self) -> io::Result<()> {
+    self.write_details(io::stdout().lock())?;
+    let _echo = crate::interactive::disable_echo()?;
     if io::stdin().read_line(&mut String::new())? == 0 {
       return Err(io::ErrorKind::UnexpectedEof.into());
     }
@@ -464,4 +480,64 @@ pub(crate) fn draw_input_with_policy(
     inside,
   );
   frame.set_cursor_position((inside.x + cursor, inside.y));
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn failure_screen_and_log_key_share_only_the_fixed_diagnostic()
+  -> Result<()> {
+    use ratatui::{
+      backend::TestBackend, crossterm::event::KeyEvent,
+    };
+    let err = anyhow::anyhow!("PrivateValue\n\x1b[31m")
+      .context("private filename")
+      .context(crate::diagnostic::Stage::Build);
+    let mut failure = Failure::new(&err);
+    let mut term = Terminal::new(TestBackend::new(70, 16))?;
+    term.draw(|frame| failure.draw(frame))?;
+    let screen = term
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|c| c.symbol())
+      .collect::<String>()
+      .replace(' ', "");
+    let key = |code, modifiers| {
+      Event::Key(KeyEvent::new(code, modifiers))
+    };
+    assert!(matches!(
+      failure
+        .event(key(KeyCode::Char('l'), KeyModifiers::NONE)),
+      Some(Recovery::Logs)
+    ));
+    let mut bytes = Vec::new();
+    failure.write_details(&mut bytes)?;
+    let details = String::from_utf8(bytes)?;
+    for text in [&screen, &details] {
+      assert!(text.contains("ビルド"));
+      assert!(
+        !text.contains("PrivateValue")
+          && !text.contains("private filename")
+          && !text.contains('\x1b')
+      );
+    }
+    assert!(details.contains(&failure.details));
+    assert!(matches!(
+      failure.event(key(KeyCode::Enter, KeyModifiers::NONE)),
+      Some(Recovery::Retry)
+    ));
+    assert!(matches!(
+      failure.event(key(KeyCode::Esc, KeyModifiers::NONE)),
+      Some(Recovery::Back)
+    ));
+    assert!(matches!(
+      failure
+        .event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+      Some(Recovery::Cancel)
+    ));
+    Ok(())
+  }
 }

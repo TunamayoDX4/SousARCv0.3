@@ -188,10 +188,7 @@ impl Layout {
     }
     // Older layouts may lack these directories. The writer and key
     // store check ownership and open their own files under the lock.
-    for dir in [self.log_state(), self.log_maintenance()]
-      .into_iter()
-      .chain(self.log_keys())
-    {
+    for dir in self.logging_directories() {
       check_path(&dir)?;
       match fs::symlink_metadata(dir) {
         Ok(meta) => {

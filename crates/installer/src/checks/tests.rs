@@ -54,7 +54,7 @@ secret_key_env = "postgresql://user:private-db@example.invalid/db"
 
 fn assert_env_warnings(report: &Report) {
   assert_eq!(report.failures, 0);
-  let output = report.lines.join("\n");
+  let output = report.lines().join("\n");
   for secret in ["private-", "://", "-----BEGIN", "\x1b"] {
     assert!(!output.contains(secret));
   }
@@ -65,14 +65,11 @@ fn assert_env_warnings(report: &Report) {
     "images.storages.*.access_key_env",
     "images.storages.*.secret_key_env",
   ] {
-    assert!(
-      report.lines.iter().any(|line| {
-        line.starts_with("警告")
-          && line.contains(key)
-          && line.contains("環境変数名")
-      }),
-      "{key}"
-    );
+    assert!(report.lines().iter().any(|line| {
+      line.starts_with("警告")
+        && line.contains(key)
+        && line.contains("環境変数名")
+    }));
   }
 }
 
@@ -88,7 +85,9 @@ fn config_warns_for_hidden_names_without_checking_the_process()
     role: None,
   })?;
   assert_env_warnings(&report);
-  assert!(!report.lines.join("\n").contains("現在のプロセス"));
+  assert!(
+    !report.lines().join("\n").contains("現在のプロセス")
+  );
   report.finish()?;
   assert_eq!(fs::read_to_string(path)?, text);
   Ok(())
@@ -111,10 +110,9 @@ fn config_path_stays_hidden_in_both_load_and_validation_errors()
   fs::create_dir_all(root)?;
   fs::write(path, AUTHORITY.replace("tls/authority.key", ""))?;
   let report = inspect(&check)?;
-  let output = report.lines.join("\n");
+  let output = report.lines().join("\n");
   assert_eq!(report.failures, 1);
   assert!(output.contains("authority.key"));
-  assert!(output.contains(display::HIDDEN));
   assert!(!output.contains("private-path"));
   Ok(())
 }
@@ -132,8 +130,7 @@ fn normalized_url_in_config_path_is_still_hidden() -> Result<()>
   fs::write(&path, "[authority")?;
   let report = inspect(&Check::Config { path, role: None })?;
   assert_eq!(report.failures, 1);
-  let output = report.lines.join("\n");
-  assert!(output.contains(display::HIDDEN));
+  let output = report.lines().join("\n");
   assert!(!output.contains("private-path"));
   Ok(())
 }
@@ -160,7 +157,9 @@ fn config_checks_original_without_repairing_or_exposing_values()
       validate_source(&mut report, &sources[0]).is_none()
     );
     assert_eq!(report.failures, 1);
-    assert!(!report.lines.join("\n").contains("private-value"));
+    assert!(
+      !report.lines().join("\n").contains("private-value")
+    );
     assert!(
       run(&Check::Config {
         path: path.clone(),
@@ -250,18 +249,16 @@ fn config_compares_normalized_public_urls_without_rewriting_them()
     fs::write(&a, &auth)?;
     fs::write(&c, &content)?;
     let report = inspect_pair(None)?;
-    let output = report.lines.join("\n");
+    let output = report.lines().join("\n");
     assert_eq!(
       report.failures,
-      usize::from(mismatch.is_some()),
-      "{output}"
+      usize::from(mismatch.is_some())
     );
     assert!(output.contains("content.public_url"));
     assert!(!output.contains("://"));
     if let Some(key) = mismatch {
       assert!(
-        output.contains("不一致") && output.contains(key),
-        "{output}"
+        output.contains("不一致") && output.contains(key)
       );
     }
     assert_eq!(fs::read_to_string(&a)?, auth);
@@ -270,7 +267,7 @@ fn config_compares_normalized_public_urls_without_rewriting_them()
   for role in Role::ALL {
     let report = inspect_pair(Some(role))?;
     assert_eq!(report.failures, 0);
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
         && line.contains("content.public_url")
         && line.contains("auth.public_path")
@@ -281,7 +278,7 @@ fn config_compares_normalized_public_urls_without_rewriting_them()
   let report = inspect_pair(None)?;
   assert_eq!(report.failures, 1);
   assert!(
-    report.lines.join("\n").contains("auth.public_origin")
+    report.lines().join("\n").contains("auth.public_origin")
   );
   Ok(())
 }
@@ -334,7 +331,10 @@ mod signed {
         layout.log(),
         layout.cache(),
         layout.dictionaries(),
-      ] {
+      ]
+      .into_iter()
+      .chain(layout.logging_directories())
+      {
         fs::create_dir_all(dir)?;
       }
       let bytes =
@@ -461,9 +461,9 @@ mod signed {
       &info(Role::Content, true, Some(expected + 1)),
     );
     assert_eq!(report.failures, 2);
-    assert!(report.lines[0].contains("不明"));
-    assert!(report.lines[1].contains("一致"));
-    assert!(report.lines[2].contains("不一致"));
+    assert!(report.lines()[0].contains("不明"));
+    assert!(report.lines()[1].contains("一致"));
+    assert!(report.lines()[2].contains("不一致"));
 
     let dir = tempfile::tempdir()?;
     prepare(
@@ -503,11 +503,11 @@ mod signed {
     let config = Layout::new(root, Role::Content).config();
     // Matching loopback ports are not sufficient for TLS.
     let report = inspect(&check)?;
-    let output = report.lines.join("\n");
-    assert_eq!(report.failures, 1, "{output}");
+    let output = report.lines().join("\n");
+    assert_eq!(report.failures, 1);
     assert!(output.contains("失敗  原典サーバー証明書"));
     assert!(
-      output.contains("localhost")
+      !output.contains("localhost")
         && output.contains("ホスト名")
     );
     assert!(output.contains("正常  クライアント証明書"));
@@ -522,12 +522,11 @@ mod signed {
     ] {
       fs::write(&config, CONTENT.replace("localhost", host))?;
       let report = inspect(&check)?;
-      let output = report.lines.join("\n");
-      assert_eq!(report.failures, 0, "{output}");
+      let output = report.lines().join("\n");
+      assert_eq!(report.failures, 0);
       assert!(
         output
-          .contains(&format!("{status}  原典サーバー証明書")),
-        "{output}"
+          .contains(&format!("{status}  原典サーバー証明書"))
       );
       assert!(output.contains("別ホスト"));
     }
@@ -576,13 +575,13 @@ mod signed {
       prepare_local_tls(&root, &[role], &cert_dir)?;
       let report = inspect(&Check::Startup { dest: root })?;
       assert_eq!(report.failures, 0);
-      assert!(report.lines.iter().any(|line| {
+      assert!(report.lines().iter().any(|line| {
         line.starts_with("未確認")
           && line.contains("content.public_url")
       }));
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.starts_with("未確認")
             && line.contains("内部 TLS 証明書"))
@@ -616,17 +615,13 @@ mod signed {
       fs::write(&c, &content)?;
       let report =
         inspect(&Check::Startup { dest: root.clone() })?;
-      assert_eq!(
-        report.failures, failures,
-        "{:?}",
-        report.lines
-      );
+      assert_eq!(report.failures, failures);
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.starts_with("未確認")
-            && line.contains("公開ポート 443"))
+            && line.contains("直接接続設定"))
       );
       #[cfg(target_os = "linux")]
       {
@@ -644,13 +639,14 @@ mod signed {
           )?,
         )?;
         assert_eq!(
-          preview.failures, failures,
+          preview.failures,
+          failures,
           "{:?}",
-          preview.lines
+          preview.lines()
         );
         assert_eq!(
           preview
-            .lines
+            .lines()
             .join("\n")
             .contains("content.public_url"),
           failures != 0
@@ -680,12 +676,9 @@ mod signed {
         fs::read(cert_dir.join("public-ca.pem"))?,
       )?;
       let report = inspect(&check)?;
-      let output = report.lines.join("\n");
-      assert_eq!(report.failures, 1, "{output}");
-      assert!(
-        output.contains(&format!("失敗  {label}")),
-        "{output}"
-      );
+      let output = report.lines().join("\n");
+      assert_eq!(report.failures, 1);
+      assert!(output.contains(&format!("失敗  {label}")));
       assert!(output.contains("CA"));
       fs::write(ca, original)?;
     }
@@ -752,22 +745,25 @@ mod signed {
       ),
     )?;
     let report = inspect(&check)?;
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
-        && line.contains(&absent)
+        && !line.contains(&absent)
         && line.contains("未設定")
     }));
     assert!(
-      !report.lines.iter().any(|line| line.starts_with("警告"))
+      !report
+        .lines()
+        .iter()
+        .any(|line| line.starts_with("警告"))
     );
     report.finish()?;
     fs::write(a.config(), unsafe_env_names())?;
     let report = inspect(&check)?;
     assert_env_warnings(&report);
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
         && line.contains("storage.url_env")
-        && line.contains(display::HIDDEN)
+        && !line.contains("private-value")
         && line.contains("未設定")
     }));
     report.finish()?;
@@ -791,7 +787,7 @@ mod signed {
     let report = inspect(&check)?;
     assert_eq!(report.failures, 0);
     assert!(
-      report.lines.iter().any(|line| line.contains("中継"))
+      report.lines().iter().any(|line| line.contains("中継"))
     );
     fs::write(
       c.config(),

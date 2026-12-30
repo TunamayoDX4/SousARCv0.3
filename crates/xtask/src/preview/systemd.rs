@@ -35,8 +35,16 @@ pub(super) fn safe_state(state: &str) -> &str {
   }
 }
 
-fn journal(name: &str) -> String {
-  format!("journalctl --user -u {name} -n 80 --no-pager")
+fn log_guidance(name: &str) -> &'static str {
+  match name {
+    "sousarc-v3-preview-authority.service" => {
+      "authority の application.log・error.log"
+    }
+    "sousarc-v3-preview-content.service" => {
+      "content の application.log・error.log"
+    }
+    _ => "各役割の application.log・error.log",
+  }
 }
 
 pub(super) fn unit_failure(
@@ -50,7 +58,7 @@ pub(super) fn unit_failure(
     cause,
     format!(
       "{repair} サービスのログは `{}` で確認できます。",
-      journal(name)
+      log_guidance(name)
     ),
   )
   .with_target(name)
@@ -105,7 +113,7 @@ pub(super) fn state_failure(
         "{name}（状態 {}、期待 {wanted}）",
         safe_state(&unit.state)
       ));
-      logs.push(format!("`{}`", journal(name)));
+      logs.push(format!("`{}`", log_guidance(name)));
     }
   }
   StartupError::new(
@@ -130,8 +138,8 @@ impl Preview {
         "起動ユーザーでログインし、systemctl --user status でユーザーマネージャーを確認してください。",
       )
     };
-    let output = Command::new("systemctl")
-      .args([
+    let (status, stdout) = sousarc_installer::child::capture(
+      sousarc_installer::child::systemd("systemctl").args([
         "--user",
         "show",
         "--all",
@@ -149,25 +157,26 @@ impl Preview {
         "MainPID",
         "--",
         name,
-      ])
-      .output()
-      .map_err(|error| {
-        failure(format!(
-          "systemctl を実行できません。{}",
-          io_cause(&error)
-        ))
-      })?;
-    if !output.status.success() {
+      ]),
+      64 * 1024,
+    )
+    .map_err(|error| {
+      failure(format!(
+        "systemctl を実行できません。{}",
+        io_cause(&error)
+      ))
+    })?;
+    if !status.success() {
       return Err(
         failure(format!(
           "systemctl の照会が失敗しました（{}）。",
-          output.status
+          status
         ))
         .into(),
       );
     }
     let properties =
-      String::from_utf8(output.stdout).map_err(|_| {
+      String::from_utf8(stdout).map_err(|_| {
         failure(
           "systemctl の応答を UTF-8 として読み取れません。"
             .to_owned(),
@@ -316,15 +325,30 @@ impl Preview {
   }
 
   pub(super) fn status(&self) -> Result<()> {
+    use sousarc_installer::diagnostic::{
+      PreviewState, Progress,
+    };
     let mut all_active = true;
-    for (index, name) in UNITS.into_iter().enumerate() {
+    for index in 0..UNITS.len() {
       let unit = self.local_unit(index)?;
-      println!(
-        "{name}: {} ({})",
-        safe_state(&unit.state),
-        crate::display::path(&unit.directory)
-      );
-      all_active &= unit.state == "active";
+      let state = match (unit.loaded, unit.state.as_str()) {
+        (false, _) => PreviewState::Missing,
+        (_, "active") => PreviewState::Active,
+        (_, "inactive") => PreviewState::Inactive,
+        (_, "failed") => PreviewState::Failed,
+        (
+          _,
+          "activating" | "deactivating" | "reloading"
+          | "maintenance" | "refreshing",
+        ) => PreviewState::Transition,
+        _ => PreviewState::Unknown,
+      };
+      Progress::PreviewStatus(
+        sousarc_layout::Role::ALL[index],
+        state,
+      )
+      .send()?;
+      all_active &= unit.loaded && unit.state == "active";
     }
     ensure!(
       all_active,
@@ -380,7 +404,7 @@ impl Preview {
     let state = safe_state(&unit.state);
     if unit.loaded {
       return systemd_command(
-        Command::new("systemctl")
+        sousarc_installer::child::systemd("systemctl")
           .args(["--user", "start", "--", name]),
         "systemctl",
         "systemd ユーザーユニットの起動",
@@ -388,7 +412,8 @@ impl Preview {
         state,
       );
     }
-    let mut command = Command::new("systemd-run");
+    let mut command =
+      sousarc_installer::child::systemd("systemd-run");
     command
       .args([
         "--user",
@@ -424,7 +449,7 @@ impl Preview {
     if unit.loaded && unit.state != "inactive" {
       let name = UNITS[index];
       systemd_command(
-        Command::new("systemctl")
+        sousarc_installer::child::systemd("systemctl")
           .args(["--user", "stop", "--", name]),
         "systemctl",
         "systemd ユーザーユニットの停止",

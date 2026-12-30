@@ -424,7 +424,10 @@ fn initial_files(
       layout.connect_keys().join("public"),
       layout.log(),
       layout.cache(),
-    ] {
+    ]
+    .into_iter()
+    .chain(layout.logging_directories())
+    {
       fs::create_dir_all(stage.join(dir))?;
     }
     if role == Role::Authority {
@@ -763,8 +766,7 @@ mod tests {
     assert!(
       error
         .to_string()
-        .contains("編集中に設定が変更されました"),
-      "{error:#}"
+        .contains("編集中に設定が変更されました")
     );
     assert_eq!(
       fs::read_to_string(a.config())?,

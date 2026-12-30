@@ -23,10 +23,7 @@ pub(crate) fn generate_ed25519(dir: &Path) -> Result<()> {
     )?;
     verify_pair(scratch)
   })?;
-  println!(
-    "Ed25519 鍵ペアを生成しました  {}",
-    crate::display::path(&dir)
-  );
+  crate::diagnostic::Progress::KeyPair.send()?;
   Ok(())
 }
 

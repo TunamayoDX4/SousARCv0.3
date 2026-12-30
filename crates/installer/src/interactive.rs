@@ -5,6 +5,67 @@ use crate::config::{
 };
 use std::io::{self, BufRead, Write};
 
+/// Preserve canonical line editing and signal handling while disabling
+/// local echo for the line-mode fallback. Pipes have no terminal echo.
+#[cfg(unix)]
+pub(crate) struct Echo(Option<libc::termios>);
+
+#[cfg(unix)]
+pub(crate) fn disable_echo() -> io::Result<Echo> {
+  use std::io::IsTerminal;
+  if !io::stdin().is_terminal() {
+    return Ok(Echo(None));
+  }
+  let mut settings =
+    std::mem::MaybeUninit::<libc::termios>::uninit();
+  // SAFETY: tcgetattr initializes the termios buffer on success.
+  if unsafe {
+    libc::tcgetattr(libc::STDIN_FILENO, settings.as_mut_ptr())
+  } != 0
+  {
+    return Err(io::Error::last_os_error());
+  }
+  let original = unsafe { settings.assume_init() };
+  let mut hidden = original;
+  hidden.c_lflag &= !(libc::ECHO | libc::ECHONL);
+  // SAFETY: both pointers refer to initialized termios for stdin.
+  if unsafe {
+    libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &hidden)
+  } != 0
+  {
+    return Err(io::Error::last_os_error());
+  }
+  Ok(Echo(Some(original)))
+}
+
+#[cfg(unix)]
+impl Drop for Echo {
+  fn drop(&mut self) {
+    if let Some(original) = &self.0 {
+      // SAFETY: the original settings belong to stdin and remain initialized.
+      unsafe {
+        libc::tcsetattr(
+          libc::STDIN_FILENO,
+          libc::TCSANOW,
+          original,
+        );
+      }
+    }
+  }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn disable_echo() -> io::Result<()> {
+  use std::io::IsTerminal;
+  if io::stdin().is_terminal() {
+    return Err(io::Error::new(
+      io::ErrorKind::Unsupported,
+      "interactive terminal required",
+    ));
+  }
+  Ok(())
+}
+
 pub(crate) fn configure(
   input: impl BufRead,
   output: impl Write,
@@ -26,7 +87,7 @@ pub(crate) fn configure(
     Database::Postgres => {
       writeln!(
         dialog.output,
-        "UTF-8 の PostgreSQL データベースと、テーブルを作成できる接続ユーザーを用意してください。\n権威サーバーの起動環境で接続 URL（例 postgresql://sousarc@localhost/sousarc）を環境変数に設定し、ここでは変数名を入力します。"
+        "UTF-8 の PostgreSQL データベースと、テーブルを作成できる接続ユーザーを用意してください。\n権威サーバーの起動環境で接続 URLを環境変数に設定し、ここでは変数名を入力します。"
       )?;
       loop {
         let Some(name) = dialog.with_default(

@@ -135,7 +135,7 @@ fn internal_issues_only_six_files_for_dns_ipv4_and_ipv6()
     assert_eq!(fs::read_dir(stage)?.count(), 1);
     let authority = Layout::new(stage, Role::Authority).tls();
     let content = Layout::new(stage, Role::Content).tls();
-    let check = Command::new("openssl")
+    let check = crate::child::command("openssl")
       .args([
         "verify",
         "-purpose",

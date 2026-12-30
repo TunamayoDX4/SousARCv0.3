@@ -1,13 +1,15 @@
 //! Standalone entry point. It never searches the current directory for sources.
 use anyhow::{Context, Result, ensure};
-use clap::{Command, FromArgMatches, Subcommand};
+use clap::{Command, Subcommand};
 use sousarc_installer::{
-  Submission, Task, display, execute, menu, tui,
+  Submission, Task,
+  diagnostic::{self, Diagnostic, Stage},
+  execute, menu, tui,
 };
 use std::{
   env,
   io::{self, IsTerminal},
-  path::Path,
+  process::ExitCode,
 };
 
 fn command() -> Command {
@@ -50,7 +52,20 @@ fn standalone_options(mut cmd: Command) -> Command {
     })
 }
 
-fn main() -> Result<()> {
+fn main() -> ExitCode {
+  sousarc_startup::install_panic_hook();
+  let mut stage = Stage::Tool;
+  let result = sousarc_startup::catch_startup_panic(
+    std::panic::AssertUnwindSafe(|| run(&mut stage)),
+  );
+  match result {
+    Ok(Ok(code)) => code,
+    Ok(Err(error)) => Diagnostic::new(stage, &error).report(),
+    Err(error) => error.report("sousarc-installer"),
+  }
+}
+
+fn run(stage: &mut Stage) -> Result<ExitCode> {
   let exe = env::current_exe()
     .context("インストーラのパスを取得できません。")?;
   let root = exe
@@ -68,24 +83,15 @@ fn main() -> Result<()> {
       tui::available(),
       "対話端末が必要です。sousarc-installer --help で引数を確認してください。"
     );
-    return menu::run(root, true, command(), perform);
+    *stage = Stage::Menu;
+    menu::run(root, true, command(), perform)?;
+    return Ok(ExitCode::SUCCESS);
   }
-  let matches =
-    command().try_get_matches().unwrap_or_else(|err| {
-      if err.use_stderr()
-        && env::args_os().skip(1).any(|v| {
-          display::path(Path::new(&v)) == display::HIDDEN
-        })
-      {
-        clap::Error::raw(
-          err.kind(),
-          "引数が不正です。入力値は非表示です。\n",
-        )
-        .exit()
-      }
-      err.exit()
-    });
-  let task = Task::from_arg_matches(&matches)?;
+  let task: Task = match diagnostic::parse(command()) {
+    Ok(task) => task,
+    Err(code) => return Ok(code),
+  };
+  *stage = task.stage();
   if let Task::Deploy { options, .. } | Task::Update(options) =
     &task
   {
@@ -96,12 +102,13 @@ fn main() -> Result<()> {
     );
   }
   perform(&task, &mut Submission::default())?;
-  Ok(())
+  Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use clap::FromArgMatches;
   #[test]
   fn standalone_commands_use_shared_arguments() {
     command().debug_assert();

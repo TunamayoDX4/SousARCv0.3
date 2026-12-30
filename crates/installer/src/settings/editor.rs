@@ -153,7 +153,11 @@ impl<'a> Editor<'a> {
       Err(error) => {
         self.error(
           "設定を検証できませんでした",
-          format!("{error:#}"),
+          crate::diagnostic::Diagnostic::new(
+            crate::diagnostic::Stage::Settings,
+            &error,
+          )
+          .to_string(),
         );
       }
     }
@@ -191,7 +195,11 @@ impl<'a> Editor<'a> {
       Err(error) => {
         self.error(
           "項目を確定できませんでした",
-          format!("{error:#}"),
+          crate::diagnostic::Diagnostic::new(
+            crate::diagnostic::Stage::Settings,
+            &error,
+          )
+          .to_string(),
         );
       }
     }
@@ -609,9 +617,8 @@ fn review_text(review: &Review) -> String {
       "変更なし"
     };
     text.push_str(&format!(
-      "\n{}  [{status}]\n{}",
-      file.source.role.name(),
-      display::path(&file.source.path)
+      "\n{}  [{status}]",
+      file.source.role.name()
     ));
   }
   if !review.deletions.is_empty() {

@@ -23,6 +23,34 @@ pub fn stage_in(parent: &Path) -> Result<TempDir> {
   Ok(stage)
 }
 
+/// Store the mapping only in the private transaction directory. A failed
+/// rollback keeps this directory for an administrator's separate inspection.
+pub fn recovery_record(
+  dir: &Path,
+  destination: &Path,
+) -> Result<()> {
+  use std::io::Write;
+  let mut options = fs::OpenOptions::new();
+  options.create_new(true).write(true);
+  #[cfg(unix)]
+  {
+    use std::os::unix::fs::OpenOptionsExt;
+    options.mode(0o600);
+  }
+  let mut record = options.open(dir.join("recovery.json"))?;
+  serde_json::to_writer(
+    &mut record,
+    &serde_json::json!({
+      "destination": destination.to_str(),
+      "destination_bytes": destination.as_os_str().as_encoded_bytes(),
+      "saved": "previous"
+    }),
+  )?;
+  record.flush()?;
+  record.sync_all()?;
+  Ok(())
+}
+
 pub fn create_private_dir(dir: &Path) -> Result<()> {
   #[cfg(unix)]
   {

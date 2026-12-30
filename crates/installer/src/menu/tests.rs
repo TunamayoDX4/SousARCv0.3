@@ -12,14 +12,14 @@ use ratatui::{
 };
 
 fn press(
-  menu: &mut Menu<'_>,
+  menu: &mut Menu,
   code: KeyCode,
 ) -> Option<Option<Task>> {
   menu
     .event(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
-fn navigate(menu: &mut Menu<'_>, codes: &[KeyCode]) {
+fn navigate(menu: &mut Menu, codes: &[KeyCode]) {
   for &code in codes {
     assert!(
       press(menu, code).is_none(),
@@ -28,12 +28,12 @@ fn navigate(menu: &mut Menu<'_>, codes: &[KeyCode]) {
   }
 }
 
-fn submit(menu: &mut Menu<'_>, text: &str) -> Option<Task> {
+fn submit(menu: &mut Menu, text: &str) -> Option<Task> {
   menu.event(Event::Paste(text.to_owned()));
   press(menu, Enter).flatten()
 }
 
-fn prepare(m: &mut Menu<'_>, target: Target, debug: bool) {
+fn prepare(m: &mut Menu, target: Target, debug: bool) {
   let task = press(m, Enter).flatten().unwrap();
   assert!(
     matches!(task, Task::PrepareInstall { target:t, debug:d } if t==target && d==debug)
@@ -42,7 +42,7 @@ fn prepare(m: &mut Menu<'_>, target: Target, debug: bool) {
   assert_eq!(m.page(), Page::Input(Field::Path(Job::Deploy)));
 }
 
-fn menu() -> Menu<'static> {
+fn menu() -> Menu {
   let command =
     Task::augment_subcommands(Command::new("xtask"))
       .subcommand(Command::new("dev-build"))
@@ -50,7 +50,7 @@ fn menu() -> Menu<'static> {
   Menu::new(Path::new("source"), false, command)
 }
 
-fn standalone() -> Menu<'static> {
+fn standalone() -> Menu {
   let command = Command::new("sousarc-installer")
     .subcommand(Command::new("deploy"))
     .subcommand(Command::new("update"))
@@ -80,9 +80,8 @@ fn installer_review_preserves_input_and_system_skips_debug()
   assert!(submit(&mut m, "配布 先.tar.gz").is_none());
   assert_eq!(m.page(), Page::InstallerReview);
   let review = screen(&m)?;
-  for text in ["通常", "content", "Debug", "配布先.tar.gz"]
-  {
-    assert!(review.contains(text), "{text}");
+  for text in ["通常", "content", "Debug", "指定先"] {
+    assert!(review.contains(text));
   }
   assert!(matches!(
     press(&mut m, Enter),
@@ -282,7 +281,7 @@ fn xtask_can_use_a_payload_or_return_to_local_build() {
   }
 }
 
-fn screen(m: &Menu<'_>) -> Result<String> {
+fn screen(m: &Menu) -> Result<String> {
   let mut term = Terminal::new(TestBackend::new(100, 16))?;
   term.draw(|frame| m.draw(frame))?;
   Ok(
@@ -752,10 +751,10 @@ fn reordered_checks_use_the_selected_service_and_scope()
 #[test]
 fn output_hint_and_review_hide_sensitive_paths() -> Result<()> {
   let mut m = menu();
-  m.root = Path::new("https://user:fake-root@example.invalid");
+
   navigate(&mut m, &[Enter, Enter, Enter, Enter]);
   let hint = screen(&m)?;
-  assert!(hint.contains(display::HIDDEN));
+  assert!(hint.contains("既定の出力先"));
   assert!(!hint.contains("fake-root"));
   let path = "https://user:fake-output@example.invalid";
   for ch in path.chars() {
@@ -764,7 +763,7 @@ fn output_hint_and_review_hide_sensitive_paths() -> Result<()> {
   assert!(!screen(&m)?.contains("fake-output"));
   navigate(&mut m, &[Enter]);
   let review = screen(&m)?;
-  assert!(review.contains(display::HIDDEN));
+  assert!(review.contains("出力先"));
   assert!(!review.contains("fake-output"));
   assert_eq!(m.path(Job::Compile), Path::new(path));
   Ok(())
@@ -788,7 +787,7 @@ fn key_generation_requires_review_and_returns_home()
     assert_eq!(m.page(), Page::KeyReview(job));
     let summary = screen(&m)?;
     assert!(
-      summary.contains("鍵の保存先")
+      summary.contains("指定先")
         && summary.contains("上書きしません")
     );
     navigate(&mut m, &[Esc, Enter]);

@@ -51,36 +51,71 @@ pub(super) fn native_options(
 pub(super) fn run_artifacts(
   mut command: Command,
 ) -> Result<Vec<Value>> {
+  use sousarc_installer::diagnostic::Cause;
   let mut child = command
+    .stdin(Stdio::null())
+    .stderr(Stdio::null())
     .stdout(Stdio::piped())
     .spawn()
-    .context("Run Cargo build")?;
-  let stdout =
-    child.stdout.take().expect("Cargo stdout is piped");
-  let artifacts = read_artifacts(BufReader::new(stdout));
-  let status = child.wait().context("Wait for Cargo build")?;
-  ensure!(status.success(), "Cargo build failed: {status}");
-  artifacts.context("Read Cargo build output")
+    .context(Cause::BuildProcess)?;
+  let artifacts = child
+    .stdout
+    .take()
+    .context(Cause::InvalidOutput)
+    .and_then(|pipe| read_artifacts(BufReader::new(pipe)));
+  if artifacts.is_err() {
+    let _ = child.kill();
+  }
+  let status = child.wait().context(Cause::BuildProcess)?;
+  let artifacts = artifacts.context(Cause::InvalidOutput)?;
+  ensure!(status.success(), Cause::BuildProcess);
+  Ok(artifacts)
 }
 
-fn read_artifacts(stdout: impl BufRead) -> Result<Vec<Value>> {
+fn read_artifacts(
+  mut stdout: impl BufRead,
+) -> Result<Vec<Value>> {
+  const LINE_LIMIT: u64 = 4 * 1024 * 1024;
+  const MAX_ARTIFACTS: usize = 4096;
   let mut artifacts = Vec::new();
-  for line in stdout.lines() {
-    let line = line?;
-    let Ok(message) = serde_json::from_str::<Value>(&line)
-    else {
-      continue;
-    };
-    if message["reason"] == "compiler-message"
-      && let Some(rendered) =
-        message["message"]["rendered"].as_str()
+  let mut line = Vec::new();
+  loop {
+    line.clear();
+    use std::io::Read;
+    if (&mut stdout)
+      .take(LINE_LIMIT + 1)
+      .read_until(b'\n', &mut line)?
+      == 0
     {
-      eprint!("{rendered}");
+      break;
     }
+    ensure!(
+      line.len() as u64 <= LINE_LIMIT,
+      "Oversized Cargo response"
+    );
+    let message: Value = serde_json::from_slice(&line)
+      .context("Invalid Cargo response")?;
     if message["reason"] == "compiler-artifact"
       && message["executable"].is_string()
     {
-      artifacts.push(message);
+      ensure!(
+        artifacts.len() < MAX_ARTIFACTS,
+        "Too many Cargo artifacts"
+      );
+      let path = message["executable"]
+        .as_str()
+        .context("Missing executable")?;
+      ensure!(
+        Path::new(path).is_absolute()
+          && !path.chars().any(char::is_control),
+        "Invalid executable"
+      );
+      artifacts.push(serde_json::json!({
+        "target": {"name": message["target"]["name"], "kind": [message["target"]["kind"][0]]},
+        "package_id": message["package_id"],
+        "profile": {"test": message["profile"]["test"]},
+        "executable": path
+      }));
     }
   }
   Ok(artifacts)
@@ -158,5 +193,27 @@ mod tests {
       Path::new("/arbitrary target/authority-server")
     );
     assert!(server_paths(Vec::new(), &roles).is_err());
+  }
+
+  #[test]
+  fn reject_unbounded_or_malformed_output_without_diagnostic_text()
+   {
+    for bytes in [
+      b"private-value".to_vec(),
+      vec![b'x'; 4 * 1024 * 1024 + 1],
+    ] {
+      let error = read_artifacts(&bytes[..]).unwrap_err();
+      let diagnostic =
+        sousarc_installer::diagnostic::Diagnostic::new(
+          sousarc_installer::diagnostic::Stage::Build,
+          &error,
+        )
+        .to_string();
+      assert!(!diagnostic.contains("private-value"));
+    }
+    let diagnostic = br#"{"reason":"compiler-message","message":{"rendered":"PrivateValue"}}"#;
+    assert!(
+      read_artifacts(&diagnostic[..]).unwrap().is_empty()
+    );
   }
 }

@@ -36,12 +36,15 @@ esac
       (
         "cargo",
         r#"
+printf 'SENSITIVE_CARGO_STDERR\n' >&2
 if [ "$1" = "--version" ]; then echo 'cargo 1.90.0'; exit 0; fi
 case " $* " in
   *" --target test-target --target-dir $PWD/target/xtask/build "*) ;;
   *) exit 10 ;;
 esac
 printf '%s\n' "$*" >> "$PWD/compiled"
+printf '%s\n' '{"reason":"compiler-message","message":{"rendered":"SENSITIVE_CARGO_STDOUT"}}'
+if [ "$MODE" = broken-build ]; then exit 17; fi
 if [ "$MODE" = edit-config ]; then
   echo '# concurrent edit' >> "$PWD/app/etc/sousarc/authority/authority-server.toml"
 fi
@@ -79,7 +82,7 @@ fi
       (
         "openssl",
         r#"
-printf issued > "$ISSUED"
+printf issued > "$tools/../issued"
 while [ "$#" -gt 0 ]; do
   case "$1" in
     -keyout|-out) shift; printf '%s' "$MODE" > "$1" ;;
@@ -94,7 +97,7 @@ done
         "test-target",
         sousarc_layout::BuildInfo::NATIVE_TARGET,
       );
-      fs::write(&tool, format!("#!/bin/sh\nset -eu\n{body}"))
+      fs::write(&tool, format!("#!/bin/sh\nset -eu\ntools=${{0%/*}}\nread -r MODE < \"$tools/../mode\"\n[ -z \"${{SOUSARC_DATABASE_URL-}}${{SOUSARC_EXTERNAL_API_TOKEN-}}${{RUST_LOG-}}${{HTTPS_PROXY-}}\" ]\n{body}"))
         .unwrap();
       fs::set_permissions(
         tool,
@@ -102,6 +105,7 @@ done
       )
       .unwrap();
     }
+    fs::write(root.join("mode"), "first\n").unwrap();
     Project(tmp)
   }
 
@@ -115,9 +119,11 @@ done
       .current_dir(self.root())
       .env_clear()
       .env("PATH", self.root().join("tools"))
-      .env("ISSUED", self.root().join("issued"))
       .env("CARGO", "cargo")
-      .env("MODE", "first");
+      .env("SOUSARC_DATABASE_URL", "SENSITIVE_DB")
+      .env("SOUSARC_EXTERNAL_API_TOKEN", "SENSITIVE_TOKEN")
+      .env("RUST_LOG", "trace")
+      .env("HTTPS_PROXY", "SENSITIVE_PROXY");
     command
   }
 
@@ -127,17 +133,15 @@ done
     mode: &str,
     success: bool,
   ) -> Output {
-    let output = self
-      .command()
-      .args(args)
-      .env("MODE", mode)
-      .output()
+    fs::write(self.root().join("mode"), format!("{mode}\n"))
       .unwrap();
-    assert_eq!(
-      output.status.success(),
-      success,
-      "{args:?}\n{output:?}"
-    );
+    let output = self.command().args(args).output().unwrap();
+    for stream in [&output.stdout, &output.stderr] {
+      let text = String::from_utf8_lossy(stream);
+      assert!(!text.contains("SENSITIVE_"));
+      assert!(!text.contains(self.root().to_str().unwrap()));
+    }
+    assert_eq!(output.status.success(), success);
     output
   }
 

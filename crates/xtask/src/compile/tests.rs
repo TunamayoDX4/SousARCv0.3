@@ -345,16 +345,14 @@ fn standalone_native_and_tests_never_execute_harnesses() {
     })
     .collect();
   assert!(
-    names.iter().any(|name| name.starts_with("never_run-")),
-    "{names:?}"
+    names.iter().any(|name| name.starts_with("never_run-"))
   );
   assert!(
     names
       .iter()
-      .any(|name| name.starts_with("sousarc_authority-")),
-    "{names:?}"
+      .any(|name| name.starts_with("sousarc_authority-"))
   );
-  assert!(names.iter().any(|name| name.starts_with("sousarc_authority_server-")), "{names:?}");
+  assert!(names.iter().any(|name| name.starts_with("sousarc_authority_server-")));
   assert!(
     !names
       .iter()

@@ -241,7 +241,7 @@ impl Issuance {
       !paths
         .iter()
         .any(|path| other.contains(&root.join(path))),
-      "公開 HTTPS と内部 TLS の保存先が重複しています。別のパスを指定してください。"
+      crate::diagnostic::Cause::Duplicate
     );
     let issuance = Self {
       purpose,
@@ -254,22 +254,20 @@ impl Issuance {
   }
 
   fn check_empty(&self, root: &Path) -> Result<()> {
-    let mut missing = Vec::new();
+    let mut missing = 0;
     for relative in &self.paths {
       if !config::regular_file_exists(&root.join(relative))? {
-        missing.push(display::path(relative));
+        missing += 1;
       }
     }
     ensure!(
-      !missing.is_empty(),
+      missing != 0,
       "{} のファイルはすべて配置済みです。上書きしません。",
       self.purpose.label()
     );
     ensure!(
-      missing.len() == self.paths.len(),
-      "{} のファイルが一部だけ存在します。元の組から不足分を復元してください。\n{}",
-      self.purpose.label(),
-      missing.join("\n")
+      missing == self.paths.len(),
+      crate::diagnostic::Cause::PartialCertificates
     );
     Ok(())
   }
@@ -300,15 +298,13 @@ impl Issuance {
     )
   }
 
-  pub(super) fn report(&self) {
+  pub(super) fn report(&self) -> Result<()> {
+    use crate::diagnostic::Progress;
     match self.purpose {
-      Purpose::Internal => {
-        println!("相互 TLS 用の 6 ファイルを配置しました。")
-      }
-      Purpose::Https => println!(
-        "公開 HTTPS 用の 3 ファイルを配置しました。利用端末で etc/sousarc/content/tls/public-ca.pem を信頼する設定が必要です。"
-      ),
+      Purpose::Internal => Progress::InternalTls,
+      Purpose::Https => Progress::PublicTls,
     }
+    .send()
   }
 }
 
@@ -372,6 +368,6 @@ pub(crate) fn issue_internal(dest: &Path) -> Result<()> {
       Ok(())
     },
   )?;
-  issuance.report();
+  issuance.report()?;
   Ok(())
 }

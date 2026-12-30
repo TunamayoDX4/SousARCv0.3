@@ -2,7 +2,7 @@ use crate::{
   RollbackFailed, certs, check_absent, interactive,
   settings::Revision, tui, wizard,
 };
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Role, absolute_root, check_path};
 use std::{
   fs,
@@ -301,6 +301,7 @@ pub fn generate(
   check_output_paths(dir)?;
   let (mut authority, mut content) = tables()?;
   let certificates = if interactive {
+    let _echo = interactive::disable_echo()?;
     let Some(choice) = interactive::configure(
       io::stdin().lock(),
       io::stdout().lock(),
@@ -324,7 +325,7 @@ pub(crate) fn write(
   content: &Table,
 ) -> Result<()> {
   let dir = standalone_root(dir)?;
-  let destinations = check_output_paths(&dir)?;
+  check_output_paths(&dir)?;
   // Stay on the destination filesystem, even when the root itself has
   // yet to be created. Publish only after every file is prepared.
   let mut ancestor = dir.as_path();
@@ -378,17 +379,10 @@ pub(crate) fn write(
     )
   })?;
   if certificates.https == Certificates::Generate {
-    println!(
-      "ブラウザーで信頼する開発用 CA: {}",
-      crate::display::path(
-        &Layout::new(&dir, Role::Content)
-          .tls()
-          .join("public-ca.pem")
-      )
-    );
+    crate::diagnostic::Progress::PublicTls.send()?;
   }
-  for path in destinations {
-    println!("Generated {}", crate::display::path(&path));
+  for role in Role::ALL {
+    crate::diagnostic::Progress::Config(role, true).send()?;
   }
   Ok(())
 }
@@ -595,25 +589,15 @@ fn publish(
     check(&published)
   })();
   if let Err(error) = result {
-    let mut failures = Vec::new();
+    let mut failed = false;
     for path in published.iter().rev() {
-      if let Err(cleanup) = fs::remove_file(path) {
-        failures.push(format!("{}: {cleanup}", path.display()));
-      }
+      failed |= fs::remove_file(path).is_err();
     }
     for path in created_dirs.iter().rev() {
-      if let Err(cleanup) = fs::remove_dir(path) {
-        failures.push(format!("{}: {cleanup}", path.display()));
-      }
+      failed |= fs::remove_dir(path).is_err();
     }
-    if !failures.is_empty() {
-      return Err(
-        anyhow!(
-          "{error:#}; remove newly generated settings: {}",
-          failures.join(", ")
-        )
-        .context(RollbackFailed),
-      );
+    if failed {
+      return Err(error.context(RollbackFailed));
     }
     return Err(error);
   }
@@ -651,11 +635,25 @@ pub(crate) fn tables() -> Result<(Table, Table)> {
   let web = example
     .remove("content")
     .context("Missing [content] in examples/local.toml")?;
-  let content = Table::from_iter([
+  let mut content = Table::from_iter([
     ("content".into(), web),
     ("authority".into(), Value::Table(limits)),
     ("images".into(), Value::Table(image_limits)),
   ]);
+  for (role, table) in [
+    (Role::Authority, &mut authority),
+    (Role::Content, &mut content),
+  ] {
+    let parsed = sousarc_config::validate(
+      role,
+      &Layout::new("", role).config(),
+      &toml::to_string(table)?,
+    )?;
+    table.insert(
+      "logging".into(),
+      Value::try_from(parsed.logging)?,
+    );
+  }
   Ok((authority, content))
 }
 
@@ -678,7 +676,7 @@ mod tests {
     let content: Table = toml::from_str(&fs::read_to_string(
       Layout::new(&dest, Role::Content).config(),
     )?)?;
-    assert_eq!(authority.len(), 4);
+    assert_eq!(authority.len(), 5);
     assert_eq!(
       authority["storage"]["driver"].as_str(),
       Some("fjall")
@@ -714,7 +712,7 @@ mod tests {
         .as_integer(),
       Some(604800)
     );
-    assert_eq!(content.len(), 3);
+    assert_eq!(content.len(), 4);
     assert_eq!(
       content["authority"].as_table().unwrap().len(),
       2
@@ -973,7 +971,7 @@ mod tests {
         .to_string()
         .contains("Incomplete development TLS set")
     );
-    assert!(error.to_string().contains("client.key"));
+    assert!(!error.to_string().contains("client.key"));
     assert_eq!(
       fs::read_to_string(first)?,
       "existing certificate"
@@ -1167,8 +1165,7 @@ mod tests {
         .output()?;
       assert!(
         output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+        "certificate verification"
       );
     }
     publish(stage.path(), &existing, &files, |_| Ok(()))?;

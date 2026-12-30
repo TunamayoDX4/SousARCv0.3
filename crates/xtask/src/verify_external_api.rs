@@ -7,6 +7,7 @@ use reqwest::{
 };
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sousarc_installer::diagnostic::Cause;
 use sousarc_model::{DocumentHeader, Entry, Kind, SaveReceipt};
 use sousarc_ssdf::{
   Document, decode_named,
@@ -79,20 +80,6 @@ pub(crate) struct Options {
   parent_handle: Option<String>,
 }
 
-pub(crate) fn safe_argument_error(
-  error: clap::Error,
-) -> clap::Error {
-  if error.use_stderr() {
-    // Clap's default diagnostic can quote unexpected argument values.
-    clap::Error::raw(
-      error.kind(),
-      "Invalid arguments. Run cargo xtask verify-external-api --help. Supply credentials through stdin or the environment.\n",
-    )
-  } else {
-    error
-  }
-}
-
 pub(crate) fn run(options: &Options) -> Result<()> {
   let base = options.endpoint.api_base()?;
   ensure!(
@@ -124,13 +111,31 @@ pub(crate) fn run(options: &Options) -> Result<()> {
     .build()
     .context("Start HTTPS client runtime")?
     .block_on(async {
-      api.verify_reads(&options.query).await?;
+      api
+        .verify_reads(&options.query)
+        .await
+        .map_err(|error| classify(error, Cause::ApiRead))?;
       if let Some(parent) = &options.parent_handle {
-        api.verify_writes(parent).await?;
+        api
+          .verify_writes(parent)
+          .await
+          .map_err(|error| classify(error, Cause::ApiWrite))?;
       }
-      println!("Public external API verification passed");
+      sousarc_installer::diagnostic::Progress::ApiVerified
+        .send()?;
       Ok(())
     })
+}
+
+fn classify(
+  error: anyhow::Error,
+  fallback: Cause,
+) -> anyhow::Error {
+  if error.is::<Cause>() {
+    error
+  } else {
+    error.context(fallback)
+  }
 }
 
 fn public_base(origin: &str) -> Result<Url> {
@@ -275,6 +280,8 @@ impl Api {
       .pop_if_empty()
       .extend(path);
 
+    let writes = matches!(method, Method::POST | Method::PATCH)
+      && path.first() != Some(&"handles");
     let creates_page =
       method == Method::POST && path == ["pages"];
     let mut request = self
@@ -287,7 +294,13 @@ impl Api {
       request = request.json(payload);
     }
     let mut response =
-      request.send().await.map_err(transport_error)?;
+      request.send().await.map_err(|error| {
+        if writes {
+          anyhow!(Cause::UnknownWrite)
+        } else {
+          transport_error(error)
+        }
+      })?;
     let status = response.status();
     check_status(status, creates_page)?;
     let actual = response
@@ -305,7 +318,13 @@ impl Api {
 
     let mut bytes = Vec::new();
     while let Some(chunk) =
-      response.chunk().await.map_err(transport_error)?
+      response.chunk().await.map_err(|error| {
+        if writes {
+          anyhow!(Cause::UnknownWrite)
+        } else {
+          transport_error(error)
+        }
+      })?
     {
       ensure!(
         chunk.len() <= MAX_RESPONSE_BYTES - bytes.len(),
@@ -324,8 +343,7 @@ fn check_status(
   ensure!(
     status == StatusCode::OK
       || (creates_page && status == StatusCode::CREATED),
-    "HTTP {}",
-    status.as_u16()
+    Cause::Http(status.as_u16())
   );
   Ok(())
 }
@@ -333,11 +351,9 @@ fn check_status(
 fn transport_error(error: reqwest::Error) -> anyhow::Error {
   // Raw HTTP and parsing errors can include URLs, headers or remote values.
   if error.is_timeout() {
-    anyhow!("HTTPS request timed out")
+    anyhow!(Cause::ApiTimeout)
   } else if error.is_connect() {
-    anyhow!(
-      "HTTPS connection failed (check the origin and TLS certificate)"
-    )
+    anyhow!(Cause::ApiConnection)
   } else {
     anyhow!("HTTPS request failed")
   }
@@ -354,7 +370,8 @@ fn json_response<T: DeserializeOwned>(
 struct SearchResponse {
   hits: Vec<SearchHit>,
   node_hits: Vec<SearchNodeHit>,
-  incomplete: bool,
+  #[serde(rename = "incomplete")]
+  _incomplete: bool,
 }
 
 #[derive(Deserialize)]
@@ -559,7 +576,7 @@ impl Api {
         "Invalid hierarchy summary"
       );
     }
-    println!("Handle details and hierarchy OK");
+
     Ok(())
   }
 
@@ -573,12 +590,6 @@ impl Api {
       )
       .await?;
     let target = search.target()?;
-    println!(
-      "Search OK (document_hits={}, node_hits={}, incomplete={})",
-      search.hits.len(),
-      search.node_hits.len(),
-      search.incomplete
-    );
 
     let metadata = self.metadata(target.handle).await?;
     ensure!(
@@ -660,10 +671,6 @@ impl Api {
       find_node(&body["doc-root"], key) == Some(&subtree),
       "Node subtree differs from the SSDF document"
     );
-    println!(
-      "Handle, metadata, SSDF and nodes OK (node_count={})",
-      nodes.nodes.len()
-    );
 
     for (format, media_type) in [
       ("markdown", "text/markdown"),
@@ -682,7 +689,6 @@ impl Api {
         .await
         .with_context(|| format!("Export {format}"))?;
       check_export(format, &bytes, &metadata, &ssdf)?;
-      println!("Export {format} OK");
     }
     let bytes = self
       .request(
@@ -699,7 +705,7 @@ impl Api {
       .await
       .context("Export annotated")?;
     check_annotated(&bytes, handle, &metadata.revision, &ssdf)?;
-    println!("Export annotated OK");
+    sousarc_installer::diagnostic::Progress::ApiReads.send()?;
     Ok(())
   }
 }
@@ -856,7 +862,7 @@ impl Api {
         },
       },
     });
-    println!("Creating disposable Page {id}");
+
     let created: CreatedPage = self
       .json(
         "Create Page",
@@ -995,9 +1001,8 @@ impl Api {
     );
     let document = ssdf_json(&self.ssdf(handle).await?)?;
     check_inserted_node(&document, key)?;
-    println!(
-      "Page create, patch, reserve, insert and replay OK"
-    );
+    sousarc_installer::diagnostic::Progress::ApiWrites
+      .send()?;
     Ok(())
   }
 }

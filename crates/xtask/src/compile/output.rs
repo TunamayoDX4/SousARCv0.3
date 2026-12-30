@@ -159,6 +159,10 @@ impl Output {
   ) -> Result<()> {
     let backup = stage.path().join("previous");
     fs::create_dir(&backup)?;
+    sousarc_installer::staging::recovery_record(
+      stage.path(),
+      &self.root,
+    )?;
     for relative in paths {
       let from = stage.path().join(relative);
       let to = self.root.join(relative);
@@ -193,7 +197,7 @@ impl Output {
       Ok(())
     })();
     if let Err(error) = result {
-      let mut failed = Vec::new();
+      let mut failed = false;
       for (relative, had_previous, installed) in
         moved.into_iter().rev()
       {
@@ -207,19 +211,11 @@ impl Output {
           }
           Ok(())
         })();
-        if let Err(restore_error) = restored {
-          failed.push(format!(
-            "{} ({restore_error})",
-            to.display()
-          ));
-        }
+        failed |= restored.is_err();
       }
-      if !failed.is_empty() {
-        let saved = stage.keep();
-        return Err(error.context(format!(
-          "復元できなかったコンパイル成果物\n{}\n退避先  {}",
-          failed.join("\n"), saved.display()
-        )).context(crate::RollbackFailed));
+      if failed {
+        let _ = stage.keep();
+        return Err(error.context(crate::RollbackFailed));
       }
       return Err(error.context("Publish compile artifacts"));
     }
@@ -343,10 +339,18 @@ mod tests {
       })
       .unwrap_err();
     assert!(error.is::<crate::RollbackFailed>());
-    assert!(format!("{error:#}").contains("content"));
-    assert!(format!("{error:#}").contains(
-      &backup.parent().unwrap().display().to_string()
-    ));
+    let diagnostic =
+      sousarc_installer::diagnostic::Diagnostic::new(
+        sousarc_installer::diagnostic::Stage::Build,
+        &error,
+      )
+      .to_string();
+    assert!(diagnostic.contains("再実行を停止"));
+    assert!(!diagnostic.contains("simulated"));
+    assert!(
+      !diagnostic
+        .contains(backup.parent().unwrap().to_str().unwrap())
+    );
     assert_eq!(
       fs::read_to_string(root.join("authority"))?,
       "old"

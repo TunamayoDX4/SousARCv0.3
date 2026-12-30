@@ -135,23 +135,20 @@ pub fn config_error(
   error.with_config(Path::new(&path(file)))
 }
 
-// Layout and permission errors can repeat a path or one of its components
-// anywhere in the context chain. Do not attach that chain to the fallback.
+// A path error can quote a file, a component, or its resolved directory.
+// Preserve only closed causes and never render the upstream error chain.
 pub(crate) fn path_error(
-  path: &Path,
+  _path: &Path,
   error: anyhow::Error,
-  fallback: &str,
+  fallback: &'static str,
 ) -> anyhow::Error {
-  // The underlying operation may have resolved a relative path against
-  // a working directory that itself must not appear in the diagnostic.
-  let absolute = std::path::absolute(path);
-  if self::path(absolute.as_deref().unwrap_or(path)) == HIDDEN
-    || !visible_text(&format!("{error:#}"))
+  if error.is::<StartupError>()
+    || error.is::<crate::diagnostic::Cause>()
+    || error.is::<crate::RollbackFailed>()
   {
-    anyhow::anyhow!("{fallback} {}", HIDDEN)
-  } else {
-    error
+    return error;
   }
+  anyhow::anyhow!(fallback)
 }
 
 #[cfg(test)]

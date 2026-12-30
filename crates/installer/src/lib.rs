@@ -1,8 +1,10 @@
 //! Shared terminal UI and deployment engine. No compiler or source tree required.
 mod certs;
 pub mod checks;
+pub mod child;
 pub mod commands;
 mod config;
+pub mod diagnostic;
 pub mod display;
 pub mod distribution;
 mod interactive;
@@ -264,13 +266,13 @@ pub fn execute(
     }
     Ok(tui::Flow::Done)
   })();
-  if !path.is_some_and(|p| sensitive_path(p)) {
-    return result;
+  if let Err(error) = &result
+    && path.is_some_and(|p| sensitive_path(p))
+    && !error.is::<RollbackFailed>()
+  {
+    return Err(anyhow::anyhow!(
+      "処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。"
+    ));
   }
-  result.map_err(|error| {
-    let filtered = anyhow::anyhow!("処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。");
-    if error.is::<RollbackFailed>() {
-      filtered.context("自動復元が完了していません。再試行せず退避先を確認してください。").context(RollbackFailed)
-    } else { filtered }
-  })
+  result
 }

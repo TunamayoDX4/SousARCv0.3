@@ -2,7 +2,7 @@ use crate::{
   RollbackFailed, parent, permissions::Policy,
   settings::Revision, staging,
 };
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use sousarc_layout::check_path;
 #[cfg(any(unix, test))]
 use sousarc_layout::{Layout, Role};
@@ -110,6 +110,7 @@ impl Change {
     let dest = root.join(&entry.relative);
     let temp = Scratch(staging::stage_in(parent(&dest))?);
     let new = temp.path().join(&entry.relative);
+    staging::recovery_record(temp.path(), &dest)?;
     copy(&stage.join(&entry.relative), &new)?;
     walk(&new, &|path| policy.apply(temp.path(), path))?;
     Ok(Self {
@@ -262,31 +263,18 @@ pub(super) fn publish(
     validate()
   })();
   let Err(error) = result else { return Ok(()) };
-  let mut failures = Vec::new();
+  let mut failed = false;
   for mut change in changes.into_iter().rev() {
-    if let Err(restore) = change.restore() {
-      failures.push(format!(
-        "{} の復元に失敗しました（{restore}）。退避先は {} です。",
-        change.dest.display(), change.temp.path().display()
-      ));
-      // Retain the only known good copy on recovery failure.
+    if change.restore().is_err() {
+      failed = true;
       change.temp.0.disable_cleanup(true);
     }
   }
   for path in created.iter().rev() {
-    if let Err(e) = fs::remove_dir(path) {
-      failures.push(format!(
-        "新規ディレクトリ {} の復元に失敗しました（{e}）。",
-        path.display()
-      ));
-    }
+    failed |= fs::remove_dir(path).is_err();
   }
-  if !failures.is_empty() {
-    bail!(
-      error
-        .context(failures.join("\n"))
-        .context(RollbackFailed)
-    );
+  if failed {
+    return Err(error.context(RollbackFailed));
   }
   Err(error)
 }
@@ -294,6 +282,7 @@ pub(super) fn publish(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use anyhow::bail;
 
   #[test]
   fn failure_after_publication_restores_files_and_removes_new_entries()
@@ -345,10 +334,7 @@ mod tests {
       },
     )
     .unwrap_err();
-    assert!(
-      error.to_string().contains("bad verification"),
-      "{error:#}"
-    );
+    assert!(error.to_string().contains("bad verification"));
     assert_eq!(
       fs::read(root.path().join(auth.executable()))?,
       b"old"
@@ -356,6 +342,70 @@ mod tests {
     assert_eq!(fs::read(previous)?, b"old");
     assert!(!root.path().join(content.executable()).exists());
     assert!(!root.path().join(auth.info()).exists());
+    Ok(())
+  }
+
+  #[cfg(unix)]
+  #[test]
+  fn failed_restore_keeps_a_private_record_without_replaying_the_location()
+  -> Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    let root = tempfile::tempdir()?;
+    let stage = tempfile::tempdir()?;
+    let policy = Policy::new(false, &Role::ALL)?;
+    let path = Layout::new("", Role::Authority).executable();
+    let destination = root.path().join(&path);
+    fs::create_dir_all(parent(&destination))?;
+    fs::create_dir_all(parent(&stage.path().join(&path)))?;
+    fs::write(&destination, b"old")?;
+    fs::write(stage.path().join(&path), b"new")?;
+    let error = publish(
+      root.path(),
+      stage.path(),
+      &[Entry {
+        relative: path,
+        replace: true,
+      }],
+      &policy,
+      &[],
+      || {
+        fs::remove_file(&destination)?;
+        bail!("PrivateValue")
+      },
+    )
+    .unwrap_err();
+    assert!(error.is::<RollbackFailed>());
+    let text = crate::diagnostic::Diagnostic::new(
+      crate::diagnostic::Stage::Update,
+      &error,
+    )
+    .to_string();
+    assert!(text.contains("再実行を停止"));
+    assert!(
+      !text.contains("PrivateValue")
+        && !text.contains(root.path().to_str().unwrap())
+    );
+    let saved = fs::read_dir(parent(&destination))?
+      .filter_map(|entry| entry.ok())
+      .find(|entry| entry.path().join("recovery.json").exists())
+      .unwrap()
+      .path();
+    assert_eq!(
+      saved.metadata()?.permissions().mode() & 0o777,
+      0o700
+    );
+    let record = saved.join("recovery.json");
+    assert_eq!(
+      record.metadata()?.permissions().mode() & 0o777,
+      0o600
+    );
+    let data: serde_json::Value =
+      serde_json::from_slice(&fs::read(record)?)?;
+    assert!(
+      data["destination"]
+        == destination.to_string_lossy().as_ref()
+    );
+    assert!(fs::read(saved.join("previous"))? == b"old");
     Ok(())
   }
 }

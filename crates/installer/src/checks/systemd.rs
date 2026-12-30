@@ -16,7 +16,7 @@ mod linux {
   use anyhow::{Context, bail, ensure};
   use sousarc_layout::Role;
   use sousarc_startup::io_cause;
-  use std::{ffi::OsStr, process::Command};
+  use std::ffi::OsStr;
 
   pub(in super::super) fn run(
     options: &Systemd,
@@ -77,8 +77,7 @@ mod linux {
         ));
         continue;
       }
-      let label =
-        format!("{} {scope_name} {name}", role.name());
+      let label = format!("{} {scope_name}", role.name());
       match query(program, options.scope, name) {
         Ok(State::Active) => {
           report.pass(format!("{label} 稼働中（active）"))
@@ -98,8 +97,8 @@ mod linux {
         Ok(State::Transition(state)) => report.fail(format!(
           "{label} 状態遷移中または不明（ActiveState={state}）"
         )),
-        Err(error) => {
-          report.fail(format!("{label} 照会失敗（{error}）"))
+        Err(_) => {
+          report.fail(format!("{label} 照会失敗。ユーザーセッションと systemctl の応答を確認してください。"))
         }
       }
     }
@@ -122,41 +121,43 @@ mod linux {
     scope: Scope,
     name: &str,
   ) -> Result<State> {
-    let output = Command::new(program)
-      .arg(match scope {
-        Scope::Preview => "--user",
-        Scope::System => "--system",
-      })
-      .args([
-        "show",
-        "--all",
-        "-p",
-        "LoadState",
-        "-p",
-        "ActiveState",
-        "--",
-        name,
-      ])
-      .output()
-      .map_err(|error| {
-        anyhow::anyhow!(
-          "systemctl を実行できません。{}",
-          io_cause(&error)
-        )
-      })?;
+    let mut command = crate::child::systemd(
+      program.to_str().context("systemctl")?,
+    );
+    let (status, stdout) = crate::child::capture(
+      command
+        .arg(match scope {
+          Scope::Preview => "--user",
+          Scope::System => "--system",
+        })
+        .args([
+          "show",
+          "--all",
+          "-p",
+          "LoadState",
+          "-p",
+          "ActiveState",
+          "--",
+          name,
+        ]),
+      8192,
+    )
+    .map_err(|error| {
+      anyhow::anyhow!(
+        "systemctl を実行できません。{}",
+        io_cause(&error)
+      )
+    })?;
     // A nonexistent unit may still provide valid properties with a nonzero
     // status. Other failures (e.g. cannot connect to the bus) need a distinct
     // diagnosis. Never print raw systemctl stdout/stderr or arbitrary values.
-    let properties = std::str::from_utf8(&output.stdout).ok();
+    let properties = std::str::from_utf8(&stdout).ok();
     let state = properties.map(parse).transpose();
-    if !output.status.success() {
+    if !status.success() {
       if matches!(&state, Ok(Some(State::Missing))) {
         return Ok(State::Missing);
       }
-      bail!(
-        "systemctl の照会が失敗しました（{}）。",
-        output.status
-      );
+      bail!("systemctl の照会が失敗しました（{}）。", status);
     }
     state?.context("systemctl の応答が UTF-8 ではありません。")
   }
@@ -282,11 +283,14 @@ esac
       inspect(&mut report, &options, script.as_os_str());
       assert_eq!(report.failures, 1);
       assert!(
-        report.lines.iter().any(|line| line.contains("稼働中"))
+        report
+          .lines()
+          .iter()
+          .any(|line| line.contains("稼働中"))
       );
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.contains("異常終了"))
       );
@@ -296,13 +300,16 @@ esac
       let mut report = Report::default();
       inspect(&mut report, &options, script.as_os_str());
       assert_eq!(report.failures, 0);
-      assert_eq!(report.lines.len(), 2);
+      assert_eq!(report.lines().len(), 2);
       options.role = None;
       let mut report = Report::default();
       inspect(&mut report, &options, script.as_os_str());
       assert_eq!(report.failures, 1);
       assert!(
-        report.lines.iter().any(|line| line.contains("未導入"))
+        report
+          .lines()
+          .iter()
+          .any(|line| line.contains("未導入"))
       );
       options.authority_unit = Some("other.service".into());
       let mut report = Report::default();
@@ -310,12 +317,12 @@ esac
       assert_eq!(report.failures, 2);
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.contains("照会失敗"))
       );
       assert!(
-        !report.lines.join("\n").contains("private-value")
+        !report.lines().join("\n").contains("private-value")
       );
       Ok(())
     }

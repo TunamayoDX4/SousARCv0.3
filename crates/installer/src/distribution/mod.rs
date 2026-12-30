@@ -110,18 +110,14 @@ pub struct Options {
 }
 
 pub(crate) fn verify(dest: &Path) -> Result<()> {
-  verified(dest, |root, found| {
+  verified(dest, |_, found| {
     for (&role, info) in &found.roles {
-      report(role.binary(), info);
+      report(Some(role), info)?;
     }
     if let Some(web) = &found.web {
-      report("web", web);
+      report(None, web)?;
     }
-    println!(
-      "配備の検証に成功しました  {}",
-      crate::display::path(root)
-    );
-    Ok(())
+    crate::diagnostic::Progress::Verified.send()
   })
 }
 
@@ -140,16 +136,36 @@ pub(crate) fn verified<T>(
     root.display()
   );
   let roles: Vec<_> = found.roles.keys().copied().collect();
+  let policy = crate::permissions::Policy::new(
+    root.parent().is_none(),
+    &roles,
+  )?;
+  for &role in &roles {
+    policy.check_logging(&Layout::new(&root, role), false)?;
+  }
   let scratch = scratch(root.parent().is_none())?;
   // Also validate private/public key pair consistency as the installer.
   signature::stage_keys(&root, scratch.path(), &roles)?;
   inspect(&root, &found)
 }
 
-fn report(component: &str, info: &BuildInfo) {
-  println!(
-    "{component}  {}  {}{}  {}  {}  command={} target={}",
-    info.version,
+fn report(
+  server: Option<Role>,
+  info: &BuildInfo,
+) -> Result<()> {
+  use std::io::Write;
+  // Legacy signed metadata can contain arbitrary version strings.
+  // The commit, command and target have closed validation in BuildInfo.
+  info.validate(server.unwrap_or(Role::Content))?;
+  let component = server.map_or("web", Role::binary);
+  let version = if info.version == env!("CARGO_PKG_VERSION") {
+    env!("CARGO_PKG_VERSION")
+  } else {
+    "旧版"
+  };
+  writeln!(
+    std::io::stdout().lock(),
+    "{component}  {version}  {}{}  {}  command={} target={}",
     info.git.commit,
     if info.git.dirty { "+dirty" } else { "" },
     if info.build.release {
@@ -157,10 +173,10 @@ fn report(component: &str, info: &BuildInfo) {
     } else {
       "debug"
     },
-    info.built_at,
     info.build.command,
     info.build.target,
-  );
+  )?;
+  Ok(())
 }
 
 fn scratch(system: bool) -> Result<Scratch> {
@@ -292,6 +308,14 @@ impl Pending {
     check: impl FnOnce() -> Result<()>,
   ) -> Result<()> {
     let root = &self.dest.root;
+    // An upgrade adds private directories outside the artifact transaction.
+    // A running writer may already have populated them when rollback starts.
+    for &role in &self.roles {
+      let layout = Layout::new(root, role);
+      if layout.data().is_dir() {
+        self.policy.prepare_logging(&layout)?;
+      }
+    }
     transaction::publish(
       root,
       self.stage.path(),
@@ -303,6 +327,9 @@ impl Pending {
           issuance.check_published(root)?;
         }
         for &role in &self.roles {
+          self
+            .policy
+            .check_logging(&Layout::new(root, role), false)?;
           inspect::check_role(
             root,
             role,
@@ -314,31 +341,11 @@ impl Pending {
       },
     )?;
     for issuance in &self.tls {
-      issuance.report();
+      issuance.report()?;
     }
-    settings::report_single_service(&self.revisions);
+    settings::report_single_service(&self.revisions)?;
     for &role in &self.roles {
-      let layout = Layout::new(root, role);
-      println!(
-        "{}  {}",
-        role.name(),
-        crate::display::path(root)
-      );
-      for path in [
-        layout.executable(),
-        layout.build_info(),
-        layout.config(),
-      ] {
-        if path.is_file() {
-          println!("  {}", crate::display::path(&path));
-        }
-      }
-      if role == Role::Content && layout.frontend().is_dir() {
-        println!(
-          "  {}",
-          crate::display::path(&layout.frontend())
-        );
-      }
+      crate::diagnostic::Progress::Installed(role).send()?;
     }
     Ok(())
   }
@@ -632,13 +639,9 @@ pub(crate) fn deploy(
   )?;
   pending.install(|| Ok(()))?;
   if update {
-    println!(
-      "更新が完了しました。稼働中のサーバーには再起動後に反映されます。"
-    );
+    crate::diagnostic::Progress::Updated.send()?;
   } else if !issued {
-    println!(
-      "TLS 証明書、接続先と認証設定を確認してから起動してください。"
-    );
+    crate::diagnostic::Progress::TlsRequired.send()?;
   }
   Ok(Flow::Done)
 }

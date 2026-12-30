@@ -60,14 +60,8 @@ fn metadata(
   complete: bool,
 ) -> Result<(BuildInfo, Option<BuildInfo>)> {
   let layout = Layout::new(root, role);
-  signature::verify(root, role, complete).with_context(
-    || {
-      format!(
-        "{} の署名または成果物を検証できません。",
-        role.name()
-      )
-    },
-  )?;
+  signature::verify(root, role, complete)
+    .context(crate::diagnostic::Cause::InvalidSignature)?;
   let server = if present(&layout.build_info())? {
     let info = BuildInfo::read(&layout.build_info(), role)?;
     ensure!(
@@ -162,6 +156,7 @@ pub(super) fn check_role(
   ] {
     require_dir(&path, root, policy)?;
   }
+  policy.check_logging(&layout, true)?;
   if role == Role::Authority {
     require_dir(&layout.images(), root, policy)?;
   } else {
@@ -255,7 +250,7 @@ mod tests {
     for role in Role::ALL {
       let error =
         check_role(&root, role, &policy, true).unwrap_err();
-      assert!(error.to_string().contains("署名"), "{error:#}");
+      assert!(error.to_string().contains("署名"));
     }
     Ok(())
   }

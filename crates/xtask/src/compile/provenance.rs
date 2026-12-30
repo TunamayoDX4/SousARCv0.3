@@ -5,8 +5,7 @@ use sousarc_layout::{
   SCHEMA_VERSION,
 };
 use std::{
-  env,
-  io::{self, Read},
+  env, io,
   path::Path,
   process::{Command, Stdio},
 };
@@ -86,7 +85,9 @@ pub(super) fn rustc_info(workspace: &Path) -> Result<String> {
     .or_else(|| env::var_os("CARGO_BUILD_RUSTC"))
     .unwrap_or_else(|| "rustc".into());
   command_output(
-    Command::new(rustc).current_dir(workspace).arg("-vV"),
+    sousarc_installer::child::command(rustc)
+      .current_dir(workspace)
+      .arg("-vV"),
     "rustc version",
   )
 }
@@ -101,14 +102,14 @@ pub(super) fn host_target(rustc: &str) -> Result<&str> {
 
 fn git_info(workspace: &Path) -> Result<GitInfo> {
   let commit = command_output(
-    Command::new("git")
+    sousarc_installer::child::command("git")
       .current_dir(workspace)
       .args(["rev-parse", "HEAD"]),
     "Git commit",
   )?;
   // Drain without retaining paths. Branch names are arbitrary input and
   // have no role in checking the commit or the signed artifact.
-  let mut child = Command::new("git")
+  let mut child = sousarc_installer::child::command("git")
     .current_dir(workspace)
     .args([
       "status",
@@ -146,23 +147,10 @@ fn command_output(
   command: &mut Command,
   what: &'static str,
 ) -> Result<String> {
-  let mut child = command
-    .stdin(Stdio::null())
-    .stderr(Stdio::null())
-    .stdout(Stdio::piped())
-    .spawn()
-    .context(what)?;
-  let mut bytes = Vec::new();
-  let read = child
-    .stdout
-    .take()
-    .context(what)?
-    .take(4097)
-    .read_to_end(&mut bytes);
-  ensure!(
-    child.wait()?.success() && read? <= 4096,
-    "Cannot read build metadata"
-  );
+  let (status, bytes) =
+    sousarc_installer::child::capture(command, 4096)
+      .context(what)?;
+  ensure!(status.success(), "Cannot read build metadata");
   Ok(
     std::str::from_utf8(&bytes)
       .context(what)?

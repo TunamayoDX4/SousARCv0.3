@@ -1,8 +1,6 @@
 use super::{Report, environment, validate_source};
 use crate::{
-  display::{
-    self, config_error, path as safe_path, path_error,
-  },
+  display::{config_error, path_error},
   distribution,
   permissions::Policy,
   settings,
@@ -93,11 +91,7 @@ fn inspect(
   let mut peers = BTreeMap::new();
   for (&role, config) in configs {
     let layout = Layout::new(root, role);
-    report.pass(format!(
-      "{}.listen = {}",
-      role.name(),
-      config.listen
-    ));
+    report.pass(format!("{}.listen の設定", role.name()));
     if config.listen.port() == 0 {
       report.unchecked(format!(
         "{}.listen のポートは起動時に割り当てられます。",
@@ -132,7 +126,7 @@ fn tls<'a>(
   for &(setting, ref path) in &config.tls {
     // The server opens the exact configured path, also for certificates
     // managed by an external CA. Check the file type before reading PEM.
-    let label = format!("{setting} {}", safe_path(path));
+    let label = setting;
     let result = (|| -> Result<()> {
       let meta = fs::metadata(path)
         .map_err(|error| anyhow::anyhow!(io_cause(&error)))?;
@@ -155,7 +149,7 @@ fn tls<'a>(
       }
       Ok(())
     })();
-    if report.check(&label, result).is_some() {
+    if report.check(label, result).is_some() {
       files.insert(setting, TlsFile { setting, path });
     }
   }
@@ -187,19 +181,7 @@ fn tls<'a>(
   let with_config = |error: anyhow::Error| match error
     .downcast::<StartupError>(
   ) {
-    Ok(error) => {
-      // Transport diagnostics can embed the escaped paths of both files
-      // in a mismatched pair. Replace the whole target before rendering.
-      let error = config_error(error, &layout.config());
-      if files
-        .values()
-        .any(|file| safe_path(file.path) == display::HIDDEN)
-      {
-        error.with_target(display::HIDDEN).into()
-      } else {
-        error.into()
-      }
-    }
+    Ok(error) => config_error(error, &layout.config()).into(),
     Err(error) => error,
   };
   let server = report.check(
@@ -249,7 +231,7 @@ fn check_certificates(
     );
     return;
   };
-  let target = display::label(host);
+
   for (label, result) in [
     (
       "原典サーバー証明書",
@@ -265,12 +247,12 @@ fn check_certificates(
     ),
   ] {
     match result {
-      Ok(()) => report.pass(format!(
-        "{label}（配備済みの内部 TLS、接続先 {target}）"
-      )),
+      Ok(()) => {
+        report.pass(format!("{label}（配備済みの内部 TLS）"))
+      }
       Err(error) => {
         // Never repeat an unchecked path from a transport read error.
-        let error = error.with_target(target);
+        let error = error.with_target("");
         let message =
           format!("{label}（配備済みの内部 TLS）\n{error}");
         if direct {
@@ -315,14 +297,10 @@ fn dictionary(
       let cause = error.chain().find_map(|cause| cause.downcast_ref::<std::io::Error>())
         .map(io_cause)
         .unwrap_or_else(|| "辞書のメタデータ、形式または構成ファイルを読み込めません。".to_owned());
-      anyhow::anyhow!("{cause}（{}）", safe_path(&dir))
+      StartupError::new("検索辞書の配置", cause, "辞書の形式と読み取り権限を確認してください。").into()
     });
-  if layout.role() == Role::Content
-    && let Err(error) = &result
-  {
-    report.warn(format!(
-      "content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。{error}"
-    ));
+  if layout.role() == Role::Content && result.is_err() {
+    report.warn("content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。");
     return;
   }
   report.check(
@@ -369,7 +347,7 @@ fn image_directory(
   policy: &Policy,
   path: &Path,
 ) -> bool {
-  let label = format!("画像追加保存先 {}", safe_path(path));
+  let label = "画像追加保存先";
   let result = (|| -> Result<bool> {
     check_path(path)?;
     match fs::symlink_metadata(path) {
@@ -389,13 +367,10 @@ fn image_directory(
     Ok(false) => report.unchecked(format!(
       "{label}（未作成。起動時の作成可否は未確認）"
     )),
-    Err(error) => {
-      let error = path_error(
-        path,
-        error,
-        "保存先の経路と権限を確認してください。",
-      );
-      report.fail(format!("{label}\n{error:#}"));
+    Err(_) => {
+      report.fail(format!(
+        "{label}　保存先の経路と権限を確認してください。"
+      ));
       return false;
     }
   }
@@ -421,11 +396,9 @@ fn limits(report: &mut Report, a: Limits, c: Limits) {
     ),
   ] {
     if authority == content {
-      report.pass(format!(
-        "{setting} 両サービスで一致（{authority}）"
-      ));
+      report.pass(format!("{setting} 両サービスで一致"));
     } else {
-      report.fail(format!("{setting} 上限が不一致（authority={authority}, content={content}）"));
+      report.fail(format!("{setting} 上限が不一致"));
     }
   }
 }
@@ -462,7 +435,7 @@ fn cross_check(
   let same_port =
     a.listen.port() != 0 && a.listen.port() == c.listen.port();
   if same_port && overlap(a.listen, c.listen) {
-    report.fail(format!("authority.listen と content.listen が同じホスト上で競合します（{} / {}）", a.listen, c.listen));
+    report.fail("authority.listen と content.listen が同じホスト上で競合します。");
   } else if same_port
     && a.listen.is_ipv4() != c.listen.is_ipv4()
   {
@@ -483,7 +456,7 @@ fn cross_check(
       report.pass("content.authority_url と authority.listen の IP アドレス・ポートが一致");
       true
     } else {
-      report.unchecked(format!("content.authority_url と authority.listen の接続先整合（接続先ポート {port}, 待受 {}。別ホスト・DNS・中継の可能性）", a.listen));
+      report.unchecked("content.authority_url と authority.listen の接続先整合（別ホスト・DNS・中継の可能性）");
       false
     };
     check_certificates(report, peers, host, direct);
@@ -496,11 +469,11 @@ fn cross_check(
       && host.eq_ignore_ascii_case("localhost")
       && listens_on_default_loopback(c.listen.ip())
     {
-      report.pass("auth.public_origin と content.listen のポートが一致（localhost の名前解決は未確認）");
+      report.pass("auth.public_origin と content.listen のポートが一致（名前解決は未確認）");
     } else {
       // The browser-facing origin may be served by a reverse proxy, on a
       // different host or via port forwarding. Do not reject such layouts.
-      report.unchecked(format!("auth.public_origin と content.listen の直接接続設定（公開ポート {}, 待受 {}。公開側の DNS・中継・ポート転送の確認が必要）", url.port_or_known_default().unwrap_or_default(), c.listen));
+      report.unchecked("auth.public_origin と content.listen の直接接続設定（公開側の DNS・中継・ポート転送の確認が必要）");
     }
   }
 }
@@ -544,14 +517,14 @@ fn check_loopback(
         return false;
       }
     } else if listens_on_default_loopback(listen.ip()) {
-      report.pass("content.authority_url と authority.listen のポートが一致（localhost の名前解決は未確認）");
+      report.pass("content.authority_url と authority.listen のポートが一致（名前解決は未確認）");
       return true;
     } else if listen.ip().is_loopback() {
-      report.unchecked(format!("content.authority_url と authority.listen のポートは一致しますが、localhost が {} に解決されるかは環境によります。", listen.ip()));
+      report.unchecked("content.authority_url と authority.listen のポートは一致します。名前解決を確認してください。");
       return false;
     }
   }
-  report.fail(format!("content.authority_url のループバック接続先と authority.listen が直接接続できる設定になっていません（接続先ポート {port}, 待受 {listen}）。中継構成の場合はその設定を確認してください。"));
+  report.fail("content.authority_url のループバック接続先と authority.listen が直接接続できる設定になっていません。中継構成の場合はその設定を確認してください。");
   false
 }
 
@@ -587,14 +560,14 @@ mod tests {
     let mut report = Report::default();
     tls(&mut report, &layout, &policy, &config);
     dictionary(&mut report, &layout, &config);
-    let output = report.lines.join("\n");
+    let output = report.lines().join("\n");
     assert_eq!(report.failures, 2);
     assert!(output.contains("設定項目　content.cert"));
     assert!(output.contains("設定項目　content.authority_ca"));
-    assert!(output.contains("対象　（非表示）"));
+    assert!(!output.contains("private-cert"));
     assert!(output.contains("content.search_dictionary"));
     assert!(output.contains("中継"));
-    assert!(output.contains("tls/web.key"));
+    assert!(!output.contains("tls/web.key"));
     for secret in ["private-", "-----BEGIN", "://", "\x1b"] {
       assert!(!output.contains(secret));
     }
@@ -609,7 +582,7 @@ mod tests {
     )?;
     let mut report = Report::default();
     tls(&mut report, &layout, &policy, &config);
-    let output = report.lines.join("\n");
+    let output = report.lines().join("\n");
     assert!(output.contains("失敗  content.cert"));
     assert!(!output.contains("private-"));
     Ok(())
@@ -640,11 +613,10 @@ mod tests {
     let mut report = Report::default();
     dictionary(&mut report, &layout, &config);
     images(&mut report, &layout, &policy, &config);
-    let output = report.lines.join("\n");
+    let output = report.lines().join("\n");
     assert_eq!(report.failures, 2);
     assert!(output.contains("authority.search_dictionary"));
     assert!(output.contains("画像追加保存先"));
-    assert!(output.contains(display::HIDDEN));
     assert!(!output.contains("private-root"));
     assert!(!output.contains('\x1B'));
     Ok(())
@@ -672,9 +644,9 @@ mod tests {
       "authority.max_relation_hops",
       "images.max_upload_bytes",
     ] {
-      assert!(report.lines.iter().any(
-        |line| line.contains(key) && line.contains("不一致")
-      ));
+      assert!(report.lines().iter().any(|line| {
+        line.contains(key) && line.contains("不一致")
+      }));
     }
   }
 
@@ -709,17 +681,13 @@ mod tests {
     Ok(report)
   }
 
-  fn connection_line<'a>(
-    report: &'a Report,
-    key: &str,
-  ) -> &'a str {
-    let mut lines =
-      report.lines.iter().filter(|line| line.contains(key));
+  fn connection_line(report: &Report, key: &str) -> String {
+    let mut lines = report
+      .lines()
+      .into_iter()
+      .filter(|line| line.contains(key));
     let line = lines.next().unwrap();
-    assert!(
-      lines.next().is_none(),
-      "duplicate result for {key}"
-    );
+    assert!(lines.next().is_none());
     line
   }
 
@@ -759,7 +727,7 @@ mod tests {
       for key in ["content.authority_url", "auth.public_origin"]
       {
         let line = connection_line(&report, key);
-        assert!(line.starts_with(status), "{listen} {line}");
+        assert!(line.starts_with(status));
         if status == "正常" {
           assert!(line.contains("ポートが一致"));
           assert!(line.contains("名前解決は未確認"));
@@ -781,7 +749,7 @@ mod tests {
       assert_eq!(report.failures, 1);
       let url =
         connection_line(&report, "content.authority_url");
-      assert!(url.starts_with("失敗") && url.contains("9444"));
+      assert!(url.starts_with("失敗") && !url.contains("9444"));
       let origin =
         connection_line(&report, "auth.public_origin");
       assert!(
@@ -812,10 +780,7 @@ mod tests {
       );
       let line =
         connection_line(&report, "content.authority_url");
-      assert!(
-        line.starts_with(status),
-        "{listen} {target} {line}"
-      );
+      assert!(line.starts_with(status));
     }
     Ok(())
   }

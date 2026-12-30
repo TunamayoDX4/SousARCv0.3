@@ -256,7 +256,7 @@ fn standalone_keys_work_without_source_or_deployment() {
       .unwrap()
   };
   let result = run();
-  assert!(result.status.success(), "{result:?}");
+  assert!(result.status.success());
   for stream in [result.stdout, result.stderr] {
     assert!(
       !String::from_utf8_lossy(&stream).contains("-----BEGIN")

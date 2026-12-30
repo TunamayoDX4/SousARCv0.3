@@ -75,10 +75,11 @@ pub(crate) fn create(
   let mut archive = NamedTempFile::new_in(stage.path())?;
   pack(archive.as_file_mut(), &root, &executables)?;
   let digest = publish(archive, &workspace, &out)?;
-  println!(
-    "インストーラ  {}\nアーカイブ SHA-256  {digest}\n索引 SHA-256  {index}",
-    out.display()
-  );
+  sousarc_installer::diagnostic::Progress::Archive {
+    archive: &digest,
+    index: &index,
+  }
+  .send()?;
   Ok(())
 }
 

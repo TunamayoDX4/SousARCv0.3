@@ -46,7 +46,7 @@ fn inspect(layout: &Layout) -> BuildInfo {
     layout.log(),
     layout.cache(),
   ] {
-    assert_eq!(mode(&dir), 0o700, "{dir:?}");
+    assert_eq!(mode(&dir), 0o700);
   }
   info
 }
@@ -96,6 +96,11 @@ fn separate_roles_preserve_keys_state_and_profile_on_update() {
   for file in &keep {
     fs::write(file, "preserve").unwrap();
   }
+  fs::set_permissions(
+    c.log().join("existing"),
+    fs::Permissions::from_mode(0o600),
+  )
+  .unwrap();
   let previous_configs = [
     fs::read(a.config()).unwrap(),
     fs::read(c.config()).unwrap(),
@@ -164,20 +169,15 @@ fn verify_reports_independent_web_changes_and_refuses_concurrent_publication()
   let result = p.run(verify, "verify", true);
   let output = String::from_utf8(result.stdout).unwrap();
   for role in Role::ALL {
-    assert!(
-      output.lines().any(|line| line
-        .starts_with(role.binary())
+    assert!(output.lines().any(|line| {
+      line.starts_with(role.binary())
         && line.contains("release")
-        && line.ends_with("command=dev-build target=servers")),
-      "{output}"
-    );
+        && line.ends_with("command=dev-build target=servers")
+    }));
   }
-  assert!(
-    output.lines().any(|line| line.starts_with("web ")
-      && line.contains("debug")
-      && line.ends_with("command=dev-build target=web")),
-    "{output}"
-  );
+  assert!(output.lines().any(|line| line.starts_with("web ")
+    && line.contains("debug")
+    && line.ends_with("command=dev-build target=web")));
   let guard = fs::File::open(root).unwrap();
   guard.try_lock().unwrap();
   p.fail(verify);
@@ -260,7 +260,7 @@ fn accepts_pre_generated_settings_and_keeps_the_development_tls_pair()
     .args(["verify", "--dest", "."])
     .output()
     .unwrap();
-  assert!(output.status.success(), "{output:?}");
+  assert!(output.status.success());
 }
 
 #[test]
@@ -323,7 +323,7 @@ fn failed_new_deployment_preserves_pre_generated_settings() {
   for path in
     [a.executable(), a.data(), a.keys(), a.tls(), c.tls()]
   {
-    assert!(!path.exists(), "{path:?}");
+    assert!(!path.exists());
   }
 }
 
@@ -451,8 +451,7 @@ fn noninteractive_updates_refuse_repairs_before_the_build() {
   let stderr = String::from_utf8_lossy(&output.stderr);
   assert!(
     stderr.contains("--interactive")
-      && !stderr.contains("must-be-reviewed"),
-    "{stderr}"
+      && !stderr.contains("must-be-reviewed")
   );
   assert_eq!(fs::read_to_string(auth.config()).unwrap(), bad);
   assert_eq!(fs::read(auth.build_info()).unwrap(), before);
@@ -583,8 +582,7 @@ fn extracted_archives_supply_offline_install_and_selective_update()
     assert_eq!(
       output.status.success(),
       expect_success,
-      "{args:?}: {}",
-      String::from_utf8_lossy(&output.stderr)
+      "command status"
     );
   };
   let a = Layout::new(root.join("app"), Role::Authority);
@@ -635,4 +633,160 @@ fn extracted_archives_supply_offline_install_and_selective_update()
     "preserve"
   );
   invoke(&["verify"], true);
+}
+
+#[test]
+fn legacy_update_adds_only_missing_logging_directories_and_preserves_state()
+ {
+  let p = Project::new();
+  p.ok(&["deploy", "--dest", "app"]);
+  let root = p.root().join("app");
+  for role in Role::ALL {
+    let layout = Layout::new(&root, role);
+    let text = fs::read_to_string(layout.config()).unwrap();
+    let mut old = String::new();
+    let mut logging = false;
+    for line in text.split_inclusive('\n') {
+      if line.starts_with('[') {
+        logging = line.starts_with("[logging");
+      }
+      if !logging {
+        old.push_str(line);
+      }
+    }
+    fs::write(layout.config(), &old).unwrap();
+    let mut dirs: Vec<_> =
+      layout.logging_directories().collect();
+    for dir in dirs.iter().rev() {
+      assert_eq!(mode(dir), 0o700);
+      fs::remove_dir(dir).unwrap();
+    }
+    let names = [
+      "application.log",
+      "db.log",
+      "error.log",
+      "user_important_ops.log",
+      "user_security_ops.log",
+      if role == Role::Authority {
+        "conn_content.log"
+      } else {
+        "conn_authority.log"
+      },
+    ];
+    for name in names {
+      let path = layout.log().join(name);
+      fs::write(&path, b"existing log").unwrap();
+      fs::set_permissions(
+        &path,
+        fs::Permissions::from_mode(0o600),
+      )
+      .unwrap();
+    }
+    p.ok(&["update", role.name(), "--dest", "app"]);
+    assert!(
+      fs::read_to_string(layout.config()).unwrap() == old
+    );
+    for dir in &dirs {
+      assert_eq!(mode(dir), 0o700);
+    }
+    assert_eq!(
+      layout.data().join("log-keys").exists(),
+      role == Role::Authority
+    );
+    dirs.push(layout.db());
+    let mut files = Vec::new();
+    for dir in dirs {
+      let file = dir.join("existing");
+      fs::write(&file, b"reserved").unwrap();
+      fs::set_permissions(
+        &file,
+        fs::Permissions::from_mode(0o600),
+      )
+      .unwrap();
+      files.push(file);
+    }
+    files.extend(names.map(|name| layout.log().join(name)));
+    let previous: Vec<_> = files
+      .iter()
+      .map(|file| {
+        let meta = file.metadata().unwrap();
+        (
+          meta.ino(),
+          meta.uid(),
+          meta.gid(),
+          meta.mode(),
+          fs::read(file).unwrap(),
+        )
+      })
+      .collect();
+    p.ok(&["update", role.name(), "--dest", "app"]);
+    for (file, (ino, uid, gid, mode, bytes)) in
+      files.iter().zip(previous)
+    {
+      let meta = file.metadata().unwrap();
+      assert_eq!(
+        (meta.ino(), meta.uid(), meta.gid(), meta.mode()),
+        (ino, uid, gid, mode)
+      );
+      assert!(fs::read(file).unwrap() == bytes);
+    }
+    assert!(
+      fs::read_to_string(layout.config()).unwrap() == old
+    );
+  }
+  p.ok(&["verify", "--dest", "app"]);
+}
+
+#[test]
+fn verify_and_update_reject_unsafe_logs_without_repairing_them()
+{
+  let p = Project::new();
+  p.ok(&["deploy", "--dest", "app"]);
+  let root = p.root().join("app");
+  let a = Layout::new(&root, Role::Authority);
+  let c = Layout::new(&root, Role::Content);
+  let before = fs::read(a.executable()).unwrap();
+  let reject = || {
+    p.fail(&["verify", "--dest", "app"]);
+    p.fail(&["update", "authority", "--dest", "app"]);
+    assert!(fs::read(a.executable()).unwrap() == before);
+  };
+  let item = a.log_maintenance().join("private-value");
+  fs::write(&item, b"existing").unwrap();
+  fs::set_permissions(&item, fs::Permissions::from_mode(0o644))
+    .unwrap();
+  reject();
+  assert_eq!(mode(&item), 0o644);
+  fs::set_permissions(&item, fs::Permissions::from_mode(0o600))
+    .unwrap();
+  let link = a.log().join("linked");
+  fs::hard_link(&item, &link).unwrap();
+  reject();
+  fs::remove_file(&link).unwrap();
+  std::os::unix::fs::symlink(&item, &link).unwrap();
+  reject();
+  fs::remove_file(&link).unwrap();
+  fs::create_dir(c.data().join("log-keys")).unwrap();
+  reject();
+  fs::remove_dir(c.data().join("log-keys")).unwrap();
+  assert!(fs::read(item).unwrap() == b"existing");
+  p.ok(&["verify", "--dest", "app"]);
+}
+
+#[test]
+fn failed_compiler_cannot_replay_cargo_or_environment_values() {
+  let p = Project::new();
+  let output = p.run(
+    &["deploy", "--dest", "PrivatePath"],
+    "broken-build",
+    false,
+  );
+  assert_eq!(output.status.code(), Some(1));
+  let error = String::from_utf8_lossy(&output.stderr);
+  assert!(error.contains("ビルド"));
+  for stream in [&output.stdout, &output.stderr] {
+    assert!(
+      !String::from_utf8_lossy(stream).contains("PrivatePath")
+    );
+  }
 }

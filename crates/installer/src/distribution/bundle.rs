@@ -599,7 +599,8 @@ pub(super) fn import(
   }
   let contents =
     check_metadata(stage, &selection, &index, digest)?;
-  println!("準備物の SHA-256  {}", contents.digest);
+  crate::diagnostic::Progress::Index(&contents.digest)
+    .send()?;
   Ok(contents)
 }
 
@@ -1010,7 +1011,7 @@ mod tests {
       "usr/share/sousarc/frontend/asset:stream",
       "usr/share/sousarc/frontend/a\0b",
     ] {
-      assert!(!allowed(name, &all), "{name}");
+      assert!(!allowed(name, &all));
     }
     assert!(allowed(
       "usr/share/sousarc/frontend/assets/a.js",

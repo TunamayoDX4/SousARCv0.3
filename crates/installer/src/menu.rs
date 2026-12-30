@@ -47,7 +47,10 @@ pub fn run(
         if prepared {
           submission.local = menu.prepared.take();
         }
-        let result = perform(task, submission);
+        let result = crate::diagnostic::stage(
+          perform(task, submission),
+          task.stage(),
+        );
         if prepared
           || matches!(task, Task::PrepareInstall { .. })
         {
@@ -82,8 +85,7 @@ enum Transition {
   Run(Task),
 }
 
-struct Menu<'a> {
-  root: &'a Path,
+struct Menu {
   standalone: bool,
   prepared: Option<crate::distribution::LocalPayload>,
   history: Vec<Page>,
@@ -94,14 +96,13 @@ struct Menu<'a> {
   help: String,
 }
 
-impl<'a> Menu<'a> {
+impl Menu {
   fn new(
-    root: &'a Path,
+    _root: &Path,
     standalone: bool,
     command: clap::Command,
   ) -> Self {
     Self {
-      root,
       standalone,
       prepared: None,
       history: vec![Page::Home],
@@ -194,7 +195,11 @@ impl<'a> Menu<'a> {
     format!(
       "SousARCのコンパイル\n対象  {resources}\nプロファイル  {}\n出力先  {}\n実行環境は展開しません。",
       if args.debug { "debug" } else { "release" },
-      display::path(&args.output(self.root)),
+      if args.out.is_some() {
+        "指定先"
+      } else {
+        "既定の出力先"
+      },
     )
   }
 
@@ -221,7 +226,7 @@ impl<'a> Menu<'a> {
       },
       args.target.label(),
       if args.debug { "Debug" } else { "Release" },
-      display::path(&args.out),
+      "指定先",
     )
   }
 
@@ -470,7 +475,7 @@ impl<'a> Menu<'a> {
   }
 }
 
-impl View for Menu<'_> {
+impl View for Menu {
   type Output = Option<Task>;
 
   fn event(&mut self, event: Event) -> Option<Self::Output> {
@@ -514,7 +519,11 @@ impl View for Menu<'_> {
           self.history.pop();
         }
         Ok(Transition::Run(task)) => return Some(Some(task)),
-        Err(error) => self.error = Some(error.to_string()),
+        Err(_) => {
+          self.error = Some(
+            "入力形式と選択内容を確認してください。".into(),
+          )
+        }
       },
       KeyCode::Char(' ')
         if press && page == Page::Resources =>
@@ -544,12 +553,7 @@ impl View for Menu<'_> {
     let page = self.page();
     let hint = if page == Page::Input(Field::Path(Job::Compile))
     {
-      let mut args = self.compile();
-      args.out = None;
-      format!(
-        "出力先（空欄なら {}）",
-        display::path(&args.output(self.root))
-      )
+      "出力先（空欄なら既定の出力先）".to_owned()
     } else if self.standalone
       && matches!(page, Page::Targets(_))
     {
@@ -612,7 +616,7 @@ impl View for Menu<'_> {
         } else {
           "出力先"
         };
-        let path = display::path(&self.path(job));
+        let path = "指定先";
         let summary = format!(
           "{label}  {path}\n\n{details}\n\n既存ファイルは上書きしません。"
         );

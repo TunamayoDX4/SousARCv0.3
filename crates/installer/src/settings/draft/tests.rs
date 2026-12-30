@@ -462,8 +462,7 @@ fn unsupported_sections_stop_before_edits_or_default_insertion()
     let error = Draft::new(sources).err().unwrap();
     let message = format!("{error:#}");
     assert!(
-      message.contains(key) && message.contains("非対応"),
-      "{message}"
+      message.contains(key) && message.contains("非対応")
     );
     for value in [
       "archive",
@@ -558,7 +557,7 @@ fn valid_large_integers_are_distinguished_from_invalid_toml() {
     let error =
       Draft::new(vec![validated(role, input)]).err().unwrap();
     let message = format!("{error:#}");
-    assert!(message.contains("表現範囲外"), "{message}");
+    assert!(message.contains("表現範囲外"));
     assert!(!message.contains("構文"));
     for value in ["922337", "184467", "0xffff"] {
       assert!(!message.contains(value));
@@ -844,7 +843,7 @@ fn unknown_keys_are_deleted_only_in_strict_sections() {
     review
       .deletions
       .iter()
-      .any(|key| key.ends_with("images.storages.local.region"))
+      .any(|key| key.contains("images.storages / 非表示"))
   );
   let output: DocumentMut =
     review.files[0].text.parse().unwrap();
@@ -926,7 +925,7 @@ fn edits_inline_tables_and_quoted_storage_names_without_flattening()
   let review = draft.review().unwrap();
   assert_eq!(
     review.deletions,
-    [format!("authority / {}", storage.child("root").name())]
+    ["authority / images.storages / 非表示の項目 1"]
   );
   let text = &review.files[0].text;
   assert!(text.contains("# preserve local"));
@@ -1091,7 +1090,7 @@ fn unknown_storage_keys_removed_with_explicit_storage_removal_are_listed()
   let review = draft.review().unwrap();
   assert_eq!(
     review.deletions,
-    ["authority / images.storages.archive.unknown"]
+    ["authority / images.storages / 非表示の項目 1"]
   );
   assert_eq!(
     review.changes,
@@ -1116,9 +1115,9 @@ fn readding_storage_still_requires_consent_for_rejected_original_keys()
   assert_eq!(
     review.deletions,
     [
-      "authority / images.storages.archive.endpoint",
-      "authority / images.storages.archive.root",
-      "authority / images.storages.archive.unknown",
+      "authority / images.storages / 非表示の項目 1",
+      "authority / images.storages / 非表示の項目 2",
+      "authority / images.storages / 非表示の項目 3",
     ]
   );
   assert_eq!(
@@ -1168,4 +1167,109 @@ fn hidden_segments_do_not_leak_or_merge_in_deletion_warnings() {
     }));
   }
   assert!(!review.files[0].text.contains("SENTINEL"));
+}
+
+#[test]
+fn logging_defaults_are_role_local_and_legacy_files_keep_their_bytes()
+-> Result<()> {
+  let old = Role::ALL.map(|role| {
+    let mut doc: DocumentMut = template(role).parse().unwrap();
+    doc.remove("logging");
+    doc.to_string()
+  });
+  let mut draft = Draft::new(
+    Role::ALL
+      .map(|role| {
+        source(
+          role,
+          Some(old[usize::from(role == Role::Content)].clone()),
+        )
+      })
+      .into(),
+  )?;
+  let a = Tab::Role(Role::Authority);
+  let c = Tab::Role(Role::Content);
+  for (tab, days) in [(a, "210"), (c, "30")] {
+    let fields = draft.fields(tab);
+    assert!(fields.iter().any(|f| f.key
+      == "logging.audit_days"
+      && f.value == days));
+    assert_eq!(
+      fields
+        .iter()
+        .filter(|f| f.key.starts_with("logging."))
+        .count(),
+      if tab == a { 15 } else { 12 }
+    );
+  }
+  assert!(
+    draft
+      .fields(Tab::Common)
+      .iter()
+      .all(|f| !f.key.starts_with("logging."))
+  );
+  assert!(draft.review()?.files.iter().all(|f| !f.changed()));
+  draft.set(a, "logging.level", "TRACE")?;
+  draft.set(c, "logging.db_level", "WARN")?;
+  assert!(
+    draft
+      .set(c, "logging.authority.key_rotation_days", "1")
+      .is_err()
+  );
+  assert!(draft.set(a, "logging.level", "trace").is_err());
+  assert!(draft.set(c, "logging.slow_db_ms", "0").is_err());
+  draft.set(a, "logging.audit_days", "209")?;
+  assert!(
+    crate::settings::operations::validate(
+      &draft.review()?.files
+    )
+    .is_err()
+  );
+  draft.set(
+    a,
+    "logging.authority.deleted_lookup_days",
+    "179",
+  )?;
+  draft.set(c, "logging.segment_mib", "1024")?;
+  assert!(
+    crate::settings::operations::validate(
+      &draft.review()?.files
+    )
+    .is_err()
+  );
+  draft.set(c, "logging.operational_cap_mib", "4096")?;
+  let review = draft.review()?;
+  crate::settings::operations::validate(&review.files)?;
+  let authority = &review.files[0].text;
+  let content = &review.files[1].text;
+  assert!(
+    authority.contains("TRACE") && !authority.contains("WARN")
+  );
+  assert!(
+    content.contains("WARN") && !content.contains("TRACE")
+  );
+  assert!(!content.contains("logging.authority"));
+  Ok(())
+}
+
+#[test]
+fn logging_unknown_keys_require_consent_without_repeating_the_key()
+-> Result<()> {
+  let mut doc: DocumentMut = template(Role::Content).parse()?;
+  Path::new("logging.PrivateValue")
+    .set(&mut doc, Some(Value::from("SecretValue")));
+  Path::new("logging.authority.key_rotation_days")
+    .set(&mut doc, Some(Value::from(2)));
+  let draft = existing(Role::Content, doc.to_string());
+  let review = draft.review()?;
+  assert_eq!(review.deletions.len(), 2);
+  for line in draft.warnings().iter().chain(&review.deletions) {
+    assert!(
+      line.contains("logging")
+        && !line.contains("PrivateValue")
+        && !line.contains("SecretValue")
+    );
+  }
+  crate::settings::operations::validate(&review.files)?;
+  Ok(())
 }
