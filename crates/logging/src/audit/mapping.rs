@@ -424,6 +424,8 @@ impl AuditHandle {
     let id = subject.identity;
     if !valid_id(id.login)
       || id.since > subject.at
+      || subject.at > self.now()?
+      || (subject.until.is_none() && query.from < id.since)
       || subject.until.is_some_and(|end| subject.at >= end)
     {
       return Err(Code::AuditLookupDenied);
@@ -434,6 +436,7 @@ impl AuditHandle {
     let now = u64::try_from(self.now()?.millis())
       .map_err(|_| Code::AuditIntegrity)?;
     let mut match_found = None;
+    let mut known = false;
     for (_, _, binding) in self.bindings(state, &key).await? {
       if binding.expires.is_some_and(|end| end <= now) {
         continue;
@@ -444,11 +447,19 @@ impl AuditHandle {
       {
         return Err(Code::AuditLookupDenied);
       }
+      known |= binding.user == id.user
+        || binding.login.as_str() == id.login;
       if binding.login.as_str() == id.login
         && binding.since <= subject.at
         && binding.until.is_none_or(|end| subject.at < end)
       {
-        if !binding.matches(id)
+        // A live account can prove a shorter interval than the
+        // encrypted assignment. Closed assignments and mutations
+        // still require both original boundaries.
+        let live_subset = subject.until.is_none()
+          && binding.user == id.user
+          && binding.since <= id.since;
+        if !(binding.matches(id) || live_subset)
           || binding.until != subject.until
           || match_found.is_some()
         {
@@ -468,11 +479,11 @@ impl AuditHandle {
         }
         Ok(binding.expires)
       }
-      None
-        if subject.until.is_none()
-          && query.from >= id.since =>
-      {
-        Ok(None)
+      // Only unmapped legacy accounts may rely solely on repeated
+      // authorizer checks against the live account and approval.
+      None if subject.until.is_none() && !known => Ok(None),
+      None if subject.until.is_none() => {
+        Err(Code::AuditLookupDenied)
       }
       None => Err(Code::AuditExpired),
     }

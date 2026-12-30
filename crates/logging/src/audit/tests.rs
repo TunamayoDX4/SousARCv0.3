@@ -850,6 +850,71 @@ async fn expired_backlog_prevents_grants() {
 }
 
 #[tokio::test]
+async fn live_assignment_allows_only_a_proven_subset() {
+  let f = Fixture::new().await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let before = state.current().unwrap().start;
+  f.set(before);
+  let mut query = request(before, before);
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Ok(None)
+  );
+  let registered = f.advance(1).await;
+  assert!(matches!(
+    f.commit(Change::Register(user(), "SyntheticLogin"))
+      .await,
+    Ok(Commit::Applied(_))
+  ));
+  let proof = f.advance(1).await;
+  let (state, _) = f.handle.state().await.unwrap();
+  let denied = Err(Code::AuditLookupDenied);
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+  query.subject.at = proof;
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+  let mut query = request(proof, proof);
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Ok(None)
+  );
+  query.from = registered;
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+  query.subject.identity.since = registered;
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    Ok(None)
+  );
+  query.subject.identity.login = "AnotherLogin";
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+  query.subject.identity.login = "SyntheticLogin";
+  query.subject.at =
+    Timestamp::from_millis(proof.millis() + 1).unwrap();
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+  query.subject.at = proof;
+  query.subject.identity.user =
+    VerifiedUser::new(Uuid::from_u128(42)).unwrap();
+  assert_eq!(
+    f.handle.validate_identity(&state, &query).await,
+    denied
+  );
+}
+
+#[tokio::test]
 async fn reused_login_conflict_and_tampering() {
   let f = Fixture::new().await;
   let (state, _) = f.handle.state().await.unwrap();
