@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 # Test real Linux ownership, service isolation, upgrades and default-root startup.
 # Only the disposable container installs to /. Never mount host system directories.
-set -euo pipefail
+set +x
+set -Eeuo pipefail
+# External commands (including Docker) may quote untrusted paths.
+exec 3>&2 2>/dev/null
+trap 'echo "SousARC deployment test failed" >&3' ERR
 
 if [[ $# != 4 ]]; then
-  echo "Usage: $0 XTASK AUTHORITY_BUNDLE CONTENT_BUNDLE ALL_BUNDLE" >&2
+  echo "Usage: test-system-deployment.sh XTASK AUTHORITY_BUNDLE CONTENT_BUNDLE ALL_BUNDLE" >&3
   exit 2
 fi
 xtask=$(realpath -- "$1")
@@ -19,22 +23,21 @@ done
 cd -- "$(dirname "$0")/.."
 scratch=$(mktemp -d)
 trap 'rm -rf -- "$scratch"' EXIT
-"$xtask" dev-certs "$scratch/tls"
+"$xtask" dev-certs "$scratch/tls" >/dev/null
 docker run --rm --network none --pull never -i \
   -v "$xtask:/opt/xtask:ro" -v "$authority:/opt/authority:ro" \
   -v "$content:/opt/content:ro" -v "$all:/opt/all:ro" \
   -v "$scratch/tls:/opt/tls:ro" --entrypoint /bin/bash \
-  postgres:18-trixie -s <<'CONTAINER'
+  postgres:18-trixie -s >/dev/null <<'CONTAINER'
 set -euo pipefail
 test -f /.dockerenv
 cd /tmp || exit 1
 xtask=/opt/xtask
 check_denied() {
   if "$@" >/tmp/refusal.log 2>&1; then
-    echo "unexpected success $*" >&2
+    echo "Expected refusal" >&2
     exit 1
   fi
-  head -n1 /tmp/refusal.log
 }
 apply() {
   "$xtask" "$1" --dest / --from "/opt/$2" --sha256 "$(sha256sum "/opt/$2/sousarc-bundle.json" | cut -d ' ' -f 1)"
@@ -64,7 +67,7 @@ apply deploy content
 # service has the complete startup configuration yet.
 check_denied "$xtask" check startup --dest /
 grep -q 'authority.cert' /tmp/refusal.log
-sha256sum --check original
+sha256sum --check --quiet original
 for role in authority content; do
   etc=/etc/sousarc/$role
   principal=sousarc-$role
@@ -116,14 +119,14 @@ c=$!
 trap 'kill "$a" "$c" 2>/dev/null || true; wait || true' EXIT
 request() {
   printf 'GET %s HTTP/1.1\r\nHost: localhost:8443\r\nConnection: close\r\n\r\n' "$1" | timeout 4 openssl s_client -connect 127.0.0.1:8443 -servername localhost -CAfile /etc/sousarc/content/tls/public-ca.pem -verify_return_error -verify_hostname localhost -quiet >response 2>tls.log || true
-  head -n1 response | grep -E "HTTP/1\\.[01] $2 "
+  head -n1 response | grep -Eq "HTTP/1\\.[01] $2 "
 }
 for _ in {1..80}; do
   if request /api/v1/auth/me 401; then break; fi
-  kill -0 "$a" "$c" || { cat auth.log content.log; exit 1; }
+  kill -0 "$a" "$c" || { echo "Server test failed" >&2; exit 1; }
   sleep 0.25
 done
-request /api/v1/auth/me 401 || { cat auth.log content.log tls.log; exit 1; }
+request /api/v1/auth/me 401 || { echo "TLS test failed" >&2; exit 1; }
 request / 200
 for role in authority content; do
   db=/var/lib/sousarc/$role/db
@@ -131,5 +134,5 @@ for role in authority content; do
   test -z "$(find "$db" -type f ! -perm 0600 -print -quit)"
   test -z "$(find "$db" -type d ! -perm 0700 -print -quit)"
 done
-echo 'System deployment, permissions, signed update, default / startup and mTLS verified.'
 CONTAINER
+echo 'System deployment, permissions, signed update, default / startup and mTLS verified.'

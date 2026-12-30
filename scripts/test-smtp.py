@@ -5,6 +5,7 @@ import argparse
 import os
 from pathlib import Path
 import socketserver
+import sys
 import tempfile
 
 
@@ -85,18 +86,34 @@ class SMTPServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
+    def handle_error(self, request, client_address):
+        # The default handler prints the peer address and a traceback.
+        print("SMTP test connection failed", file=sys.stderr)
+
+
+class Options(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, "Usage: test-smtp.py --port PORT --out DIR\n")
+
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = Options(prog="test-smtp.py", description=__doc__)
     parser.add_argument("--port", type=int, required=True)
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     args.out.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if args.out.is_symlink() or not args.out.is_dir():
+        parser.error("invalid output directory")
+    # Only the process owner may publish or replace test mail.
+    if os.name == "posix":
+        meta = args.out.stat()
+        if meta.st_uid != os.geteuid() or meta.st_mode & 0o022:
+            parser.error("unsafe output directory")
     with SMTPServer(("127.0.0.1", args.port), SMTPHandler) as server:
         server.output_dir = args.out
-        print(f"SMTP sink listening on 127.0.0.1:{args.port}", flush=True)
+        print("SMTP test sink ready", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -104,4 +121,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception:
+        print("SMTP test sink failed", file=sys.stderr)
+        sys.exit(1)

@@ -1,9 +1,13 @@
 #!/usr/bin/env bash
 # Run each release archive in a fresh container. Only the archive is mounted.
-set -euo pipefail
+set +x
+set -Eeuo pipefail
+# External commands (including Docker) may quote untrusted paths.
+exec 3>&2 2>/dev/null
+trap 'echo "SousARC deployment test failed" >&3' ERR
 
 if [[ $# != 2 && $# != 3 ]]; then
-  echo "Usage: $0 ALL.tar.gz SYSTEM_ALL.tar.gz [UPDATED_ALL.tar.gz]" >&2
+  echo "Usage: test-installer.sh ALL.tar.gz SYSTEM_ALL.tar.gz [UPDATED_ALL.tar.gz]" >&3
   exit 2
 fi
 normal=$(realpath -- "$1")
@@ -11,7 +15,7 @@ system=$(realpath -- "$2")
 updated=$(realpath -- "${3:-$normal}")
 for archive in "$normal" "$system" "$updated"; do
   if [[ ! -f $archive || $archive == *','* || $archive == *'"'* ]]; then
-    echo "Expected a regular archive with a Docker-compatible path: $archive" >&2
+    echo "Expected a regular archive with a Docker-compatible path" >&3
     exit 2
   fi
 done
@@ -25,7 +29,7 @@ smoke() {
   echo "Testing $mode installer"
   docker run --rm -i --pull never --network none --memory 4g --memory-swap 4g \
     --mount "type=bind,src=$archive,dst=/opt/all.tar.gz,readonly" \
-    "${extra[@]}" --user root --entrypoint /bin/bash postgres:18-trixie -s -- "$mode" <<'CONTAINER'
+    "${extra[@]}" --user root --entrypoint /bin/bash postgres:18-trixie -s -- "$mode" >/dev/null <<'CONTAINER'
 set -euo pipefail
 test -f /.dockerenv
 cd /tmp
@@ -96,8 +100,7 @@ refuse() {
   local status=0
   "$@" >refusal.log 2>&1 || status=$?
   if (( status == 0 || status >= 126 )); then
-    echo "Expected a clean refusal, got $status: $*" >&2
-    cat refusal.log >&2
+    echo "Expected a clean refusal, got $status" >&2
     exit 1
   fi
 }
@@ -113,8 +116,8 @@ verify() {
 verify
 for role in authority content; do
   exe=$base/usr/bin/sousarc-$role-server
-  cmp "$payload/usr/bin/sousarc-$role-server" "$exe"
-  "$exe" --build-info | cmp - "$share/info/build-info-$role.json"
+  cmp -s "$payload/usr/bin/sousarc-$role-server" "$exe"
+  "$exe" --build-info | cmp -s - "$share/info/build-info-$role.json"
   # A local edit must survive every update byte for byte.
   printf '\n# installer smoke\n' >>"$etc/$role/$role-server.toml"
 done
@@ -128,7 +131,7 @@ request() {
     timeout 4 openssl s_client -connect 127.0.0.1:8443 -servername localhost \
       -CAfile "$etc/content/tls/public-ca.pem" -verify_return_error \
       -verify_hostname localhost -quiet -ignore_unexpected_eof >response 2>tls.log &&
-    head -n1 response | grep -E "^HTTP/1\\.[01] $2 "
+    head -n1 response | grep -Eq "^HTTP/1\\.[01] $2 "
 }
 
 stop_servers() {
@@ -166,7 +169,7 @@ start_and_probe() {
     fi
     sleep 0.25
   done
-  cat authority.log content.log tls.log >&2
+  echo "Server or TLS test failed" >&2
   exit 1
 }
 
@@ -235,14 +238,14 @@ for target in authority content all; do
   for role in authority content; do
     artifacts "$role" >"$role.after"
     if [[ $target == all || $target == "$role" ]]; then
-      cmp "$payload/usr/bin/sousarc-$role-server" "$base/usr/bin/sousarc-$role-server"
-      "$base/usr/bin/sousarc-$role-server" --build-info | cmp - "$share/info/build-info-$role.json"
-      if grep -Fxf "$role.before" "$role.after"; then
+      cmp -s "$payload/usr/bin/sousarc-$role-server" "$base/usr/bin/sousarc-$role-server"
+      "$base/usr/bin/sousarc-$role-server" --build-info | cmp -s - "$share/info/build-info-$role.json"
+      if grep -Fqxf "$role.before" "$role.after"; then
         echo "$target update left a $role artifact in place" >&2
         exit 1
       fi
     else
-      cmp "$role.before" "$role.after"
+      cmp -s "$role.before" "$role.after"
     fi
   done
 done
@@ -278,6 +281,7 @@ test "$usage" -le 4294967296
 echo "$mode installer passed ($peak = $usage bytes, limit 4 GiB)"
 SMOKE
 CONTAINER
+  echo "$mode installer verified within 4 GiB"
 }
 
 smoke normal "$normal"

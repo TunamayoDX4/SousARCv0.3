@@ -9,6 +9,16 @@ import subprocess
 import uuid
 import zipfile
 
+def report_failure(_kind, _error, _traceback):
+    # A CLI failure and the default assertion renderer can
+    # contain the query, tokens, input document and paths.
+    print("Search fixture validation failed", file=sys.stderr)
+
+
+sys.excepthook = report_failure
+if not __debug__:
+    sys.exit("Enable assertions to validate search fixtures")
+
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 ASSETS = ROOT / 'src/static-doc/mock/sousarc-v3-mock/src/assets/workshops/sousarc'
