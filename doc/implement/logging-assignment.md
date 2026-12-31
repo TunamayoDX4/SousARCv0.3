@@ -169,3 +169,19 @@ K00 の受け渡し版は `55a453eb34ecc60cfeea66d66f23783ccc88ba35`。Authority
 - `logimpl-maintfix` · Task `task_f7ba939c5d72` · Dispatch `ctx_55cf0be45322`
 - 基点 `018cbb3a5f72dabf14f5cde65ce437478979ab83`
 - 成果 `1e4ace1fae00c414a2356bdce4d5bd60562f40da` → 受入 `00043e6bd668b024820f7798599d3b805e0f5965`
+
+## ローリング追加後の統合検証
+
+Orca Run `run_a5a7ceb7adfb`。先頭6件の基点は `0f2f147bf29c10f82513b7ecf48274a88c86f2c9`。最後の保持期間の独立レビューは、本人照会と鍵管理の修正を受け入れた `06197aac6bafd405e9abbd86d90e1dfbffde54ca` から実施した。各起動結果の指定値と実効値を照合した。全7件でエージェントはいずれも `codex`、モデルと推論強度は指定・実効ともに `null` で、具体的な値は通知されていない。
+
+| 担当 | 子 Worktree | Task | Dispatch | 子の成果 → 親の受入 |
+| --- | --- | --- | --- | --- |
+| Authority の認証と管理操作の監査 | `logverify-auth-adfb` | `task_b2a27b3355c5` | `ctx_2a063ad16f10` | 指摘を親が照合 |
+| Content の公開入口と中継の監査 | `logverify-content-adfb` | `task_06f8b5ac94ab` | `ctx_e2e3660d2114` | 指摘を親が照合 |
+| フィルタ・設定・ローリングの監査 | `logverify-config-adfb` | `task_2b4526d69007` | `ctx_55d850d2cbb6` | 指摘を親が照合 |
+| 認証拒否と旧 MCP | `logverify-fixauth-adfb` | `task_ff2db5a92d58` | `ctx_bb1ce003fec3` | `8060f9fb6bad620bfaa292befe71b35fe9b915f1` → `a1a71acd25063155308777bf2572a8dd095598fa` |
+| 画像権限・展開上限・キャッシュ | `logverify-fixcontent-adfb` | `task_efec9e7b7445` | `ctx_510468068edf` | `2f5cb06597311f59cacd0a86d774800b4c3130ad` → `b6978b97ae22c7b9155523763e55720785e8f2e0` |
+| 本人照会・鍵管理 | `logverify-fixadmin-adfb` | `task_550939817e55` | `ctx_ebb69dcacbf2` | `d9b4617c90ac8de46a4d0804e576de7ebad5e8c7` → `06197aac6bafd405e9abbd86d90e1dfbffde54ca` |
+| 保持期間と開示条件の独立レビュー | `logverify-review-adfb` | `task_1e4ab249c0b5` | `ctx_a9f38f7afad8` | 指摘を親が照合 |
+
+親が設定読込・混在レベルのブラウザー試験、画像と MCP の応答境界、監査保持・未配送と複数発行元の整合性、出力許可表を担当した。統合後の試験と観測範囲は [検証記録](logging-verification.md#release-check) を参照。

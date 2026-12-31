@@ -152,6 +152,38 @@ cargo test --locked -p sousarc-logging --all-features --lib writer::transfer::so
 cargo test --locked -p sousarc-logging --all-features --test transfer idle_ticks_roll_real_jsonl_and_withdraw_the_old_generation
 ```
 
+<a id="release-check"></a>
+## master 取り込み前の再検証
+
+[分担記録](logging-assignment.md#ローリング追加後の統合検証) の7件を受け、`0f2f147` から修正した。ソースの統合版は `f97f6fe035b8d6ce3bd2ffbc54d59e6814174b77`。Graphify の更新後、同じソースの `3f9a8dd2f5517fe14f358a58dbcc611770e7c42a` から Linux 用に一時配備を作り、`cargo xtask verify --with-logs` で署名、構成と権限を確認した。
+
+### 記録箇所と出力量
+
+[JSONL のイベント21種類](../../crates/log-schema/src/labels.rs#L220) すべてでサーバーまたは共通処理に記録箇所を確認した。これはイベントの種類を基準にした照合で、分岐網羅率を示す値ではない。[HTTP 応答](../../crates/transport/src/observation.rs#L81) は成功を DEBUG、通常の 4xx を INFO、429 を WARN、5xx を ERROR とする。正常な本文処理の詳細と [TLS の途中経過](../../crates/transport/src/accept.rs#L146) は TRACE で調べられる。記録内容の具体例は次のとおり。
+
+| 対象 | 修正と検査 |
+| --- | --- |
+| Authority の認証 | [保護経路](../../crates/authority/src/main.rs#L315) の拒否には `access.check` を1件残す。公開セッション確認の未ログインは HTTP 401 を残し、認証の詳細は DEBUG とした。[旧 MCP](../../crates/authority/src/mcp/tests.rs#L353) は資格確認を1回にまとめ、ローカルの障害と上流の障害、資格確認と Book の閲覧判定を区別した。 |
+| Authority の管理操作 | [正本の再読込](../../crates/authority/src/admin/local/tests.rs#L324) の障害は ERROR、承認拒否は WARN。公開失敗、鍵承認の再使用、結果の上書き拒否を検査した。障害の抜粋には原本と同じイベント ID を使い、本人の仮名を載せない。 |
+| Content の権限と上限 | 画像ツールは入口での認証成功と実行権限の拒否を別の段階で記録する。[文書展開](../../crates/content/src/external/tests/resolution/budget.rs#L92) の上限による部分応答は HTTP 200 でも要求ごとに WARN 1件。[MCP の整形上限](../../crates/content/src/mcp/tests/resources.rs#L381) は `body / LIMIT_EXCEEDED` を1件残し、閲覧期限を延長しない。 |
+| Content の中継 | [検索版の変更・再利用](../../crates/content/src/logging_tests.rs#L793) は DEBUG。復号失敗や読取失敗は WARN とした。[不正な画像応答](../../crates/content/src/external/images/tests.rs) は同じ原因を二重に記録せず、公開側の 502 と原因を対応付けた。 |
+
+### 設定と保持
+
+- [設定の読込試験](../../crates/config/src/tests.rs#L35) では既定値、部分指定、役割ごとの変更と不正値を確認した。設定編集とサーバーの双方で `logging`、`logging.rolling`、`logging.authority` に名前付きの表を要求する。先頭に `logging = ["TRACE"]` を置いた場合の誤受理を修正した。
+- [ブラウザー試験](../../web/tests/e2e/logging.spec.ts#L118) は既定、全分類 TRACE、[分類別の混在](../../web/tests/e2e/harness.ts#L338) を検査する。混在時のアプリケーション・DB・接続は Authority が DEBUG・INFO・TRACE、Content が TRACE・WARN・DEBUG。出るべき行と抑制される行、監査、相関、エラー抜粋、合成の機密値とファイル権限を両役割の計12ファイルで照合する。通常の成功したセッション確認で、要求ごとに INFO の操作行を増やさない。
+- [監査の保持](../../crates/logging/src/audit/tests.rs#L1922) は365日から210日に短縮し、220日後に旧記録だけの照会、新期間だけの照会、両期間をまたぐ照会を分けて試験した。延長後に期限切れを復活させず、[配送待ちの旧記録](../../crates/logging/src/writer/storage/tests/rolling.rs#L393) の期限は再起動後も維持する。独立レビューで指摘された [発行元の設定不一致](../../crates/logging/src/audit/tests.rs#L2043) と [旧予約の破損](../../crates/logging/src/audit/tests.rs#L2112) は修正前に2件とも失敗した。修正後は未同期の発行元の権限付与と配送を止め、破損の可能性がある期間は「不完全」と判定した。
+- 署名済みの両サーバーで Authority を1秒・2本、Content を2秒・3本とし、未ログインの HTTPS 要求を Fjall で65回、PostgreSQL で56回送った。初回の固定秒数での判定は失敗した。時系列で確認すると、切替の途中で新旧のファイルが一時的に並び、同期が遅れる場合もあった。再試験では両役割の `application.log` の切替済みファイルが指定数に達した後、当初の世代がすべて消えたことを確認した。安定した一覧で指定数、各行の JSON、役割とモード 0600 を照合し、保持数を1に下げて再起動した後は両役割とも切替済み1本だった。[監査原本の保護と削除中断の試験](../../crates/logging/src/writer/storage/tests/rolling.rs#L245) も通過した。
+
+### 統合試験
+
+- Rust のワークスペースは通常と全機能で各1,379件成功、失敗0件、既定の除外25件。全機能では `RUST_LOG=trace`、`RUST_BACKTRACE=full`、`RUST_LIB_BACKTRACE=1` を併用した。ログ単体の機能指定なしは34件成功。`cargo fmt`、`cargo xtask check-log-output`、通常と全機能の Clippy も通過した。初回の出力検査で検出した比較診断は秘匿用マクロに変更し、テストの書き込みと型付き中継の変更は呼出し単位で許可表と照合した。
+- 除外分のうち PostgreSQL 16件、長期履歴と大量照会4件、実辞書2件、ローカルの Moto 1件を別途実行した。辞書の順位・遅延比較1件は変更前のリリースビルドで実行した。以上はすべて成功。残る1件は [配信再開の親試験](../../crates/documents/src/hooks/tests/process.rs#L17) が子プロセスとして起動する。
+- Web の型検査、単体839件、FIDO2 の5件が成功した。Windows GNU と macOS のログスキーマ、設定、ログ機構、起動処理は全機能で `cargo check` を通した。macOS 向けの C 依存は Zig で検査した。実行試験は Linux に限る。
+- 途中の版で分類別設定のブラウザー試験が1回失敗した。既定の報告には失敗の種類が残らず、同じ設定を各 DB で4回ずつ再実行すると8件とも成功した。統合後、ローリング負荷試験との同時実行では18件中17件成功、1件が [サーバー終了の検査](../../web/tests/e2e/harness.ts#L523) で失敗した。どちらも原因は特定できていない。
+- 待ち時間や検査条件を変えず、他の負荷試験と分けて両 DB・3設定・各3回を再実行した。18件すべて成功した。内容を保存せずに子プロセスの終了コードと時間を測り、36プロセスすべて終了コード0、標準出力・標準エラーともに空だった。停止通知からプロセス終了までの最長は Authority 13ミリ秒、Content 145ミリ秒。[Authority](../../crates/authority/src/startup_tests/integration.rs#L384) と [Content](../../crates/content/src/startup_tests.rs#L436) の SIGINT・SIGTERM 試験も各4回成功した。高負荷時の所要時間を保証する値ではない。
+- [権限分離試験](../../web/tests/logging.permissions.ts#L76) では一時配備の署名済み TUI を使い、隔離したコンテナで本人照会と読取専用の閲覧を確かめた。
+
 ## 計測方法と読み方
 
 ### 原本と TUI
@@ -208,7 +240,7 @@ cargo test --locked -p sousarc-logging --features log-view --test transfer \
 
 - 大容量試験には一時ディレクトリの空きと高速なストレージを確保する。原本の生成も含む。PostgreSQL と S3 を使う保留試験の一覧は `cargo test --locked --workspace -- --ignored --list` で確認し、専用の空 DB とローカルの試験用エンドポイントを用意して対象を1件ずつ `--ignored --exact` で実行する。子プロセス専用のテストは親から呼び出す。実行環境の変数を表示しない。
 - Web は [起動と検証](run.md) の手順を参照。`npm --prefix web run typecheck:test`、`npm --prefix web test`、`npm --prefix web run fido2:test`、`cargo xtask test-wasm` と両 DB の `test:e2e` を組み合わせる。別 UID での試験は署名済みの一時配備を `SOUSARC_ROOT_DIR` に、その配備の閲覧ツールを `SOUSARC_TEST_LOG_TUI` に指定し、`npm --prefix web run test:log-permissions` を実行する。Docker を使用する。
-- ブラウザーでログの分類・相関・秘匿を再確認する場合は、試験専用の配備と DB を使い、`SOUSARC_ROOT_DIR` に署名済みの一時配備、`SOUSARC_TEST_DATABASE_URL` に試験用 PostgreSQL の接続先を設定する。次のコマンドで、Fjall と PostgreSQL の既定・詳細の各設定を3回ずつ確認できる。
+- ブラウザーでログの分類・相関・秘匿を再確認する場合は、試験専用の配備と DB を使い、`SOUSARC_ROOT_DIR` に署名済みの一時配備、`SOUSARC_TEST_DATABASE_URL` に試験用 PostgreSQL の接続先を設定する。次のコマンドで、Fjall と PostgreSQL で既定・全分類 TRACE・分類別の混在の3設定を3回ずつ、計18件確認できる。
 
 ```sh
 npm --silent --prefix web run test:e2e -- logging.spec.ts --workers=1 --repeat-each=3
