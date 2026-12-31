@@ -4119,6 +4119,7 @@ dependencies = [
  "sousarc-config",
  "sousarc-layout",
  "sousarc-lindera",
+ "sousarc-log-access",
  "sousarc-model",
  "sousarc-ssdf",
  "sousarc-startup",
@@ -4167,6 +4168,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sousarc-log-access"
+version = "0.3.0"
+dependencies = [
+ "nix",
+ "rustix",
+ "sousarc-log-schema",
+ "tempfile",
+ "time",
+]
+
+[[package]]
 name = "sousarc-log-checks"
 version = "0.3.0"
 dependencies = [
@@ -4202,6 +4214,7 @@ dependencies = [
  "regex",
  "serde",
  "serde_json",
+ "sousarc-log-access",
  "sousarc-log-schema",
  "sousarc-test-assertions",
  "tempfile",
@@ -4232,6 +4245,7 @@ dependencies = [
  "rustix",
  "serde",
  "serde_json",
+ "sousarc-log-access",
  "sousarc-log-reader",
  "sousarc-log-schema",
  "sousarc-store",

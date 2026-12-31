@@ -28,6 +28,7 @@ log-view = ["dep:sousarc-log-reader"]
 authority-audit = ["dep:aws-lc-rs", "dep:blake3", "dep:uuid", "dep:zeroize", "dep:subtle"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
+sousarc-log-access.workspace = true
 sousarc-log-reader = { workspace = true, optional = true }
 
 [target.'cfg(unix)'.dependencies]
