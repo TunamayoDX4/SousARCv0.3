@@ -2,14 +2,18 @@ use super::*;
 use serde_json::{Value, json};
 use sousarc_layout::Role;
 use sousarc_logging::{
-  LoggingSettings, Service,
+  Event, Level, LoggingSettings, Outcome, Service, Stage,
   audit::{Change, Commit},
 };
-use sousarc_store::Batch;
+use sousarc_store::{Batch, Store};
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::{PermissionsExt, symlink},
+  sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  },
   time::Duration,
 };
 
@@ -99,6 +103,18 @@ impl Fixture {
     )
     .unwrap()
   }
+
+  fn records(&self, file: &str) -> Vec<Record> {
+    fs::read(self.layout.log().join(file))
+      .unwrap()
+      .split_inclusive(|b| *b == b'\n')
+      .map(|line| {
+        let row = Record::from_line(line).unwrap();
+        row.check_source(Service::Authority, file).unwrap();
+        row
+      })
+      .collect()
+  }
 }
 
 fn request(
@@ -111,6 +127,21 @@ fn request(
     "action":{"type":"lookup", "subject":user, "login":"private-user", "at":to, "from":from,
       "to":to, "operations":["login.finish"],"purpose":"access_request"}
   })
+}
+
+fn assert_private(row: &Record, req: &Value) {
+  assert!(row.actor_hash.is_none() && row.key_id.is_none());
+  let line = String::from_utf8(row.to_line().unwrap()).unwrap();
+  for secret in [
+    "private-user",
+    "private-display",
+    "synthetic_private_db_error",
+    req["id"].as_str().unwrap(),
+    req["operator"].as_str().unwrap(),
+    req["action"]["subject"].as_str().unwrap(),
+  ] {
+    assert!(!line.contains(secret));
+  }
 }
 
 fn account(id: Uuid) -> Batch {
@@ -194,6 +225,7 @@ async fn checks_live_account_and_independent_grant_on_every_call()
   assert!(!auth.permits(&mismatched).await);
   assert!(store.commit(account(Uuid::now_v7())).await.unwrap());
   assert!(!auth.permits(&query).await);
+  assert_eq!(auth.check_permission(&query).await, Err(DENIED));
   assert!(!f.area.join("result.json").exists());
   assert!(!f.area.join(".result").exists());
 }
@@ -229,7 +261,6 @@ fn rejects_expired_unprotected_or_linked_material() {
 #[tokio::test]
 async fn lookup_before_open_extracts_only_the_storage_failure()
 {
-  use sousarc_logging::{Event, Level, Outcome, Stage};
   let f = Fixture::new();
   let writer = f.writer();
   let ctx = writer.logger().root().unwrap();
@@ -237,21 +268,7 @@ async fn lookup_before_open_extracts_only_the_storage_failure()
     denied(&ctx, &Command::AuditLookup, code).await;
   }
   writer.shutdown(Duration::from_secs(5)).await.unwrap();
-  let read = |file: &str| {
-    fs::read(f.layout.log().join(file))
-      .unwrap()
-      .split_inclusive(|b| *b == b'\n')
-      .map(|line| {
-        let row = Record::from_line(line).unwrap();
-        row.check_source(Service::Authority, file).unwrap();
-        assert!(
-          row.actor_hash.is_none() && row.key_id.is_none()
-        );
-        row
-      })
-      .collect::<Vec<_>>()
-  };
-  let full = read("user_security_ops.log");
+  let full = f.records("user_security_ops.log");
   assert_eq!(full.len(), 2);
   assert_eq!(full[0].level, Level::Warn);
   assert_eq!(full[0].outcome, Some(Outcome::Denied));
@@ -260,9 +277,99 @@ async fn lookup_before_open_extracts_only_the_storage_failure()
   assert_eq!(full[1].stage, Some(Stage::Stop));
   assert_eq!(full[1].code, Some(Code::LogIo));
   assert_eq!(full[1].outcome, Some(Outcome::Failure));
-  let errors = read("error.log");
+  let errors = f.records("error.log");
   assert_eq!(errors.len(), 1);
   assert!(full[1].summary().as_ref() == errors.first());
+  for row in full.iter().chain(&errors) {
+    assert!(row.actor_hash.is_none() && row.key_id.is_none());
+  }
+}
+
+struct FailSecondRead {
+  store: SharedStore,
+  reads: AtomicUsize,
+}
+
+#[async_trait::async_trait]
+impl Store for FailSecondRead {
+  async fn get(
+    &self,
+    key: &str,
+  ) -> anyhow::Result<Option<Vec<u8>>> {
+    if key == "auth/account/private-user"
+      && self.reads.fetch_add(1, Ordering::SeqCst) == 1
+    {
+      anyhow::bail!("synthetic_private_db_error");
+    }
+    self.store.get(key).await
+  }
+
+  async fn scan(
+    &self,
+    prefix: &str,
+  ) -> anyhow::Result<Vec<sousarc_store::Record>> {
+    self.store.scan(prefix).await
+  }
+
+  async fn commit_before(
+    &self,
+    batch: Batch,
+    expires_at: Option<u64>,
+  ) -> anyhow::Result<bool> {
+    self.store.commit_before(batch, expires_at).await
+  }
+}
+
+#[tokio::test]
+async fn second_subject_read_failure_is_extracted_without_disclosure()
+ {
+  let f = Fixture::new();
+  let writer = f.writer();
+  let ctx = writer.logger().root().unwrap();
+  let user = Uuid::now_v7();
+  let db = sousarc_fjall::open(&f.layout.db()).unwrap();
+  assert!(db.commit(account(user)).await.unwrap());
+  let fault = Arc::new(FailSecondRead {
+    store: db,
+    reads: AtomicUsize::new(0),
+  });
+  let store: SharedStore = fault.clone();
+  let now = Timestamp::now().unwrap();
+  let req = request(user, now, now);
+  let ledger = f.ledger(&req);
+  f.authorize(&f.grant(&req));
+  ledger.verify_subject(&store).await.unwrap();
+  let audit = AuditHandle::open(
+    store.clone(),
+    writer.logger(),
+    &f.layout.data(),
+  )
+  .await
+  .unwrap();
+  assert_eq!(
+    lookup(&ledger, &store, &audit, &ctx, &writer).await,
+    Err(Code::AuditUnavailable)
+  );
+  assert_eq!(fault.reads.load(Ordering::SeqCst), 2);
+  assert!(!f.area.join("result.json").exists());
+  assert!(!f.area.join(".result").exists());
+  writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let full = f.records("user_security_ops.log");
+  let mut lookups =
+    full.iter().filter(|r| r.event == Event::AuditLookup);
+  let failure = lookups.next().unwrap();
+  assert!(lookups.next().is_none());
+  assert_eq!(failure.stage, Some(Stage::Stop));
+  assert_eq!(failure.level, Level::Error);
+  assert_eq!(failure.outcome, Some(Outcome::Failure));
+  assert_eq!(failure.code, Some(Code::AuditUnavailable));
+  let errors = f.records("error.log");
+  assert_eq!(errors.len(), 1);
+  assert_eq!(failure.log_event_id, errors[0].log_event_id);
+  assert!(failure.summary().as_ref() == errors.first());
+  for row in [failure, &errors[0]] {
+    assert_private(row, &req);
+  }
 }
 
 #[tokio::test]
@@ -304,10 +411,9 @@ async fn local_query_discloses_only_the_selected_fact_once() {
   assert_eq!(result[0]["operation"], "login.finish");
   assert_eq!(result[0]["outcome"], "success");
   assert_eq!(result[0].as_object().unwrap().len(), 4);
-  assert!(
-    lookup(&ledger, &store, &audit, &ctx, &writer)
-      .await
-      .is_err()
+  assert_eq!(
+    lookup(&ledger, &store, &audit, &ctx, &writer).await,
+    Err(DENIED)
   );
   drop(ledger);
   let mut other = req;
@@ -321,7 +427,49 @@ async fn local_query_discloses_only_the_selected_fact_once() {
   );
   assert!(fs::read(&path).unwrap() == bytes);
   assert!(!f.area.join(".result").exists());
+  drop(ledger);
+  let staging = f.area.join(".result");
+  fs::write(&staging, b"existing").unwrap();
+  let mut staged = other.clone();
+  staged["id"] = json!(Uuid::now_v7());
+  let ledger = f.ledger(&staged);
+  f.authorize(&f.grant(&staged));
+  assert_eq!(
+    lookup(&ledger, &store, &audit, &ctx, &writer).await,
+    Err(DENIED)
+  );
+  assert!(fs::read(staging).unwrap() == b"existing");
+  assert!(fs::read(&path).unwrap() == bytes);
   writer.shutdown(Duration::from_secs(5)).await.unwrap();
+  let full = f.records("user_security_ops.log");
+  let failures: Vec<_> =
+    full.iter().filter(|row| row.code.is_some()).collect();
+  assert_eq!(failures.len(), 3);
+  let denied = failures[0];
+  assert_eq!(denied.event, Event::AuditLookup);
+  assert_eq!(denied.stage, Some(Stage::Stop));
+  assert_eq!(denied.level, Level::Warn);
+  assert_eq!(denied.outcome, Some(Outcome::Denied));
+  assert_eq!(denied.code, Some(DENIED));
+  let collision = failures[1];
+  assert_eq!(collision.event, Event::SecurityOperation);
+  assert_eq!(collision.operation, Some(Operation::AccessCheck));
+  assert_eq!(collision.stage, Some(Stage::Release));
+  assert_eq!(collision.level, Level::Error);
+  assert_eq!(collision.outcome, Some(Outcome::Failure));
+  assert_eq!(collision.code, Some(Code::LogIo));
+  assert_private(collision, &other);
+  let blocked = failures[2];
+  assert_eq!(blocked.event, Event::SecurityOperation);
+  assert_eq!(blocked.operation, Some(Operation::AccessCheck));
+  assert_eq!(blocked.stage, Some(Stage::Release));
+  assert_eq!(blocked.level, Level::Warn);
+  assert_eq!(blocked.outcome, Some(Outcome::Denied));
+  assert_eq!(blocked.code, Some(DENIED));
+  assert_private(blocked, &staged);
+  let errors = f.records("error.log");
+  assert_eq!(errors.len(), 1);
+  assert!(collision.summary().as_ref() == errors.first());
 }
 
 #[tokio::test]
@@ -524,6 +672,7 @@ async fn key_permission_is_separate_and_consumed_before_rotation()
  {
   let f = Fixture::new();
   let writer = f.writer();
+  let ctx = writer.logger().root().unwrap();
   let store = sousarc_fjall::open(&f.layout.db()).unwrap();
   let audit =
     AuditHandle::open(store, writer.logger(), &f.layout.data())
@@ -535,11 +684,16 @@ async fn key_permission_is_separate_and_consumed_before_rotation()
   let ledger = f.ledger(&req);
   let mut grant = f.grant(&req);
   f.authorize(&grant);
-  assert!(keys(&ledger, &audit).await.is_err());
+  assert_eq!(keys(&ledger, &audit, &ctx).await, Err(DENIED));
+  let marker =
+    f.area.join("used").join(ledger.request.id.to_string());
+  assert!(!marker.exists());
   grant["allow_keys"] = json!(true);
   f.authorize(&grant);
-  keys(&ledger, &audit).await.unwrap();
-  assert!(keys(&ledger, &audit).await.is_err());
+  keys(&ledger, &audit, &ctx).await.unwrap();
+  assert!(marker.exists());
+  assert_eq!(keys(&ledger, &audit, &ctx).await, Err(DENIED));
+  assert!(marker.exists());
   audit
     .drain_until(
       tokio::time::Instant::now() + Duration::from_secs(5),
@@ -553,4 +707,20 @@ async fn key_permission_is_separate_and_consumed_before_rotation()
   .unwrap();
   assert_eq!(log.matches("manual").count(), 1);
   assert!(!log.contains(req["operator"].as_str().unwrap()));
+  assert!(!log.contains(req["id"].as_str().unwrap()));
+  let full = f.records("user_security_ops.log");
+  let denied: Vec<_> = full
+    .iter()
+    .filter(|r| r.operation == Some(Operation::AccessCheck))
+    .collect();
+  assert_eq!(denied.len(), 2);
+  for row in denied {
+    assert_eq!(row.event, Event::SecurityOperation);
+    assert_eq!(row.stage, Some(Stage::Verify));
+    assert_eq!(row.level, Level::Warn);
+    assert_eq!(row.outcome, Some(Outcome::Denied));
+    assert_eq!(row.code, Some(DENIED));
+    assert!(row.actor_hash.is_none() && row.key_id.is_none());
+    assert!(row.summary().is_none());
+  }
 }

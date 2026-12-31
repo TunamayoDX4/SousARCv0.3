@@ -1135,6 +1135,18 @@ async fn page_recheck_and_missing_destination() {
     .await;
   assert_eq!(result, Err(Code::AuditLookupDenied));
   assert_eq!(pages, vec![100]);
+  {
+    let observed = f.capture.observed.lock().unwrap();
+    assert_eq!(observed.len(), 1);
+    let row = observed[0].record();
+    assert_eq!(row.event, Event::SecurityOperation);
+    assert_eq!(row.operation, Some(Operation::AccessCheck));
+    assert_eq!(row.stage, Some(Stage::Release));
+    assert_eq!(row.level, Level::Warn);
+    assert_eq!(row.outcome, Some(Outcome::Denied));
+    assert_eq!(row.code, Some(Code::AuditLookupDenied));
+    assert!(observed[0].summary().is_none());
+  }
   let auth = Allow(AtomicUsize::new(0));
   struct Missing;
   #[async_trait::async_trait]
@@ -1878,6 +1890,18 @@ async fn disclosure_rechecks_the_archive_hold_after_the_result_commit()
     .await;
   assert_eq!(reply, Err(Code::AuditUnavailable));
   assert_eq!(archive.0.load(SeqCst), 2);
+  let observed = f.capture.observed.lock().unwrap();
+  assert_eq!(observed.len(), 1);
+  let row = observed[0].record();
+  assert_eq!(row.event, Event::SecurityOperation);
+  assert_eq!(row.operation, Some(Operation::AccessCheck));
+  assert_eq!(row.stage, Some(Stage::Release));
+  assert_eq!(row.level, Level::Error);
+  assert_eq!(row.outcome, Some(Outcome::Failure));
+  assert_eq!(row.code, Some(Code::AuditUnavailable));
+  let summary =
+    Record::from_line(observed[0].summary().unwrap()).unwrap();
+  assert_eq!(row.log_event_id, summary.log_event_id);
 }
 
 #[tokio::test]

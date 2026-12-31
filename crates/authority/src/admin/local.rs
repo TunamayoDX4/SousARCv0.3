@@ -10,7 +10,7 @@ use nix::{
 };
 use serde::{Deserialize, Serialize};
 use sousarc_logging::{
-  Code, Operation, Reason, Record, Timestamp,
+  Code, Operation, Reason, Record, Stage, Timestamp,
   audit::{
     Approval, AuditHandle, Authorizer, Identity,
     LocalDisclosure, Lookup, Purpose, Subject, VerifiedUser,
@@ -401,20 +401,28 @@ struct Authority<'a> {
 #[async_trait::async_trait]
 impl Authorizer for Authority<'_> {
   async fn permits(&self, query: &Lookup<'_>) -> bool {
-    let Ok(expected) = self.ledger.request.lookup() else {
-      return false;
-    };
+    self.check_permission(query).await.is_ok()
+  }
+
+  async fn check_permission(
+    &self,
+    query: &Lookup<'_>,
+  ) -> Result<(), Code> {
+    let expected = self.ledger.request.lookup()?;
     let a = &query.approval;
     let b = &expected.approval;
-    a.id == b.id
-      && a.operator == b.operator
-      && a.expires_at == b.expires_at
-      && a.purpose == b.purpose
-      && query.subject == expected.subject
-      && query.from == expected.from
-      && query.to == expected.to
-      && query.operations == expected.operations
-      && self.ledger.verify_subject(self.store).await.is_ok()
+    if a.id != b.id
+      || a.operator != b.operator
+      || a.expires_at != b.expires_at
+      || a.purpose != b.purpose
+      || query.subject != expected.subject
+      || query.from != expected.from
+      || query.to != expected.to
+      || query.operations != expected.operations
+    {
+      return Err(DENIED);
+    }
+    self.ledger.verify_subject(self.store).await
   }
 }
 
@@ -539,14 +547,20 @@ async fn lookup(
     .drain_until(tokio::time::Instant::now() + WRITER_BUDGET)
     .await;
   let proof = result?;
-  drained?;
-  publish(ledger, proof, &facts).await
+  // The lookup has already recorded its stop. Only failures
+  // after obtaining the proof belong to this caller.
+  if let Err(code) = drained {
+    ctx.observe_access_failure(Stage::Drain, code).await;
+    return Err(code);
+  }
+  let result = publish(ledger, proof, &facts).await;
+  if let Err(code) = result {
+    ctx.observe_access_failure(Stage::Release, code).await;
+  }
+  result
 }
 
-async fn keys(
-  ledger: &Ledger,
-  audit: &AuditHandle,
-) -> Result<(), Code> {
+fn consume_key_approval(ledger: &Ledger) -> Result<(), Code> {
   ledger.check()?;
   let used = File::from(
     openat(&*ledger.dir, "used", DIR, Mode::empty())
@@ -557,7 +571,18 @@ async fn keys(
   let marker = create(&used, &ledger.request.id.to_string())?;
   marker.sync_all().map_err(|_| Code::LogIo)?;
   used.sync_all().map_err(|_| Code::LogIo)?;
-  ledger.check()?;
+  ledger.check()
+}
+
+async fn keys(
+  ledger: &Ledger,
+  audit: &AuditHandle,
+  ctx: &LogContext,
+) -> Result<(), Code> {
+  if let Err(code) = consume_key_approval(ledger) {
+    ctx.observe_access_failure(Stage::Verify, code).await;
+    return Err(code);
+  }
   match ledger.request.action {
     Action::Rotate { reason } => {
       audit.rotate(reason).await.map(|_| ())
@@ -586,23 +611,16 @@ pub(crate) async fn run(
   execute(command, layout, config, ctx, writer, &ledger).await
 }
 
-// lookup_for_release records its own attempt. Record only failures that
-// prevent us reaching that boundary, without any request fields.
+// Record failures before the lookup or key approval check starts.
 async fn denied(
   ctx: &LogContext,
   command: &Command,
   code: Code,
 ) {
-  use sousarc_logging::Stage;
   if matches!(command, Command::AuditLookup) {
     ctx.observe_lookup_failure(code).await;
   } else {
-    crate::decision(
-      Operation::AccessCheck,
-      Stage::Verify,
-      Some(code),
-    )
-    .await;
+    ctx.observe_access_failure(Stage::Verify, code).await;
   }
 }
 
@@ -659,7 +677,7 @@ async fn execute(
           lookup(ledger, store, &audit, ctx, writer).await
         }
         Command::AuditKeys => {
-          let result = keys(ledger, &audit).await;
+          let result = keys(ledger, &audit, ctx).await;
           let drained = audit
             .drain_until(
               tokio::time::Instant::now() + WRITER_BUDGET,

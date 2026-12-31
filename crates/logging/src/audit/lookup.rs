@@ -69,6 +69,24 @@ impl LogContext {
       .observe()
       .await;
   }
+
+  /// A failed access check outside the durable lookup, such as
+  /// key approval or release of a completed search.
+  pub async fn observe_access_failure(
+    &self,
+    stage: Stage,
+    code: Code,
+  ) {
+    let (level, outcome) = lookup_failure(code);
+    let _ = self
+      .event(Event::SecurityOperation, level)
+      .operation(Operation::AccessCheck)
+      .stage(stage)
+      .outcome(outcome)
+      .code(code)
+      .observe()
+      .await;
+  }
 }
 
 /// Only a complete search may proceed to an external release.
@@ -98,6 +116,19 @@ impl Checked {
 #[async_trait::async_trait]
 pub trait Authorizer: Send + Sync {
   async fn permits(&self, request: &Lookup<'_>) -> bool;
+
+  /// 正本を確認できない障害は拒否と区別する。真偽値だけを
+  /// 返す既存の実装では従来どおり false を拒否とする。
+  async fn check_permission(
+    &self,
+    request: &Lookup<'_>,
+  ) -> Result<()> {
+    if self.permits(request).await {
+      Ok(())
+    } else {
+      Err(Code::AuditLookupDenied)
+    }
+  }
 }
 
 pub type Visit<'a> =
@@ -310,9 +341,11 @@ impl AuditHandle {
       || request.operations.is_empty()
       || request.operations.iter().any(|op| !op.allows_actor())
       || request.to > self.now()?
-      || !auth.permits(request).await
-      || seconds(self.now()?)? >= request.approval.expires_at
     {
+      return Err(Code::AuditLookupDenied);
+    }
+    auth.check_permission(request).await?;
+    if seconds(self.now()?)? >= request.approval.expires_at {
       return Err(Code::AuditLookupDenied);
     }
     Ok(())
@@ -631,22 +664,33 @@ impl AuditHandle {
           }
           Err(_) => return Ok(Checked::Incomplete),
         };
-        if rows.is_empty() {
-          self
-            .recheck(request, auth, archive, &frozen, expiry)
-            .await?;
+        // The search stop is already durable. A later failure
+        // belongs to release, even for an empty result.
+        let release = async {
+          if rows.is_empty() {
+            self
+              .recheck(request, auth, archive, &frozen, expiry)
+              .await?;
+          }
+          for chunk in rows.chunks(100) {
+            self
+              .recheck(request, auth, archive, &frozen, expiry)
+              .await?;
+            page(chunk)?;
+          }
+          Ok(Checked::Ready {
+            found: !rows.is_empty(),
+            frozen,
+            expiry,
+          })
         }
-        for chunk in rows.chunks(100) {
-          self
-            .recheck(request, auth, archive, &frozen, expiry)
-            .await?;
-          page(chunk)?;
+        .await;
+        if let Err(code) = release {
+          ctx
+            .observe_access_failure(Stage::Release, code)
+            .await;
         }
-        Ok(Checked::Ready {
-          found: !rows.is_empty(),
-          frozen,
-          expiry,
-        })
+        release
       })
       .await
   }
