@@ -52,6 +52,24 @@ impl Service for Catalog {
     json!({"tools":[{"name":grant, "inputSchema":{"type":"object"}}]})
   }
 
+  async fn prepare_call(
+    &self,
+    grant: String,
+    params: Map<String, Value>,
+  ) -> Result<PreparedCall, DispatchError> {
+    if params
+      .get("arguments")
+      .is_some_and(|args| args["render_limit"] == true)
+    {
+      return Ok(PreparedCall {
+        limit_exceeded: true,
+        overflow: Some("limit"),
+        ..tool_error("limit").into()
+      });
+    }
+    Ok(self.call(grant, params).await?.into())
+  }
+
   async fn call(
     &self,
     grant: String,
@@ -148,6 +166,8 @@ async fn logged_rpc_outcomes_are_independent_of_http_status() {
     assert!(reply["result"]["tools"].is_array());
     let reply = rpc("reader", json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reader","arguments":{"large":true}}})).await;
     assert_eq!(reply["error"]["code"], -32603);
+    let reply = rpc("reader", json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"reader","arguments":{"render_limit":true}}})).await;
+    assert_eq!(reply["result"]["isError"], true);
   }).await;
   let rows = sink.0.lock().unwrap();
   assert!(
@@ -172,10 +192,13 @@ async fn logged_rpc_outcomes_are_independent_of_http_status() {
     .iter()
     .filter(|row| row.operation == Some(Operation::McpCall))
     .collect::<Vec<_>>();
-  assert_eq!(calls.len(), 2);
+  assert_eq!(calls.len(), 3);
   assert_eq!(calls[0].code, Some(Code::RpcFailed));
-  assert_eq!(calls[1].code, Some(Code::LimitExceeded));
-  assert_eq!(calls[1].stage, Some(Stage::Body));
+  for row in &calls[1..] {
+    assert_eq!(row.code, Some(Code::LimitExceeded));
+    assert_eq!(row.stage, Some(Stage::Body));
+    assert_eq!(row.level, Level::Warn);
+  }
   assert!(
     rows
       .iter()

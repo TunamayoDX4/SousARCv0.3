@@ -195,9 +195,7 @@ impl Service for Upstream {
     let partial = response
       .extensions_mut()
       .remove::<crate::operations::Partial>();
-    let mut call = PreparedCall::from(
-      output.render(&tool.name, response).await?,
-    );
+    let mut call = output.render(&tool.name, response).await?;
     call.overflow = Some(presentation::SIZE_ERROR);
     if call.result["isError"] != true
       && (pending.is_some()
@@ -226,7 +224,9 @@ impl Service for Upstream {
               Err(CompletionError::Http(Box::new(response)))
             } else {
               Err(CompletionError::Tool(
-                presentation::domain_error(response).await,
+                presentation::domain_error(response)
+                  .await
+                  .result,
               ))
             }
           }

@@ -203,6 +203,7 @@ fn rpc_error(
 
 pub(super) enum Overflow {
   Tool(&'static str),
+  Exceeded(&'static str),
   Rpc(&'static str),
 }
 
@@ -262,7 +263,7 @@ pub(super) async fn bounded_response(
       Some(Code::LimitExceeded),
     );
     match overflow {
-      Overflow::Tool(message) => {
+      Overflow::Tool(message) | Overflow::Exceeded(message) => {
         tool_failure(id.clone(), crate::tool_error(message))
       }
       Overflow::Rpc(message) => {
@@ -323,12 +324,13 @@ pub(super) async fn bounded_response(
         result: Some(_),
         error: None,
       }) => {
-        rpc(
-          operation,
-          Stage::Dispatch,
-          Outcome::Failure,
-          Some(Code::RpcFailed),
-        );
+        let (stage, code) = match overflow {
+          Overflow::Exceeded(_) => {
+            (Stage::Body, Code::LimitExceeded)
+          }
+          _ => (Stage::Dispatch, Code::RpcFailed),
+        };
+        rpc(operation, stage, Outcome::Failure, Some(code));
         return Response::from_parts(parts, Body::from(bytes));
       }
       Ok(Reply {

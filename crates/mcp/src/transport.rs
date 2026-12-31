@@ -368,7 +368,11 @@ pub async fn respond<S: Service>(
           service.prepare_call(grant, params).await.map(|call| {
             completion = call.completion;
             if let Some(message) = call.overflow {
-              overflow = envelope::Overflow::Tool(message);
+              overflow = if call.limit_exceeded {
+                envelope::Overflow::Exceeded(message)
+              } else {
+                envelope::Overflow::Tool(message)
+              };
             }
             call.result
           })

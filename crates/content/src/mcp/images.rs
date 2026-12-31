@@ -91,7 +91,9 @@ async fn failure(
       "Image conversion failed (HTTP 422). Try stored.",
     ),
     _ if tool => {
-      return Ok(presentation::domain_error(reply).await);
+      return Ok(
+        presentation::domain_error(reply).await.result,
+      );
     }
     _ => RpcError(-32603, "Image service failed"),
   };
