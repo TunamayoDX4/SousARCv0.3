@@ -42,7 +42,7 @@ type HarnessOptions = {
   maxRelationHops?: number
   verifierProtocols?: readonly ('http' | 'mcp')[]
   // Capture only the presence of process output. Never return its contents.
-  logInspection?: 'defaults' | 'trace'
+  logInspection?: 'defaults' | 'trace' | 'mixed'
 }
 
 // Copy only the signed deployment artifacts and their public trust chain.
@@ -334,8 +334,14 @@ async function launchHarness(
     const base = url + mount
     const authority = 'https://localhost:' + authorityPort
     const relationLimit = maxRelationHops === undefined ? '' : 'max_relation_hops=' + maxRelationHops
-    const logging = logInspection === 'trace' ? '[logging]\nlevel="TRACE"\ndb_level="TRACE"\nconnection_level="TRACE"\n' : ''
-    const authorityBody = logging + `[authority]
+    function logging(role: Role) {
+      if (logInspection === 'trace') return '[logging]\nlevel="TRACE"\ndb_level="TRACE"\nconnection_level="TRACE"\n'
+      if (logInspection !== 'mixed') return ''
+      return role === 'authority'
+        ? '[logging]\nlevel="DEBUG"\ndb_level="INFO"\nconnection_level="TRACE"\n'
+        : '[logging]\nlevel="TRACE"\ndb_level="WARN"\nconnection_level="DEBUG"\n'
+    }
+    const authorityBody = logging('authority') + `[authority]
 listen="127.0.0.1:${authorityPort}"
 cert="tls/authority.pem"
 key="tls/authority.key"
@@ -352,7 +358,7 @@ ${mount ? 'public_path=' + JSON.stringify(mount) : ''}
 rp_id="localhost"
 ${verifierProtocols === undefined ? '' : 'api_verifier.enabled=' + JSON.stringify(verifierProtocols)}
 `
-    await writeFile(contentFile, logging + `[content]
+    await writeFile(contentFile, logging('content') + `[content]
 listen="127.0.0.1:${webPort}"
 cert="tls/web.pem"
 key="tls/web.key"

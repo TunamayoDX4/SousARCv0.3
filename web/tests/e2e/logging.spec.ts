@@ -28,7 +28,7 @@ function parse(line: string): Row {
   throw new Error('test.logging.schema')
 }
 
-async function readRole(base: string, service: Service, secrets: string[]) {
+async function readRole(base: string, service: Service, secrets: string[], dbInfo = true) {
   const root = join(base, service)
   const expected = ['application.log', 'db.log', 'user_important_ops.log', 'user_security_ops.log',
     service === 'authority' ? 'conn_content.log' : 'conn_authority.log', 'error.log']
@@ -44,7 +44,7 @@ async function readRole(base: string, service: Service, secrets: string[]) {
     check(!data.includes('\r') && (!data || data.endsWith('\n')), 'framing')
     check(!secrets.some(secret => data.includes(secret)), 'private_value')
     const lines = data.split('\n').slice(0, -1)
-    if (file !== 'error.log') check(lines.length > 0, 'missing_category')
+    if (file !== 'error.log' && (file !== 'db.log' || dbInfo)) check(lines.length > 0, 'missing_category')
     for (const line of lines) {
       check(Buffer.byteLength(line) < 16384, 'oversize')
       const row = parse(line)
@@ -71,7 +71,9 @@ async function readRole(base: string, service: Service, secrets: string[]) {
     const audit = row.category === 'user_important_ops' || row.category === 'user_security_ops'
     check(copies.has(row.log_event_id) === (row.level === 'ERROR' && (service === 'authority' || !audit)), 'summary')
   }
-  for (const event of ['service.start', 'service.stop', 'db.open', 'db.close', 'connection.tls']) {
+  const lifecycle = ['service.start', 'service.stop', 'connection.tls']
+  if (dbInfo) lifecycle.push('db.open', 'db.close')
+  for (const event of lifecycle) {
     check(rows.some(row => row.event === event && row.outcome === 'success'), 'missing.' + event)
   }
   return rows
@@ -114,7 +116,7 @@ async function exercise(page: Page, base: string, id: string, trace: string, par
   } catch { throw new Error('test.logging.request') }
 }
 
-for (const logInspection of ['defaults', 'trace'] as const) {
+for (const logInspection of ['defaults', 'trace', 'mixed'] as const) {
   test('監査事実と通常の読取り、復旧の秘匿を照合する ' + logInspection, async ({ page }, info) => {
     const harness = await startHarness(info.project.name as Parameters<typeof startHarness>[0],
       { publicPath: '/nested/', emailDelivery: false, logInspection })
@@ -132,7 +134,7 @@ for (const logInspection of ['defaults', 'trace'] as const) {
       const logs = await harness.stopForLogInspection()
       const secrets = [id, foreign, parent, ...cookies, result.key, result.key.replaceAll('-', '')]
       const authority = await readRole(logs, 'authority', secrets)
-      const content = await readRole(logs, 'content', secrets)
+      const content = await readRole(logs, 'content', secrets, logInspection !== 'mixed')
       const authReads = authority.filter(r =>
         r.operation === 'auth.options' || r.operation === 'auth.me' || r.operation === 'oauth.discovery')
       check(authReads.every(r => r.event === 'resource.operation'), 'read.kind')
@@ -150,6 +152,17 @@ for (const logInspection of ['defaults', 'trace'] as const) {
           check(!reads.some(r => r.level === 'INFO' && r.event !== 'connection.tls'), 'default.noise')
         }
       } else {
+        check(authority.some(r => r.event === 'connection.tls' && r.level === 'TRACE'), 'connection.trace')
+        check(content.some(r => r.event === 'http.body' && r.level === 'TRACE'), 'application.trace')
+        if (logInspection === 'mixed') {
+          check(!authority.some(r => r.category === 'application' && r.level === 'TRACE'), 'application.debug_limit')
+          check(!authority.some(r => r.category === 'db' && (r.level === 'TRACE' || r.level === 'DEBUG')), 'db.info_limit')
+          check(content.every(r => r.category !== 'db' || r.level === 'WARN' || r.level === 'ERROR'), 'db.warn_limit')
+          check(!content.some(r => r.category === 'conn_authority' && r.level === 'TRACE'), 'connection.debug_limit')
+        } else {
+          check(authority.some(r => r.event === 'db.operation' && r.level === 'DEBUG'), 'db.debug')
+          check(content.some(r => r.event === 'upstream.body' && r.level === 'TRACE'), 'connection.body_trace')
+        }
         const denied = afterLogout.filter(r => r.operation === 'auth.me')
         check(denied.length === 1 && denied[0].level === 'DEBUG' && denied[0].code === 'AUTH_DENIED', 'read.detail')
         for (const id of result.receipts) {
@@ -161,7 +174,7 @@ for (const logInspection of ['defaults', 'trace'] as const) {
           const remote = authority.filter(r => r.trace_id === trace)
           const send = local.filter(r => r.event === 'upstream.request')
           const inbound = remote.filter(r => r.event === 'http.response')
-          check(send.length === 1 && inbound.length === 1 && inbound[0].parent_span_id === send[0].span_id, 'span')
+          check(send.length === 1 && send[0].level === 'DEBUG' && inbound.length === 1 && inbound[0].parent_span_id === send[0].span_id, 'span')
           check(local.some(r => r.event === 'http.response' && r.span_id === send[0].parent_span_id), 'parent')
         }
       }
