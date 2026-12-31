@@ -273,14 +273,23 @@ impl AuditHandle {
       };
       insert(batch, ledger(site), encode(&queue)?);
     } else {
-      let (mut queue, raw) = self.queue(site).await?;
+      let key = ledger(site);
+      // A policy change already compared every destination's queue.
+      let mut queue = if let Some((_, Some(raw))) =
+        batch.checks.iter().find(|(k, _)| *k == key)
+      {
+        decode(raw)?
+      } else {
+        let (queue, raw) = self.queue(site).await?;
+        compare(batch, &key, &raw);
+        queue
+      };
       if queue.owner != owner - 1 || queue.stamp > at {
         return Err(Code::AuditIntegrity);
       }
       queue.owner = owner;
       queue.stamp = at;
-      compare(batch, &ledger(site), &raw);
-      batch.writes.push((ledger(site), Some(encode(&queue)?)));
+      batch.writes.push((key, Some(encode(&queue)?)));
     }
     Ok(())
   }
@@ -541,6 +550,7 @@ impl AuditHandle {
     &self,
     path: &str,
     raw: &[u8],
+    max_retention: u64,
   ) -> Result<()> {
     let site =
       self.0.destination.ok_or(Code::AuditUnavailable)?;
@@ -606,8 +616,10 @@ impl AuditHandle {
     queue.bump()?;
     batch.writes.push((ledger(site), Some(encode(&queue)?)));
     let at = self.now()?;
+    // A corrupt reservation has no trustworthy date. Include guarantees
+    // made before the current retention period was shortened.
     let first =
-      seconds(at)?.saturating_sub(self.0.retention) / DAY;
+      seconds(at)?.saturating_sub(max_retention) / DAY;
     for day in first..=seconds(at)? / DAY {
       batch.writes.push((gap(Some(site), day), Some(vec![1])));
     }

@@ -232,6 +232,20 @@ impl Fixture {
     }
   }
 
+  async fn long_retention(&self) -> AuditHandle {
+    let mut cfg = *self.ctx.logger().settings();
+    cfg.audit_days = 365;
+    let logger = Logger::new(
+      Service::Authority,
+      cfg,
+      self.capture.clone(),
+    )
+    .unwrap();
+    AuditHandle::open(self.db.clone(), logger, self.dir.path())
+      .await
+      .unwrap()
+  }
+
   async fn reopen(&self) -> AuditHandle {
     AuditHandle::open(
       self.db.clone(),
@@ -1908,19 +1922,8 @@ async fn disclosure_rechecks_the_archive_hold_after_the_result_commit()
 async fn changed_retention_checks_every_period_and_cannot_revive_expired_history()
  {
   let f = Fixture::new().await;
-  let mut cfg = *f.ctx.logger().settings();
-  cfg.audit_days = 365;
-  let logger =
-    Logger::new(Service::Authority, cfg, f.capture.clone())
-      .unwrap();
-  let long = AuditHandle::open(
-    f.db.clone(),
-    logger.clone(),
-    f.dir.path(),
-  )
-  .await
-  .unwrap();
-  let ctx = logger.root().unwrap();
+  let long = f.long_retention().await;
+  let ctx = long.0.logger.root().unwrap();
   assert!(matches!(
     long.commit(&ctx, business(), None, grant()).await,
     Ok(Commit::Applied(_))
@@ -2034,4 +2037,136 @@ async fn changed_retention_checks_every_period_and_cannot_revive_expired_history
     Timestamp::from_millis(later.millis() + 86_400_000)
       .unwrap();
   assert!(state.check_coverage(live, later, tomorrow).is_ok());
+}
+
+#[tokio::test]
+async fn retention_change_fences_an_unsynchronized_issuer() {
+  let f = Fixture::new().await;
+  let first = f.long_retention().await;
+  let ctx = first.0.logger.root().unwrap();
+  let site = DestinationId::generate().unwrap();
+  let open = |logger: Logger| {
+    AuditHandle::open_with(
+      f.db.clone(),
+      logger,
+      Arc::new(keys::FileKeys::new(f.dir.path())),
+      Some(site),
+      Limits::default(),
+    )
+  };
+  let second = open(first.0.logger.clone()).await.unwrap();
+  assert!(matches!(
+    first.commit(&ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let before = first
+    .snapshot(
+      first.destination().unwrap(),
+      &mut Batch::default(),
+    )
+    .await
+    .unwrap();
+  let old = before
+    .iter()
+    .find(|r| {
+      r.record().operation == Some(Operation::LoginFinish)
+    })
+    .unwrap()
+    .record()
+    .timestamp;
+  drop(second);
+  let second = open(f.ctx.logger().clone()).await.unwrap();
+  assert!(second.state().await.is_ok());
+  assert!(matches!(
+    first.commit(&ctx, business(), None, grant()).await,
+    Err(Code::AuditUnavailable)
+  ));
+  assert_eq!(
+    first.deliver_once().await.unwrap_err(),
+    Code::AuditUnavailable
+  );
+  let synced = f.reopen().await;
+  let state = synced.state().await.unwrap().0;
+  assert_eq!(state.retention_at(old), 365 * DAY);
+  assert_eq!(state.retention_at(state.stamp), 210 * DAY);
+  assert_eq!(
+    synced.deliver_once().await.unwrap().delivered,
+    before.len()
+  );
+  assert!(matches!(
+    synced.commit(&f.ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let extended = open(first.0.logger.clone()).await.unwrap();
+  let next = extended.state().await.unwrap().0;
+  assert_eq!(next.retention_at(old), 365 * DAY);
+  assert_eq!(next.retention_at(state.stamp), 210 * DAY);
+  assert_eq!(next.retention_at(next.stamp), 365 * DAY);
+  assert!(matches!(
+    synced.state().await,
+    Err(Code::AuditUnavailable)
+  ));
+}
+
+#[tokio::test]
+async fn retention_change_keeps_old_gaps_and_expires_new_reservations()
+ {
+  let f = Fixture::new().await;
+  let long = f.long_retention().await;
+  let ctx = long.0.logger.root().unwrap();
+  long.deliver_once().await.unwrap();
+  assert!(matches!(
+    long.commit(&ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let site = long.destination().unwrap();
+  let old = long
+    .snapshot(site, &mut Batch::default())
+    .await
+    .unwrap()[0]
+    .record()
+    .timestamp;
+  let (path, _) = f
+    .db
+    .scan(&outbox::prefix(site))
+    .await
+    .unwrap()
+    .remove(0);
+  let short = f.reopen().await;
+  // Keep the two events on different UTC days so expiry of the new
+  // reservation cannot accidentally mask the missing old record.
+  short
+    .0
+    .clock
+    .store(old.millis() + 2 * 86_400_000, SeqCst);
+  assert!(matches!(
+    short.commit(&f.ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  f.db
+    .rows
+    .lock()
+    .unwrap()
+    .insert(path, b"corrupt".to_vec());
+  short
+    .0
+    .clock
+    .store(old.millis() + 220 * 86_400_000, SeqCst);
+  let report = short.deliver_once().await.unwrap();
+  assert_eq!(
+    (report.expired, report.isolated, report.delivered),
+    (1, 1, 0)
+  );
+  assert_eq!(
+    short
+      .lookup(
+        &f.ctx,
+        &request(old, old),
+        &Allow(AtomicUsize::new(0)),
+        &*f.capture,
+        |_| panic!("incomplete")
+      )
+      .await,
+    Ok(LookupResult::Incomplete)
+  );
 }

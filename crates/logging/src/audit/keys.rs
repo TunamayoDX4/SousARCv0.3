@@ -382,7 +382,12 @@ impl State {
       // Keep old promises. On extension, only records still covered
       // at this restart can benefit. Expired history stays expired.
       let live = at.millis() - p.seconds as i64 * 1000 + 1;
-      if seconds <= p.seconds || live >= end.millis() {
+      // A different destination may still be pruning on its old
+      // schedule. It cannot promise a retroactive extension here.
+      if self.sites.len() > 1
+        || seconds <= p.seconds
+        || live >= end.millis()
+      {
         push(p.from, p.seconds);
       } else {
         if live > p.from.millis() {
@@ -472,7 +477,7 @@ impl AuditHandle {
       .sites
       .get(&self.0.destination.ok_or(Code::AuditUnavailable)?)
       != Some(&self.0.owner)
-      || state.retention < self.0.retention
+      || state.retention_at(state.stamp) != self.0.retention
       || state.stamp > self.now()?
     {
       return Err(Code::AuditUnavailable);
@@ -517,16 +522,40 @@ impl AuditHandle {
     Err(Code::RngFailure)
   }
 
+  // Compare all issuer queues in the transaction that changes the
+  // policy or key. The new period must start after every reservation.
+  async fn next_period(
+    &self,
+    state: &State,
+    batch: &mut Batch,
+  ) -> Result<Timestamp> {
+    let mut latest = state.current()?.start;
+    for (site, owner) in &state.sites {
+      latest = latest
+        .max(self.check_queue(batch, *site, *owner).await?);
+    }
+    let mut at = self.now()?;
+    if at == latest {
+      tokio::time::sleep(std::time::Duration::from_millis(1))
+        .await;
+      at = self.now()?;
+    }
+    if at <= latest || at < state.stamp {
+      return Err(Code::AuditIntegrity);
+    }
+    Ok(at)
+  }
+
   pub(super) async fn start(
     &self,
   ) -> Result<(DestinationId, u64)> {
     let _lock = self.0.keys.lock().await?;
     let raw = self.get(STATE).await?;
     let slots = self.0.keys.slots().await?;
-    let at = self.now()?;
+    let mut at = self.now()?;
     let mut batch = Batch::default();
     let mut state = if let Some(raw) = raw {
-      let mut state: State = decode(&raw)?;
+      let state: State = decode(&raw)?;
       state.validate()?;
       if at < state.stamp {
         return Err(Code::AuditIntegrity);
@@ -542,14 +571,6 @@ impl AuditHandle {
               .iter()
               .any(|g| g.id == id && !g.discarded) => {}
           _ => self.0.keys.quarantine(slot).await?,
-        }
-      }
-      state.change_retention(at, self.0.retention)?;
-      let retention = state.retention;
-      for g in &mut state.generations {
-        if !g.discarded {
-          g.discard_after =
-            g.discard_after.max(g.expires + retention);
         }
       }
       state
@@ -605,6 +626,9 @@ impl AuditHandle {
         site
       }
     };
+    if state.retention_at(at) != self.0.retention {
+      at = self.next_period(&state, &mut batch).await?;
+    }
     let owner = state
       .sites
       .get(&site)
@@ -613,6 +637,13 @@ impl AuditHandle {
       .checked_add(1)
       .ok_or(Code::AuditIntegrity)?;
     state.sites.insert(site, owner);
+    state.change_retention(at, self.0.retention)?;
+    for g in &mut state.generations {
+      if !g.discarded {
+        g.discard_after =
+          g.discard_after.max(g.expires + state.retention);
+      }
+    }
     state.stamp = at;
     self.claim(&mut batch, site, owner, at).await?;
     if batch
@@ -789,21 +820,7 @@ impl AuditHandle {
     let id = self.prepare_key(&state).await?;
     let mut batch = Batch::default();
     compare(&mut batch, STATE, &raw);
-    let mut latest = state.current()?.start;
-    for (site, owner) in &state.sites {
-      latest = latest.max(
-        self.check_queue(&mut batch, *site, *owner).await?,
-      );
-    }
-    let mut at = self.now()?;
-    if at == latest {
-      tokio::time::sleep(std::time::Duration::from_millis(1))
-        .await;
-      at = self.now()?;
-    }
-    if at <= latest || at < state.stamp {
-      return Err(Code::AuditIntegrity);
-    }
+    let at = self.next_period(&state, &mut batch).await?;
     state
       .generations
       .last_mut()

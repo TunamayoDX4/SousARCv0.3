@@ -70,18 +70,17 @@ impl AuditHandle {
         });
       let Ok(pending) = pending else {
         self.notice(Code::AuditIntegrity);
-        self.quarantine(&path, &bytes).await?;
+        self.quarantine(&path, &bytes, state.retention).await?;
         report.isolated += 1;
         continue;
       };
       let now = seconds(self.now()?)?;
       let stamp = pending.item.record().timestamp;
-      let retention = state.retention_at(stamp);
-      let deadline = pending.deadline.max(
-        seconds(stamp)?
-          + retention
-          + u64::from(stamp.millis() % 1000 != 0),
-      );
+      let origin =
+        seconds(stamp)? + u64::from(stamp.millis() % 1000 != 0);
+      let deadline = pending
+        .deadline
+        .max(origin + state.retention_at(stamp));
       if now >= deadline {
         self.notice(Code::AuditExpired);
         self.acknowledge(&path, &bytes, &pending, true).await?;
@@ -92,7 +91,7 @@ impl AuditHandle {
         self.notice(Code::AuditBacklog);
       }
       let mut item = pending.item.clone();
-      if deadline > seconds(stamp)? + self.0.retention + 1 {
+      if deadline > origin + self.0.retention {
         let until =
           Timestamp::from_millis(deadline as i64 * 1000)
             .map_err(|_| Code::AuditIntegrity)?;
