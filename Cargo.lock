@@ -4246,7 +4246,6 @@ dependencies = [
  "serde",
  "serde_json",
  "sousarc-log-access",
- "sousarc-log-reader",
  "sousarc-log-schema",
  "sousarc-store",
  "sousarc-test-assertions",
