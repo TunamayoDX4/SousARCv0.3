@@ -31,11 +31,12 @@
 #![forbid(unsafe_code)]
 
 mod access;
-mod group;
 mod search;
 
 #[cfg(target_os = "linux")]
 mod files;
+#[cfg(target_os = "linux")]
+mod group;
 #[cfg(target_os = "linux")]
 mod inventory;
 #[cfg(target_os = "linux")]

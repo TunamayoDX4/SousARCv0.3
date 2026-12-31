@@ -105,7 +105,7 @@ pub struct Progress {
   pub files: Vec<Coverage>,
   pub issues: Vec<Issue>,
   pub issue_count: u64,
-  /// 許可範囲内の有効行数。要約・再配送を含む。
+  /// 選択した期間内の有効行数。要約・再配送を含む。
   pub lines: u64,
   pub matches: usize,
   pub cursor: Option<Position>,
@@ -184,7 +184,7 @@ struct Stored {
   entry: Option<Entry>,
 }
 
-/// 表示項目、参照、索引、ページ用の参照、複写位置の確保を保守的に見積もる。
+/// 表示項目、参照、索引、ページ用の参照、各行の位置の確保を保守的に見積もる。
 /// 固定上限の区画一覧・診断・保留領域には別枠を確保する。
 const EVENT_COST: usize = 4096;
 const LOCATION_COST: usize = 128;

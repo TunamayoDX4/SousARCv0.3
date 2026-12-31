@@ -3,8 +3,10 @@ use crate::LogFile;
 use crate::{Deployment, Error, Target};
 #[cfg(target_os = "linux")]
 use regex::{Regex, RegexBuilder};
+#[cfg(target_os = "linux")]
+use sousarc_log_schema::Record;
 use sousarc_log_schema::{
-  Code, Event, Level, Outcome, Record, Service, Timestamp,
+  Code, Event, Level, Outcome, Service, Timestamp,
 };
 use std::ops::Range;
 
@@ -44,7 +46,6 @@ macro_rules! fields {
         }
       }
     }
-
   };
 }
 
