@@ -248,10 +248,7 @@ async fn invalid_settings_fail_before_tls_or_database() {
       .err()
       .unwrap()
       .to_string();
-    assert_eq!(
-      server::run(&layout, None).await,
-      ExitCode::FAILURE
-    );
+    assert_eq!(server::run(&layout).await, ExitCode::FAILURE);
     assert!(actual == expected);
     assert!(!actual.contains(file.to_str().unwrap()));
     assert!(!layout.db().exists());

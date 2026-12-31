@@ -1,7 +1,7 @@
 //! The service owns the listener, background job, DB and writer in that order.
 use crate::{
   DictionaryMirror, FileConfig, Layout, PublicUrl, Role,
-  Upstream, cli::Command, external::HandleStore, relay, router,
+  Upstream, external::HandleStore, relay, router,
 };
 use sousarc_logging::{
   Code, EmitFailure, Event, EventRef, Level, LogContext,
@@ -9,7 +9,7 @@ use sousarc_logging::{
   Service, Stage, diagnose,
   storage::{DbFailure, Opened},
   subscriber,
-  writer::{Writer, transfer::serve_view},
+  writer::Writer,
 };
 use sousarc_startup::{StartupError, bind_failure, io_cause};
 use sousarc_transport::{
@@ -29,10 +29,7 @@ use tokio::{
 const DRAIN: Duration = Duration::from_secs(25);
 const FLUSH: Duration = Duration::from_secs(5);
 
-pub(super) async fn run(
-  layout: &Layout,
-  command: Option<Command>,
-) -> ExitCode {
+pub(super) async fn run(layout: &Layout) -> ExitCode {
   let (config, inspection) =
     match FileConfig::read_with_inspection(&layout.config()) {
       Ok(parsed) => parsed,
@@ -40,21 +37,6 @@ pub(super) async fn run(
         return error.report(Role::Content.binary());
       }
     };
-  if let Some(Command::ViewLogs { view_root }) = command {
-    return match serve_view(
-      Service::Content,
-      config.logging,
-      &layout.log(),
-      &layout.data(),
-      &view_root,
-    )
-    .await
-    {
-      Ok(()) => ExitCode::SUCCESS,
-      Err(code) => report(code),
-    };
-  }
-
   let writer = match Writer::open(
     Service::Content,
     config.logging,

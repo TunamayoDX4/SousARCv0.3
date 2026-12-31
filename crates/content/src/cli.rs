@@ -1,51 +1,25 @@
-use clap::{
-  CommandFactory, FromArgMatches, Subcommand, error::ErrorKind,
-};
+use clap::{CommandFactory, FromArgMatches};
 use sousarc_layout::ServerArgs;
 use sousarc_logging::{
   Code, LogWrapperDiagnostic, Service, diagnose,
 };
 use std::{
   io::{self, Write},
-  path::{Component, PathBuf},
   process::ExitCode,
 };
 
 #[derive(clap::Parser)]
 #[command(
   name = "sousarc-content-server",
-  bin_name = "sousarc-content-server"
+  bin_name = "sousarc-content-server",
+  disable_help_flag = true
 )]
-pub(super) struct Args {
+struct Args {
   #[command(flatten)]
-  pub server: ServerArgs,
-  #[command(subcommand)]
-  pub command: Option<Command>,
-}
-
-#[derive(Subcommand)]
-pub(super) enum Command {
-  /// 許可済みの閲覧用ディレクトリにログを渡す
-  ViewLogs {
-    #[arg(long, value_name = "PATH", value_parser = view_root, conflicts_with = "build_info")]
-    view_root: PathBuf,
-  },
-}
-
-fn view_root(raw: &str) -> Result<PathBuf, &'static str> {
-  let path = PathBuf::from(raw);
-  if path.is_absolute()
-    && path.parent().is_some()
-    && !path
-      .components()
-      .any(|part| part == Component::ParentDir)
-  {
-    Ok(path)
-  } else {
-    Err(
-      "閲覧先には専用ディレクトリの絶対パスを指定してください。",
-    )
-  }
+  server: ServerArgs,
+  // Validate trailing arguments even when help comes first.
+  #[arg(short, long, help = "Print help")]
+  help: bool,
 }
 
 // Only the fixed command definition and a static hint can reach stdio.
@@ -89,19 +63,14 @@ fn usage(kind: Usage) -> ExitCode {
   code
 }
 
-pub(super) fn arguments() -> Result<Args, ExitCode> {
-  let matches =
-    command().try_get_matches().map_err(|error| {
-      usage(if error.kind() == ErrorKind::DisplayHelp {
-        Usage::Help
-      } else {
-        Usage::Invalid
-      })
-    })?;
+pub(super) fn arguments() -> Result<ServerArgs, ExitCode> {
+  let matches = command()
+    .try_get_matches()
+    .map_err(|_| usage(Usage::Invalid))?;
   let args = Args::from_arg_matches(&matches)
     .map_err(|_| usage(Usage::Invalid))?;
-  if args.server.build_info && args.command.is_some() {
-    return Err(usage(Usage::Invalid));
+  if args.help {
+    return Err(usage(Usage::Help));
   }
-  Ok(args)
+  Ok(args.server)
 }
