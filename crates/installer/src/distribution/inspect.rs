@@ -192,6 +192,7 @@ pub(super) fn check_role(
     layout.connect_keys(),
     layout.connect_keys().join("public"),
     layout.connect_keys().join("private"),
+    #[cfg(not(target_os = "linux"))]
     layout.log(),
     layout.cache(),
     layout.share(),

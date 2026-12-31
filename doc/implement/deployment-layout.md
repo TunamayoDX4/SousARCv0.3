@@ -78,6 +78,8 @@
 
 Linux の閲覧ツールは `sousarc-logs` パッケージ。実行ファイルと専用のビルド情報 v1 を `manifest-logs.json` で束ね、共通署名鍵で独立して署名する。`verify` は4点がすべて欠けた場合にツールなしを許容する。`verify --with-logs` は4点を必須にして対応版を検査する。部分欠落はどちらでも失敗する。[配置と署名の定義](../../crates/layout/src/logs.rs)
 
+対話端末では `sousarc-logs --root ROOT` で同じ配備ルートの `var/log/sousarc/{authority,content}` を直接読む。閲覧時に必要なのは対象パスの検索権と原本の読取権。署名・設定・DB・秘密鍵・区画管理情報の読取は不要。[閲覧の条件](logging.md#view)
+
 ## データと設定の分担
 
 [公開 URL の設定](public-url.md)で配置パスを指定しても、ファイルの配置は同じ。配信側は `usr/share/sousarc/frontend/` を公開入口に対応させる。たとえば `/apps/arc/assets/` の配信元は `usr/share/sousarc/frontend/assets/` になる。
@@ -92,19 +94,21 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 
 通常のディレクトリと実行ファイルは 0755、通常ファイルは 0644、秘密鍵ディレクトリは 0500、署名秘密鍵は 0400、サービスが検証に使う公開鍵は 0644 とする。設定のディレクトリは 0750、設定ファイルは 0640。実行時領域は 0700、内部の通常ファイルは 0600 とする。OS 直下では配布物を root が所有し、設定は root と対象サービスのグループ、実行時領域は対象サービスのユーザーとグループが所有する。Content の設定の所有者とグループは `root:sousarc-content`、Authority は `root:sousarc-authority`。専用ルートは実行ユーザーの所有とする。
 
+Linux では [役割別のログディレクトリだけを委任](logging.md#delegation) できる。所有 UID は実行ユーザーのまま、ディレクトリを専用の非ゼロ GID と 2750 にし、同じ GID の 0640 の原本を許す。既存の 0600 も有効。拡張アクセス ACL とデフォルト ACL は使わない。配備検査・更新は既存の所有権やモードを変更しない。
+
 管理パスは固定の項目に限定し、既存の共有ディレクトリの権限を変更しない。準備物から指定された任意の配置パスやコマンドは受け付けない。更新時は変更単位を配置先と同じファイルシステム内で退避し、配置または検証に失敗した場合は逆順に復元する。
 
 ## コマンドと選択単位
 
 | cargo xtask の引数 | 対象 |
 | --- | --- |
-| `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。`all` はテストと Linux の閲覧ツールも含む。 |
-| `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
+| `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM、Linux では閲覧ツールも含む Release。`all` はテストと補助プログラムも含む。 |
+| `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は Web を除く。Linux では web 単独を除き、閲覧ツールも追加・更新する。 |
 | `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive] [--internal-tls existing\|generate] [--public-https existing\|generate] [--public-host NAME]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
 | `keys mtls --dest DIR` | 両サーバーの配備先で、未作成の内部 TLS 一式を生成する。 |
 | `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
 | `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
-| `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 配置済みサービスとプロファイルを引き継ぐ。Linux では対応版が揃うと同梱の閲覧ツールも追加・更新する。`--with-logs` はツールを必須にする。稼働中サービスは再起動しない。 |
 | `installer [all\|authority\|content] --out FILE [--debug\|--system]` | [単体ツールと配布物](installer.md)を tar.gz にまとめる。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
 | `deploy` または `update` に `--dest DIR --from PAYLOAD [--sha256 HEX]` | ビルドせずに適用する。Linux の `/` にはシステム用が必要。v2・v3 は配布物の一部のサービスも選べる。閲覧ツールを含む Linux 配布物は v3。 |

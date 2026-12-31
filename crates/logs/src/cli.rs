@@ -7,10 +7,10 @@ use std::path::{Component, PathBuf};
 #[command(
   name = "sousarc-logs",
   version,
-  about = "許可済みの SousARC JSONL v1 を閲覧します"
+  about = "配備先の SousARC JSONL v1 原本を閲覧します"
 )]
 pub struct Options {
-  /// grant.json を置いた閲覧専用ディレクトリの絶対パス
+  /// 配備ルートの相対パスまたは絶対パス
   #[arg(long)]
   pub root: PathBuf,
   /// 初期表示の役割（authority または content）
@@ -40,12 +40,11 @@ impl Options {
           _ => Parse::Usage,
         }
       })?;
-    if !options.root.is_absolute()
+    if options.root.as_os_str().is_empty()
       || options
         .root
         .components()
         .any(|part| part == Component::ParentDir)
-      || options.root.as_os_str().len() > 4096
       || (options.file.is_some() && options.file().is_none())
     {
       return Err(Parse::Usage);

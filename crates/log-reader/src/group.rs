@@ -3,7 +3,7 @@ use sousarc_log_schema::{Projection, Record};
 
 /// 1 ID の原本・再配送・要約の突合。衝突は後続の再配送でも解除しない。
 /// 指紋は厳密に復号した全項目を正規の JSONL に戻してから計算する。
-/// 閲覧索引に原本の仮名や許可外の項目を保持しない。
+/// 閲覧索引に原本の仮名とその鍵世代を保持しない。
 #[derive(Default)]
 pub(crate) struct Group {
   full: Option<blake3::Hash>,

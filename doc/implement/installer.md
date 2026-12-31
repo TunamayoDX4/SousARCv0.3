@@ -21,7 +21,7 @@ cargo xtask installer all --out ./sousarc.tar.gz
 | `--debug` | 開発用 Debug。開発用 TLS を初回に用意 |
 | `--system` | Linux の `/` 用 Release。`--debug` との併用不可 |
 
-Linux ではサーバーの選択やプロファイルにかかわらず、閲覧ツール `sousarc-logs` の Release 版を1本同梱します。新規配備で初めてサーバーを入れるときにツールも配置します。
+Linux ではサーバーの選択やプロファイルにかかわらず、閲覧ツール `sousarc-logs` の Release 版を1本同梱します。新規配備と通常の更新で `usr/bin/sousarc-logs` に配置します。
 
 作成時に表示される **アーカイブ SHA-256** と **索引 SHA-256** を記録します。両方とも信頼できる経路で管理者に渡してください。インストーラ自身は常に Release です。単体だけをビルドする場合は `cargo build --locked --release -p sousarc-installer` を使います。
 
@@ -75,9 +75,13 @@ tool=./next/sousarc-installer/sousarc-installer
 "$tool" check startup --dest "$root"
 ```
 
-`update authority` は Authority だけを、`update content` は Content と Web を差し替えます。`update all` は両方の同梱と配備を要求します。明示した対象がない場合、配備種別やプロファイルが違う場合、準備物や既設の署名検証に失敗した場合は適用を中止します。版番号の大小では判定しないため、適用する版は管理者が確認します。
+`update authority` は Authority を、`update content` は Content と Web を差し替えます。`update all` は両方の同梱と配備を要求します。明示した対象がない場合、配備種別やプロファイルが違う場合、準備物や既設の署名検証に失敗した場合は適用を中止します。版番号の大小では判定しないため、適用する版は管理者が確認します。
 
-通常の更新と役割の追加では既設の閲覧ツールを維持します。Linux で追加・更新する場合は上の `update` に `--with-logs` を付け、`verify --with-logs --dest "$root"` で検証します。残すサーバーのログ対応版が不明な場合はツールを含む更新を拒否します。旧版と混在する場合は [段階更新](logging.md#deploy) に従ってください。
+Linux の通常の更新は、未導入の閲覧ツールを追加し、導入済みなら更新します。`deploy` で役割を追加する場合は既設のツールを保持します。ログ形式に未対応のサーバーが残る場合は、最後の未対応サーバーを更新したときにツールを追加します。詳しくは [段階更新](logging.md#deploy) を参照してください。
+
+閲覧ツールを必須にする場合は `update --with-logs` を使います。ツールが同梱されていない場合や未対応のサーバーが残る場合は更新を中止します。配備後は `verify --with-logs --dest "$root"` で署名と対応版を検証できます。
+
+旧版の閲覧用複製がある場合は、更新前に [旧公開先を回収](logging.md#retire-view) します。更新後は権限のある UNIX ユーザーが `"$root/usr/bin/sousarc-logs" --root "$root"` で原本を読みます。新規配備は役割ごとに 0700/0600 です。更新は [役割別の委任](logging.md#delegation) を含め、既存のログの所有権とモードを検査して維持します。
 
 更新では DB、画像、署名鍵、TLS、ログ、監査鍵、未配送の予約、承認消費の記録、キャッシュ、辞書を保持します。設定ファイルは対話で承認した変更だけを反映し、非対話更新では原文を維持します。配置や配置直後の検証に失敗した場合は、設定と成果物を一緒に復元します。自動復元に失敗した場合は、配備先の親にある管理者専用の `.deploy.*` 内の `recovery.json` と `previous` を保全し、[復元手順](../../crates/installer/README.md) を確認してください。
 

@@ -10,7 +10,8 @@ use crossterm::event::{
 };
 use ratatui::{Frame, widgets::TableState};
 use sousarc_log_reader::{
-  Error, Mode, Permission, Progress, Publication, Span, Stop,
+  Access, Deployment, Error, FileState, Mode, Progress, Span,
+  Stop,
 };
 use sousarc_log_schema::{LogEventId, TraceId};
 use std::time::{Duration, Instant};
@@ -34,7 +35,6 @@ pub struct Location {
 }
 
 pub struct App {
-  permit: Permission,
   worker: Worker,
   pending: Option<Pending>,
   next_poll: Instant,
@@ -52,9 +52,7 @@ pub struct App {
   pub editor: Option<Form>,
   pub notice: &'static str,
   pub page_size: usize,
-  publication: Publication,
-  selection: Option<LogEventId>,
-  reopen: Option<Page>,
+  access: Option<Access>,
   history: Vec<(LogEventId, Location)>,
   previous: Page,
   trace_id: Option<TraceId>,
@@ -64,6 +62,7 @@ pub struct App {
 enum Pending {
   Search(Box<Form>),
   Refresh,
+  Stale,
   Select,
   Visit,
   Back,
@@ -72,28 +71,27 @@ enum Pending {
 
 fn failure(error: Error) -> Failure {
   match error {
-    Error::Denied | Error::Revoked => Failure::Permission,
+    Error::Denied | Error::NotDeployed => Failure::Access,
     _ => Failure::Io,
   }
 }
 
 impl App {
   pub fn new(
-    permit: Permission,
+    deployment: Deployment,
     args: &Options,
     color: bool,
   ) -> Result<Self, Failure> {
-    let grant = permit.current().ok_or(Failure::Permission)?;
-    if !grant.targets().any(|t| {
-      args.role.is_none_or(|role| role == t.service)
+    if !deployment.targets().any(|t| {
+      deployment.role_state(t.service) == FileState::Ready
+        && args.role.is_none_or(|role| role == t.service)
         && args.file().is_none_or(|file| file == t.file)
     }) {
-      return Err(Failure::Permission);
+      return Err(Failure::Access);
     }
-    let form = Form::new(&grant, args);
+    let form = Form::new(&deployment, args);
     let mut app = Self {
-      worker: Worker::start(permit.clone()).map_err(failure)?,
-      permit,
+      worker: Worker::start(deployment).map_err(failure)?,
       color,
       form,
       pending: None,
@@ -110,9 +108,7 @@ impl App {
       editor: None,
       notice: "",
       page_size: 1,
-      publication: Publication::default(),
-      selection: None,
-      reopen: None,
+      access: None,
       history: Vec::new(),
       previous: Page::List,
       trace_id: None,
@@ -122,30 +118,30 @@ impl App {
     Ok(app)
   }
 
-  fn authorize(&self) -> Result<(), Failure> {
-    self.permit.checked().ok_or(Failure::Permission)?;
-    Ok(())
-  }
-
   // 検索中や休止中も旧表示を即座に外す。再読は読取スレッドで行う。
   pub fn check(&mut self) -> Result<bool, Failure> {
-    self.authorize()?;
-    if self.publication.current() {
+    if self.access.as_ref().is_none_or(Access::current) {
       return Ok(false);
     }
-    self.selection =
-      self.selected().map(|r| r.id).or(self.selection);
-    self.reopen = self.reopen.or(Some(self.page));
-    self.page = Page::List;
-    self.publication = Publication::default();
-    self.rows.clear();
-    self.progress = None;
-    self.detail = None;
-    self.trace.clear();
-    if !self.busy() {
-      self.submit(Action::Refresh, Pending::Refresh)?;
+    self.clear();
+    match self.pending {
+      None => self.refresh()?,
+      Some(Pending::Search(_)) => {}
+      Some(_) => self.pending = Some(Pending::Stale),
     }
     Ok(true)
+  }
+
+  fn mode(&self) -> Mode {
+    if self.following {
+      Mode::Follow
+    } else {
+      Mode::Snapshot
+    }
+  }
+
+  fn refresh(&mut self) -> Result<(), Failure> {
+    self.submit(Action::Refresh(self.mode()), Pending::Refresh)
   }
 
   pub fn busy(&self) -> bool {
@@ -157,8 +153,7 @@ impl App {
     action: Action,
     pending: Pending,
   ) -> Result<(), Failure> {
-    self.authorize()?;
-    let page = self.reopen.unwrap_or(self.page);
+    let page = self.page;
     let view = OpenView {
       detail: page == Page::Detail
         || (page == Page::Trace
@@ -172,29 +167,13 @@ impl App {
   }
 
   fn search(&mut self, form: Form) -> Result<(), Failure> {
-    let grant =
-      self.permit.current().ok_or(Failure::Permission)?;
     let Some(query) = form.query() else {
       self.notice =
         "期間が不正です。開始と終了を UTC で指定してください";
       return Ok(());
     };
-    if !grant.targets().any(|target| {
-      (query.services.is_empty()
-        || query.services.contains(&target.service))
-        && (query.files.is_empty()
-          || query.files.contains(&target.file))
-    }) {
-      self.notice = "対象の組合せが空です。役割とファイルを確認してください";
-      return Ok(());
-    }
-    let mode = if self.following {
-      Mode::Follow
-    } else {
-      Mode::Snapshot
-    };
     self.submit(
-      Action::Search(Box::new(query), mode),
+      Action::Search(Box::new(query), self.mode()),
       Pending::Search(Box::new(form)),
     )
   }
@@ -204,25 +183,51 @@ impl App {
     if let Some(result) =
       self.worker.receive().map_err(failure)?
     {
-      self.authorize()?;
+      self.check()?;
       let pending = self.pending.take().ok_or(Failure::Io)?;
       self.next_poll = Instant::now() + FOLLOW_INTERVAL;
+      if matches!(pending, Pending::Stale) {
+        self.refresh()?;
+        return Ok(true);
+      }
       match result {
+        Ok(snapshot) if !snapshot.access.current() => {
+          self.clear();
+          if let Pending::Search(form) = pending {
+            self.form = *form;
+            self.paused = false;
+          }
+          self.refresh()?;
+        }
         Ok(snapshot) => {
           self.update(*snapshot, pending);
-          self.check()?;
         }
         Err(Error::InvalidQuery) => {
           if let Pending::Search(form) = pending {
             self.editor = Some(*form);
+            if self.access.is_none() {
+              self.refresh()?;
+            }
+          } else {
+            return Err(Failure::Io);
           }
           self.notice = "検索条件が不正です。対象と正規表現を確認してください";
         }
         Err(Error::Absent) => {
           self.notice = "閲覧範囲に参照先なし";
         }
-        Err(Error::Limit) => {
+        Err(Error::Limit)
+          if matches!(pending, Pending::Visit) =>
+        {
           self.notice = "参照の循環または上限に到達";
+        }
+        Err(Error::Limit)
+          if matches!(
+            pending,
+            Pending::Search(_) | Pending::Refresh
+          ) =>
+        {
+          return Err(Failure::TooManyFiles);
         }
         Err(Error::Cancelled) => {
           self.close_detail();
@@ -234,16 +239,13 @@ impl App {
         }
         Err(Error::Incomplete) => {
           self.clear();
+          if let Pending::Search(form) = pending {
+            self.form = *form;
+          }
           self.paused = true;
-          self.notice = "欠落の可能性。/ で再検索";
+          self.notice = "欠落の可能性。n で再走査";
         }
         Err(error) => return Err(failure(error)),
-      }
-      if self.reopen.is_some()
-        && self.progress.is_none()
-        && !self.busy()
-      {
-        self.submit(Action::Refresh, Pending::Refresh)?;
       }
       return Ok(true);
     }
@@ -253,23 +255,25 @@ impl App {
       && self.editor.is_none()
       && Instant::now() >= self.next_poll
     {
-      self.submit(Action::Poll, Pending::Refresh)?;
+      self.refresh()?;
     }
     Ok(redraw)
   }
 
   fn clear(&mut self) {
     self.close_detail();
-    self.selection = None;
-    self.publication = Publication::default();
+    self.access = None;
     self.table = TableState::default();
     self.rows.clear();
     self.progress = None;
+    self.editor = None;
+    self.notice = "";
   }
 
   fn close_detail(&mut self) {
     self.page = Page::List;
-    self.reopen = None;
+    self.previous = Page::List;
+    self.return_location = Location::default();
     self.detail = None;
     self.trace.clear();
     self.trace_id = None;
@@ -278,28 +282,22 @@ impl App {
   }
 
   fn update(&mut self, snapshot: Snapshot, pending: Pending) {
-    let new = matches!(pending, Pending::Search(_));
-    if let Pending::Search(ref form) = pending {
-      self.form = (**form).clone();
-      self.selection = None;
-      self.editor = None;
-      self.close_detail();
-      self.table = TableState::default();
-      self.paused = false;
+    if snapshot.changed || matches!(pending, Pending::Search(_))
+    {
+      self.clear();
     }
-    let old =
-      self.selected().map(|row| row.id).or(self.selection);
-    self.publication = snapshot.publication;
-    self.rows = snapshot.rows;
-    self.selection = if snapshot.detail.is_none()
-      && self.rows.is_empty()
-      && snapshot.progress.files.iter().any(|f| {
-        f.state == sousarc_log_reader::FileState::Missing
-      }) {
-      old
-    } else {
-      None
+    let pending = match pending {
+      Pending::Search(form) => {
+        self.form = *form;
+        self.paused = false;
+        Pending::Refresh
+      }
+      _ if snapshot.changed => Pending::Refresh,
+      other => other,
     };
+    let old = self.selected().map(|row| row.id);
+    self.access = Some(snapshot.access);
+    self.rows = snapshot.rows;
     let selected = old.and_then(|id| {
       self.rows.iter().position(|row| row.id == id)
     });
@@ -309,20 +307,14 @@ impl App {
     if snapshot.changed {
       self.notice =
         "欠落の可能性。実体の変更を検出し再走査しました";
-    } else if !new
-      && (snapshot.progress.selection_lost
-        || old.is_some() && selected.is_none())
+    } else if snapshot.progress.selection_lost
+      || old.is_some() && selected.is_none()
     {
       self.notice = "選択した記録は表示範囲外になりました";
     }
     if snapshot.progress.stop == Stop::Cancelled {
       self.paused = true;
       self.notice = "中断しました。n で再開";
-    }
-    if self.selection.is_none()
-      && let Some(page) = self.reopen.take()
-    {
-      self.page = page;
     }
     match pending {
       Pending::Select | Pending::Visit | Pending::Back => {
@@ -347,17 +339,13 @@ impl App {
       }
       _ => {}
     }
-    if self.selection.is_none() {
-      self
-        .history
-        .retain(|(id, _)| snapshot.history.contains(id));
-    }
+    self
+      .history
+      .retain(|(id, _)| snapshot.history.contains(id));
     self.detail = snapshot.detail.map(Box::new);
     self.trace = snapshot.trace;
-    if !new
-      && self.selection.is_none()
-      && ((self.page == Page::Detail && self.detail.is_none())
-        || (self.page == Page::Trace && self.trace.is_empty()))
+    if (self.page == Page::Detail && self.detail.is_none())
+      || (self.page == Page::Trace && self.trace.is_empty())
     {
       self.close_detail();
     }
@@ -414,6 +402,9 @@ impl App {
   }
 
   fn resume(&mut self) -> Result<(), Failure> {
+    if self.progress.is_none() && self.paused {
+      return self.search(self.form.clone());
+    }
     if self.progress.as_ref().is_some_and(|p| {
       !matches!(p.stop, Stop::Complete | Stop::Waiting)
     }) {

@@ -510,7 +510,7 @@ fn main() -> ExitCode {
     Ok(args) => args,
     Err(code) => return code,
   };
-  let layout = match args.server.initialize(
+  let layout = match args.initialize(
     Role::Content,
     option_env!("SOUSARC_BUILD_INFO_CONTENT"),
   ) {
@@ -522,7 +522,7 @@ fn main() -> ExitCode {
     Ok(runtime) => runtime,
     Err(error) => return error.report(Role::Content.binary()),
   };
-  runtime.block_on(server::run(&layout, args.command))
+  runtime.block_on(server::run(&layout))
 }
 
 fn with_query(mut path: String, uri: &Uri) -> String {

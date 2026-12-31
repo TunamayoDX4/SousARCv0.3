@@ -15,8 +15,8 @@ const repo = fileURLToPath(new URL('../../', import.meta.url))
 async function fixture(logs: string, login: string, subject: string, uid: number) {
   const root = join(logs, '../../..')
   const data = await readFile(join(logs, 'authority/user_important_ops.log'), 'utf8')
-  const created = data.trim().split('\n').map(line => JSON.parse(line))
-    .find(row => row.operation === 'account.create' && row.outcome === 'success')
+  const rows = data.trim().split('\n').map(line => JSON.parse(line))
+  const created = rows.find(row => row.operation === 'account.create' && row.outcome === 'success')
   if (!created?.actor_hash || !created.key_id || !created.timestamp)
     throw new Error('test.permissions.missing_fact')
   const at: string = created.timestamp
@@ -45,21 +45,21 @@ async function fixture(logs: string, login: string, subject: string, uid: number
   await store('fact', JSON.stringify([{ timestamp: at, operation: 'account.create', outcome: 'success', code: null }]))
   const plain = [login, subject, subject.replaceAll('-', ''), operator, 'private-' + login]
   await store('plain', plain.join('\n') + '\n')
-  await store('private', [...plain, created.actor_hash].join('\n') + '\n')
-  const expires = new Date(deadline).toISOString()
-  for (const service of ['authority', 'content']) {
-    const files = ['application.log', 'user_important_ops.log', 'user_security_ops.log', 'db.log',
-      'error.log', service === 'authority' ? 'conn_content.log' : 'conn_authority.log']
-    await store(service + '-view', JSON.stringify({
-      version: 1, revision: 1, audit: true, expires, start: new Date(now - 3600000).toISOString(),
-      end: expires, inputs: [{ service, files }], fields: 'all',
-    }))
-  }
+  const pseudonyms = rows.flatMap(row => row.actor_hash ? [row.actor_hash, row.key_id] : [])
+  await store('private', [...plain, ...pseudonyms].join('\n') + '\n')
   return root
 }
 
-async function checkAccess(root: string, logs: string) {
-  const tui = await realpath(process.env.SOUSARC_TEST_LOG_TUI ?? join(repo, 'target/debug/sousarc-logs'))
+async function signedViewer() {
+  const deployment = await realpath(process.env.SOUSARC_ROOT_DIR ?? join(repo, '.sousarc/dev'))
+  childOutput('fixture', 'cargo', ['xtask', 'verify', '--with-logs', '--dest', deployment], { cwd: repo })
+  const tui = join(deployment, 'usr/bin/sousarc-logs')
+  if (await realpath(process.env.SOUSARC_TEST_LOG_TUI ?? tui) !== tui)
+    throw new Error('test.permissions.viewer')
+  return tui
+}
+
+async function checkAccess(root: string, logs: string, tui: string) {
   if ([root, logs, tui].some(path => /[,"\r\n]/.test(path))) throw new Error('test.permissions.mount')
   // The catalog checks device/inode. Only the fresh log directory has to
   // remain writable at the original filesystem location.
@@ -76,6 +76,7 @@ async function checkAccess(root: string, logs: string) {
 test('isolated audit administration and read-only TUI', async () => {
   const uid = process.getuid?.()
   if (process.platform !== 'linux' || !uid) throw new Error('test.permissions.linux_user_required')
+  const tui = await signedViewer()
   const h = await startHarness('fjall', { emailDelivery: false, logInspection: 'trace' })
   try {
     const browser = await chromium.launch()
@@ -94,7 +95,7 @@ test('isolated audit administration and read-only TUI', async () => {
       if (typeof subject !== 'string' || !/^[0-9a-f-]{36}$/.test(subject))
         throw new Error('test.permissions.account')
       const logs = await h.stopForLogInspection()
-      await checkAccess(await fixture(logs, login, subject, uid), logs)
+      await checkAccess(await fixture(logs, login, subject, uid), logs, tui)
     } finally { await browser.close() }
   } catch { throw new Error('test.permissions.failed') }
   finally { await h.close().catch(() => { throw new Error('test.permissions.cleanup') }) }

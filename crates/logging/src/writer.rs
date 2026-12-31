@@ -2,6 +2,9 @@
 //! Linux と macOS では開いたディレクトリ FD を固定して列挙し、
 //! ファイル操作は親 FD からの相対名で行う。配置検査済みの
 //! `Layout::log()` と `Layout::data()` を渡す。
+//! Linux ではログだけを役割単位で委任できる。既定は 0700 / 0600。
+//! 管理者がログディレクトリを専用の非ゼロ GID と 2750 にした場合、
+//! 新たに作る原本はその GID の 0640 とする。既存の 0600 は維持する。
 //! ログの設定検証に成功してから `open` を呼ぶ。
 //! 検証前の起動診断には固定診断を使う。
 //!
@@ -58,8 +61,9 @@
 //! で監査原本を取得する。管理側の全列照合は `handle.snapshot()`。
 //! 各区画は `generation` 順の読取専用 FD と取得時の終端を持つ。
 //! 全列の保留は30秒。監査専用は容量に応じて30〜180秒。
-//! 開示前に `snapshot.check()`、権限、論理期限を
-//! 再検査する。閲覧用の複写には許可された項目だけを渡す。
+//! 照会結果を確定する前に `snapshot.check()`、権限、論理期限を
+//! 再検査する。原本は管理用の機密情報であり、外部に提供しない。
+//! 通常のログ閲覧はサーバーのスナップショットを必要としない。
 
 use crate::{
   Category, EmitFailure, Logger, LoggingSettings, Service,
@@ -73,9 +77,6 @@ use std::{
   sync::Arc,
   time::{Duration, Instant},
 };
-
-#[cfg(feature = "log-view")]
-pub mod transfer;
 
 mod health;
 pub use health::Status;
@@ -363,8 +364,10 @@ pub struct Writer {
 
 impl Writer {
   /// Synchronous startup before accepting requests. Both
-  /// role directories must already exist, owned by the
-  /// effective user with mode 0700. Pass validated settings.
+  /// role directories must already exist and belong to the
+  /// effective user. On Unix both default to 0700. Linux
+  /// also permits 2750 with a nonzero GID for logs only.
+  /// Pass validated settings.
   pub fn open(
     service: Service,
     settings: LoggingSettings,

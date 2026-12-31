@@ -1,4 +1,4 @@
-//! 唯一の端末出力経路。診断は固定文、画面は許可済みの表示モデルを使う。
+//! 唯一の端末出力経路。診断は固定文、画面は読取権を確認した表示モデルを使う。
 use crate::cli::{Options, Parse};
 use std::{
   io::Write,
@@ -51,7 +51,9 @@ pub(crate) enum Failure {
   #[cfg(target_os = "linux")]
   Terminal,
   #[cfg(target_os = "linux")]
-  Permission,
+  Access,
+  #[cfg(target_os = "linux")]
+  TooManyFiles,
   Io,
   #[cfg(not(target_os = "linux"))]
   Platform,
@@ -73,9 +75,14 @@ fn diagnostic(error: Failure) -> ExitCode {
       "対話端末が必要です。標準入力と標準出力を確認してください。\n",
     ),
     #[cfg(target_os = "linux")]
-    Failure::Permission => (
+    Failure::Access => (
       1,
-      "閲覧許可を確認できません。閲覧用の grant.json を確認してください。\n",
+      "ログを読めません。配備ルート、対象と読取権限を確認してください。\n",
+    ),
+    #[cfg(target_os = "linux")]
+    Failure::TooManyFiles => (
+      1,
+      "保存世代を含むファイル数が上限を超えました。--role や --file で対象を絞ってください。\n",
     ),
     Failure::Io => {
       (1, "端末または読取処理に障害が発生しました。\n")
@@ -106,15 +113,15 @@ fn information(info: Parse) -> Result<(), Failure> {
       concat!("sousarc-logs ", env!("CARGO_PKG_VERSION"), "\n")
     }
     Parse::Help => concat!(
-      "sousarc-logs  許可済みの SousARC JSONL v1 を閲覧します\n",
-      "使い方  sousarc-logs --root /absolute/view [--role authority|content] [--file 固定名] [--no-color]\n",
-      "  --root       grant.json を置いた閲覧専用ディレクトリの絶対パス\n",
+      "sousarc-logs  配備先の SousARC JSONL v1 原本を閲覧します\n",
+      "使い方  sousarc-logs --root ROOT [--role authority|content] [--file 固定名] [--no-color]\n",
+      "  --root       配備ルートの相対パスまたは絶対パス（. と / を使用可）\n",
       "  --role       初期表示の役割\n",
       "  --file       初期表示のファイル（例 application.log）\n",
       "  --no-color   単色で表示\n",
       "  -h, --help   この説明を表示\n",
       "  -V, --version  バージョンを表示\n",
-      "画面で / を押すと検索、? で操作説明、q で終了します。\n",
+      "初回は直近を表示します。/ で検索と全世代の選択、? で操作説明、q で終了します。\n",
     ),
   };
   std::io::stdout()
@@ -147,7 +154,7 @@ use {
     backend::CrosstermBackend, layout::Rect,
   },
   signal_hook::consts::signal::{SIGHUP, SIGINT, SIGTERM},
-  sousarc_log_reader::Permission,
+  sousarc_log_reader::Deployment,
   std::{
     env,
     io::{self, IsTerminal, Stdout},
@@ -181,14 +188,14 @@ fn session(options: Options) -> Result<(), Failure> {
         | "xterm-mono"
     )
     && !term.ends_with("-mono");
-  let permit = Permission::open(&options.root)
-    .map_err(|_| Failure::Permission)?;
+  let deployment = Deployment::open(&options.root)
+    .map_err(|_| Failure::Access)?;
   let stop = Arc::new(AtomicBool::new(false));
   for signal in [SIGINT, SIGTERM, SIGHUP] {
     signal_hook::flag::register(signal, stop.clone())
       .map_err(|_| Failure::Io)?;
   }
-  let mut app = App::new(permit, &options, color)?;
+  let mut app = App::new(deployment, &options, color)?;
   let mut guard = Restore::enter(output)?;
   let result = guard.run(&mut app, stop);
   drop(guard);

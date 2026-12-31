@@ -24,11 +24,10 @@ zeroize = { version = "1", optional = true }
 subtle = { version = "2", optional = true }
 
 [features]
-log-view = ["dep:sousarc-log-reader"]
 authority-audit = ["dep:aws-lc-rs", "dep:blake3", "dep:uuid", "dep:zeroize", "dep:subtle"]
 
 [target.'cfg(target_os = "linux")'.dependencies]
-sousarc-log-reader = { workspace = true, optional = true }
+sousarc-log-access.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true

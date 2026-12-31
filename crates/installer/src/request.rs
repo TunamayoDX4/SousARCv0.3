@@ -34,8 +34,8 @@ impl Resource {
 
 #[derive(Args, Clone, Debug, Default)]
 pub struct BuildArgs {
-  /// Resources to compile. By default builds both servers and WASM.
-  /// Use logs for the Linux viewer, or all to include it and the Rust tests and helpers.
+  /// Defaults to both servers, WASM and the Linux log viewer on Linux.
+  /// Use logs for just the viewer, or all to include Rust tests and helpers.
   #[arg(value_enum)]
   pub resources: Vec<Resource>,
   /// Directory for binaries and WASM packages.
@@ -57,7 +57,8 @@ impl BuildArgs {
         Resource::Authority
           | Resource::Content
           | Resource::Wasm
-      )
+      ) || (resource == Resource::Logs
+        && cfg!(target_os = "linux"))
     } else {
       (self.resources.contains(&Resource::All)
         && (resource != Resource::Logs
@@ -86,7 +87,10 @@ mod tests {
     assert!(default.selected(Resource::Content));
     assert!(default.selected(Resource::Wasm));
     assert!(!default.selected(Resource::Tests));
-    assert!(!default.selected(Resource::Logs));
+    assert!(
+      default.selected(Resource::Logs)
+        == cfg!(target_os = "linux")
+    );
     assert!(
       default.output(Path::new("workspace"))
         == Path::new(
@@ -103,6 +107,7 @@ mod tests {
     assert!(multiple.selected(Resource::Tests));
     assert!(!multiple.selected(Resource::Authority));
     assert!(!multiple.selected(Resource::Wasm));
+    assert!(!multiple.selected(Resource::Logs));
     assert!(
       multiple.output(Path::new("workspace"))
         == Path::new("workspace/target/xtask/artifacts/debug")

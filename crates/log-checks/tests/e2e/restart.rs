@@ -200,7 +200,6 @@ async fn verify(
   *previous = rows;
   let mut view = reader(
     root,
-    &[AUTH],
     Query {
       events: vec![Event::AccountOperation],
       ..Query::default()
@@ -211,6 +210,18 @@ async fn verify(
     (progress.matches, progress.issue_count),
     (distinct, 0)
   );
+  let page = view.page(0, distinct).unwrap();
+  for entry in page.rows {
+    let mut deliveries = previous.iter().filter(|row| {
+      row.log_event_id == entry.record.log_event_id
+    });
+    let original = deliveries.next().unwrap();
+    assert_eq!(entry.record, original.clone().without_actor());
+    assert_eq!(entry.locations.len(), 1 + deliveries.count());
+    assert!(entry.record.actor_hash.is_none());
+    assert!(entry.record.key_id.is_none());
+    assert!(!entry.incomplete);
+  }
 }
 
 #[tokio::test]

@@ -154,8 +154,17 @@ fn config_option_is_removed() {
 fn cli_uses_only_fixed_help_and_diagnostics() {
   for (args, expected) in [
     (&["--help"][..], 0),
+    (&["-h"], 0),
+    (&["--help", "view-logs"], 2),
+    (&["-h", "SYNTHETIC_EXTRA"], 2),
+    (&["--help", "--view-root", "/SYNTHETIC_PRIVATE"], 2),
     (&["--SYNTHETIC_BAD_ARG"], 2),
+    (&["SYNTHETIC_EXTRA"], 2),
+    (&["--", "SYNTHETIC_EXTRA"], 2),
+    (&["--build-info", "SYNTHETIC_EXTRA"], 2),
+    (&["--view-root", "/SYNTHETIC_PRIVATE"], 2),
     (&["view-logs"], 2),
+    (&["view-logs", "--help"], 2),
     (&["view-logs", "--view-root", "SYNTHETIC_PRIVATE"], 2),
     (
       &[
@@ -175,9 +184,9 @@ fn cli_uses_only_fixed_help_and_diagnostics() {
         "/SYNTHETIC_ROOT",
         "view-logs",
         "--view-root",
-        "/view",
+        "/SYNTHETIC_PRIVATE",
       ],
-      1,
+      2,
     ),
   ] {
     let mut command = Command::new(env!(
@@ -206,7 +215,18 @@ fn cli_uses_only_fixed_help_and_diagnostics() {
       let help = std::str::from_utf8(&output.stdout)
         .expect("invalid help encoding");
       assert!(help.contains("sousarc-content-server"));
-      assert!(help.contains("view-logs"));
+      assert!(help.contains("--sousarc-root-dir"));
+      assert!(help.contains("--build-info"));
+      assert!(help.contains("--help"));
+      assert!(!help.contains("view-logs"));
+      assert!(!help.contains("--view-root"));
+    } else {
+      let stderr = std::str::from_utf8(&output.stderr)
+        .expect("invalid stderr encoding");
+      assert!(
+        stderr
+          == "sousarc-content-server の引数が不正です。--config は廃止されました。--help で用法を確認してください。\n"
+      );
     }
   }
 }

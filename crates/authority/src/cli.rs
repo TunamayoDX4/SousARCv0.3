@@ -2,7 +2,6 @@ use clap::{Parser, Subcommand, error::ErrorKind};
 use sousarc_layout::ServerArgs;
 use std::{
   io::{self, Write},
-  path::{Component, PathBuf},
   process::ExitCode,
 };
 
@@ -32,28 +31,8 @@ pub(crate) enum Command {
     #[arg(long, conflicts_with = "owner")]
     owner_file: bool,
   },
-  ViewLogs {
-    #[arg(long, value_parser = view_root)]
-    view_root: PathBuf,
-  },
   AuditLookup,
   AuditKeys,
-}
-
-fn view_root(raw: &str) -> Result<PathBuf, &'static str> {
-  let path = PathBuf::from(raw);
-  if path.is_absolute()
-    && path.parent().is_some()
-    && !path
-      .components()
-      .any(|part| part == Component::ParentDir)
-  {
-    Ok(path)
-  } else {
-    Err(
-      "閲覧先には専用ディレクトリの絶対パスを指定してください。",
-    )
-  }
 }
 
 impl Args {
@@ -84,7 +63,6 @@ sousarc-authority-server [--sousarc-root-dir PATH] COMMAND
   serve                     権威 API を起動
   seed-sprites --owner-file [--fresh-keys]  サンプルを投入
   reindex --owner-file      検索索引を更新
-  view-logs --view-root PATH  閲覧用ログを受渡し
   audit-lookup              承認済みの本人照会
   audit-keys                承認済みの鍵管理
   --build-info              ビルド情報を表示

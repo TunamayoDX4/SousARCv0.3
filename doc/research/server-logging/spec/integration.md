@@ -1,5 +1,7 @@
 # 実装時の受け渡し
 
+> 以下は初期実装時の判断です。閲覧用の許可ファイル、複製、公開期限の管理、サーバーの旧閲覧コマンドは廃止されました。保守の引渡しと本人照会の承認は引き続き使用します。 現行の [直接閲覧の仕様](../../../implement/logging-direct.md) と [運用手順](../../../implement/logging.md#view) を参照してください。
+
 [担当別指示](work.md)の分担で進める。共有実装の正本は [log-schema](../../../../crates/log-schema/src/lib.rs) と [logging](../../../../crates/logging/src/lib.rs)。型名と呼出しは実コードに合わせる。検証の前提と試験入力は [共通契約](contract.md) と [受入条件](acceptance.md) に従う。
 
 ## K00 から各担当へ
@@ -34,7 +36,9 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 
 ## 読取、受渡しとサーバーの接続
 
-- K11 は Linux の `sousarc-logs --root /absolute/view` から `sousarc_log_reader::Permission::open` を利用する。[使用例](../../../../crates/log-reader/src/permission.rs)と[拒否試験](../../../../crates/log-reader/tests/permission.rs)の通り、画面の表示・再表示や検索の直前、追従または休止中にも `permit.current()` を再確認する。確認不能時は即時に結果と履歴を破棄する。生の原本を指定する引数や権限を増やす引数は設けない。
+> 旧方式の記録です。例中のパスと API は `7f49036` 時点のものです。
+
+- K11 は Linux の `sousarc-logs --root /absolute/view` から `sousarc_log_reader::Permission::open` を利用する。当時の使用例 `crates/log-reader/src/permission.rs` と拒否試験 `crates/log-reader/tests/permission.rs` の通り、画面の表示・再表示や検索の直前、追従または休止中にも `permit.current()` を再確認する。確認不能時は即時に結果と履歴を破棄する。生の原本を指定する引数や権限を増やす引数は設けない。
 - 許可は 8 KiB 以内の `<view>/grant.json`。所有者は受渡先ルートと同じ。ルートは 0750 または 0700、許可と抽出ファイルは 0440 または 0400。グループには読取・ディレクトリの検索だけを許す。配備できる管理者が対象の閲覧グループごとに新しい専用ルートを作り、画面から変更できないようにする。専用ルートを自分で作る開発者の確認では管理者と閲覧者を OS で分離できない。
 - 形式は `{"version":1,"revision":1,"audit":false,"expires":"2027-01-01T00:00:00.000Z","start":"2026-12-20T00:00:00.000Z","end":"2026-12-31T00:00:00.000Z","inputs":[{"service":"content","files":["application.log","conn_authority.log","error.log"]}],"fields":"all"}`。時刻は実際の許可に合わせる。開始を含み終了と失効は含まない。Authority の入力番号は1、Content は2。両方を同じ配備の範囲で同時に指定できる。`fields` は仮名・鍵世代を除く全表示項目を表す `"all"` または追加許可する任意項目の名前の配列。必須見出しは残す。付与内容の変更時には版を進め、閲覧し直す。
 - K00 が管理側の共通処理と受渡しを実装する。抽出時点ごとに各ファイルの通常行と世代をまとめて照合し `var/log/sousarc/<service>/` に同じ分類の固定名で配置する。管理情報の日付逆行やファイル順を UI に露出させない。別途の追従入力で世代の作成順を提供できない場合は Reader の未確認表示を維持し、再照合上限に達したら再走査する。
@@ -45,6 +49,8 @@ K01、K02、K03、K07、K09 は共通型が揃えば相手の未実装の API �
 - K02・K03 の実装は [writer](../../../../crates/logging/src/writer.rs) と [監査の接続例](../../../../crates/logging/src/audit/README.md) を参照。K08 は Authority 実行時の `AuditHandle` 受け渡しを用意する。監査が未設定のまま保護操作を成功にするサーバー起動経路を残さない。業務バッチとの混在時は DB の1回の通常確定として観測し、配送確認等の監査専用アクセスは通常 DEBUG、故障や遅延を通知する。保護対象の確定結果が不明な場合は保留し、受領記録を照合する。識別情報の推測につながる検索・本人照会は quiet_db を維持する。
 
 ## 閲覧用受渡しの担当
+
+> 旧コマンドと旧機能の分担記録です。現在の両サーバーは `view-logs` と `--view-root` を用法エラー（2）にします。
 
 - K00 の読取・受渡し共通処理のうち、発行側の監査と配置を別の担当に分ける。両サーバーのビルドでは `sousarc-logging` の `log-view` を有効にした。入口は `sousarc_logging::writer::transfer::serve_view(service: Service, settings: LoggingSettings, log: &Path, data: &Path, view: &Path) -> Result<(), Code>`（async）。このコマンドは閲覧専用の別プロセス。通常の Writer や DB を開かず、停止中・稼働中の原本を読める権限で起動する。TUI 側からは管理側に接続できない。Linux を対象とし、未対応 OS は安全に拒否する。
 - K12 は `sousarc-authority-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` を追加。K13 は従来どおり引数なしでサーバーを起動し、`sousarc-content-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view` の場合だけ受渡しを行う。どちらも配備を検証し、設定の logging、`layout.log()` と `layout.data()` を渡す。未実装期間はサーバー担当が CLI の定義と引数の診断だけを準備してもよい。統合時には接続と実体試験を行う。
@@ -67,9 +73,9 @@ K12 の本人照会は [監査の接続例](../../../../crates/logging/src/audit
 - **CLI 入力**　保守で対象アカウントが必要な場合は `--owner-file` で保護した固定ファイルを読み込む。[既存スクリプトとの互換性](safety.md#初期化前異常時業務表示) のため `--owner ID` は入力だけ受け付ける。この2つは併用できない。Authority の管理領域 `log-admin/used` を作成・検査し、Content ではこの領域を拒否する。手順は [起動と保守](../../../implement/run.md) を参照。
 - **監査の競合**　同一配送先のハンドル内では業務の予約と受領の比較削除を直列にする。待機後に世代と時刻を再取得し、業務期限を保持する。ファイルの同期までこのロックを保持しない。DB で他の発行元との比較条件も確認する。[16人の同時認証](../../../../crates/log-checks/tests/e2e/concurrent.rs) と [確定・受領時の再起動](../../../../crates/log-checks/tests/e2e/restart.rs) を両 DB で試験する。
 - **本人照会**　ローカルは未配送の予約を先に取得し、両方の監査原本を固定する。全行を検証して対象 ID を選び、再読で期間外・別人を含む同じ ID の全コピーを照合する。検索と物理削除の保留はそれぞれ監査容量に応じて30〜180秒。承認、照会可能期間、鍵の期限をこの時間で延長しない。複数配送先については [独自 Archive の要件](../../../../crates/logging/src/audit/README.md) を参照。
-- **長期保存と TUI**　サーバー側の原本全体の照合、許可範囲に該当する全コピーの作業量、TUI で一度に保持するイベントの上限を分ける。長期履歴は区間の指紋を検査し、許可外にある衝突も公開前に隔離する。既存の公開分の期限も監視する。[原本の照合と受け渡し](../../../../crates/logging/src/writer/transfer/README.md) と [TUI](../../../../crates/logs/README.md) を参照。
+- **長期保存と TUI**　サーバー側の原本全体の照合、許可範囲に該当する全コピーの作業量、TUI で一度に保持するイベントの上限を分ける。長期履歴は区間の指紋を検査し、許可外にある衝突も公開前に隔離する。既存の公開分の期限も監視する。当時の原本の照合と受け渡しは `crates/logging/src/writer/transfer/README.md`、TUI は `crates/logs/README.md`（`7f49036`）を参照。
 - **逸脱検査**　親が出力箇所の許可表を個別審査する。専用コマンドと通常のワークスペース試験に同じ構文検査を組み込み、テスト専用の出力も対象とする。[検証記録](../../../implement/logging-verification.md) と [担当と受入コミット](../../../implement/logging-assignment.md) を参照。
-- **公開時の保持期限**　閲覧専用の管理情報を役割ごとの `.view.json` としてログと一緒に交換する。旧表示は静止・休止中も実体と期限で判定する。許可の同一性と全ファイルの既読部分を照合できた場合だけ追加分から継続する。開始・終了と撤去は [公開と更新](../../../../crates/logging/src/writer/transfer/README.md#公開の有効期限と更新) に従う。
+- **公開時の保持期限**　閲覧専用の管理情報を役割ごとの `.view.json` としてログと一緒に交換する。旧表示は静止・休止中も実体と期限で判定する。許可の同一性と全ファイルの既読部分を照合できた場合だけ追加分から継続する。開始・終了と撤去は 当時の `crates/logging/src/writer/transfer/README.md` の「公開の有効期限と更新」に従う。
 - **保守と書込障害**　`admin.seed`、`admin.reindex` の開始と終了は通常の段階設定によらず記録する。保守の隔離、出力障害の固定通知、保存可能な場合の `log.health` と再帰防止は [障害と停止](../../../implement/logging.md#障害と停止) を参照。
 - **比較の失敗**　テストで任意の値を比較する場合は、真偽を検査するか、開発時だけ [比較用のマクロ](../../../../crates/test-assertions/src/lib.rs) を明示的に読み込む。診断は固定し、`Debug` や動的な失敗文で値を再掲しない。マクロ定義の変更は [検査の許可表](../../../../crates/xtask/src/check_log_output/approved.tsv) で再審査する。
 - **認証の照会**　`auth.options`、`auth.me`、`oauth.discovery` は [許可された資源操作](schema.md) に含める。Authority での判定は [認証の確定と失敗](../../../../crates/auth/README.md#確定と失敗) の段階に従う。未ログインの 401 を HTTP の応答で観測し、機能の起動件数に含めない。Content は [状態確認に対する中継先の 401](../../../../crates/content/src/operations.rs#L299) と保護対象での権限拒否を区別する。

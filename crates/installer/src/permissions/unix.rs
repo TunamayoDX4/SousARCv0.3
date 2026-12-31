@@ -187,6 +187,57 @@ impl<'a> Entry<'a> {
     child.apply(rule, owner)
   }
 
+  #[cfg(target_os = "linux")]
+  pub(super) fn check_logs(
+    &self,
+    role: Role,
+    owner: Account,
+  ) -> Result<()> {
+    use sousarc_log_access::{Policy, is_log_name};
+
+    let policy = Policy::from_dir(&self.fd)?;
+    ensure!(
+      policy.uid() == owner.uid.as_raw()
+        && (policy.shared()
+          || policy.gid() == owner.gid.as_raw()),
+      crate::diagnostic::Cause::InvalidPermissions
+    );
+    // Enumerate and open children relative to the same checked
+    // directory, even if the path is replaced during inspection.
+    let mut entries = nix::dir::Dir::openat(
+      &self.fd,
+      ".",
+      OFlag::O_RDONLY
+        | OFlag::O_DIRECTORY
+        | OFlag::O_NOFOLLOW
+        | OFlag::O_CLOEXEC,
+      Mode::empty(),
+    )?;
+    for entry in entries.iter() {
+      let entry = entry?;
+      let name = entry.file_name();
+      if matches!(name.to_bytes(), b"." | b"..") {
+        continue;
+      }
+      let fd =
+        openat(&self.fd, name, entry_flags(), Mode::empty())?;
+      let stat = policy.check_file(&fd)?;
+      // Private originals can retain their old GID after delegation.
+      ensure!(
+        policy.shared() || stat.st_gid == owner.gid.as_raw(),
+        crate::diagnostic::Cause::InvalidPermissions
+      );
+      ensure!(
+        stat.st_mode & 0o7777 == 0o600
+          || name
+            .to_str()
+            .is_ok_and(|name| is_log_name(role.name(), name)),
+        crate::diagnostic::Cause::InvalidPermissions
+      );
+    }
+    Ok(())
+  }
+
   pub(super) fn check_tree(
     &self,
     rule: Rule,

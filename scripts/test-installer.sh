@@ -133,6 +133,20 @@ viewer_inodes() {
   fi
 }
 
+check_viewer_update() {
+  viewer_inodes >viewer.after
+  # A previous release may leave Content without JSONL until its own update.
+  if [[ -e $payload/usr/bin/sousarc-logs ]] &&
+      grep -Eq '"log_schema_version"[[:space:]]*:[[:space:]]*[0-9]' "$share/info/build-info-content.json"; then
+    check_viewer
+    "$installer" verify --dest "$dest" --with-logs
+    if grep -Fqxf viewer.before viewer.after; then exit 1; fi
+  else
+    cmp -s viewer.before viewer.after
+  fi
+  mv viewer.after viewer.before
+}
+
 "$installer" deploy --dest "$dest" --internal-tls generate --public-https generate
 verify
 if [[ -e $payload/usr/bin/sousarc-logs ]]; then
@@ -295,8 +309,7 @@ for target in authority content all; do
     "$installer" update "$target" --dest "$dest" --from "$payload" --sha256 "$digest"
   fi
   check_preserved
-  viewer_inodes >viewer.after
-  cmp -s viewer.before viewer.after
+  check_viewer_update
   for role in authority content; do
     artifacts "$role" >"$role.after"
     if [[ $target == all || $target == "$role" ]]; then
@@ -315,12 +328,15 @@ if [[ -e $payload/usr/bin/sousarc-logs ]]; then
   artifacts content >content.before
   "$installer" update authority --with-logs --dest "$dest" --from "$payload" --sha256 "$digest"
   check_preserved
-  check_viewer
+  check_viewer_update
   artifacts content >content.after
   cmp -s content.before content.after
-  viewer_inodes >viewer.after
-  if grep -Fqxf viewer.before viewer.after; then exit 1; fi
-  mv viewer.after viewer.before
+  # Simulate an existing two-server installation without the shared tool.
+  mkdir previous-viewer
+  for file in "${viewer_files[@]}"; do mv "$file" previous-viewer/; done
+  "$installer" update --dest "$dest"
+  check_preserved
+  check_viewer_update
 fi
 start_and_probe
 
@@ -338,8 +354,7 @@ sed -i "/^\[auth\]/a public_path = \"$mount\"" "$etc/authority/authority-server.
 sha256sum "$etc"/*/*-server.toml >mounted
 verify
 "$installer" update all --dest "$dest"
-viewer_inodes >viewer.after
-cmp -s viewer.before viewer.after
+check_viewer_update
 sha256sum --check --quiet mounted
 verify
 start_and_probe "$mount"

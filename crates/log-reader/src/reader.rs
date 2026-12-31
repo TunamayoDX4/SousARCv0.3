@@ -1,16 +1,17 @@
 use crate::{
-  Error, Generation, Grant, MAX_BYTES, MAX_EVENTS, MAX_LINES,
-  MAX_MEMORY, Publication, Query, Target,
+  Access, Deployment, Error, Generation, MAX_BYTES, MAX_EVENTS,
+  MAX_LINES, MAX_MEMORY, Query, Scope, Target,
   group::Group,
-  inventory::{self, Segment},
+  inventory::{Inventory, Order},
   lines::{self, Frame},
-  search::{Filter, visible},
+  search::Filter,
 };
 use sousarc_log_schema::{
   Invalid, LogEventId, Projection, Record,
 };
 use std::{
   collections::{BTreeMap, BTreeSet},
+  fs::File,
   ops::Range,
   sync::{
     Arc,
@@ -39,8 +40,9 @@ pub enum Stop {
 pub struct Position {
   pub target: Target,
   pub generation: Generation,
-  /// 1 始まりの行番号と 0 始まりの先頭バイト位置。
-  pub line: u64,
+  /// 1 始まりの行番号。途中から読んだ場合は未確認。
+  pub line: Option<u64>,
+  /// 0 始まりの先頭バイト位置。
   pub byte: u64,
 }
 
@@ -77,6 +79,7 @@ pub struct Issue {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FileState {
+  NotDeployed,
   Missing,
   Unreadable,
   Empty,
@@ -90,6 +93,8 @@ pub struct Coverage {
   pub state: FileState,
   /// 確定した走査範囲と未走査の範囲。保留行はまだ確定していない。
   pub scanned: Range<u64>,
+  /// 直近走査で飛ばした先頭。未走査の保存世代では全体を示す。
+  pub skipped: Option<Range<u64>>,
   pub remaining: Option<Range<u64>>,
   pub pending: bool,
 }
@@ -100,7 +105,7 @@ pub struct Progress {
   pub files: Vec<Coverage>,
   pub issues: Vec<Issue>,
   pub issue_count: u64,
-  /// 許可範囲内の有効行数。要約・再配送を含む。
+  /// 選択した期間内の有効行数。要約・再配送を含む。
   pub lines: u64,
   pub matches: usize,
   pub cursor: Option<Position>,
@@ -117,6 +122,8 @@ impl Progress {
       && self.evicted == 0
       && self.files.iter().all(|f| {
         matches!(f.state, FileState::Ready | FileState::Empty)
+          && f.skipped.is_none()
+          && !f.pending
       })
   }
 }
@@ -177,7 +184,7 @@ struct Stored {
   entry: Option<Entry>,
 }
 
-/// 表示項目、参照、索引、ページ用の参照、複写位置の確保を保守的に見積もる。
+/// 表示項目、参照、索引、ページ用の参照、各行の位置の確保を保守的に見積もる。
 /// 固定上限の区画一覧・診断・保留領域には別枠を確保する。
 const EVENT_COST: usize = 4096;
 const LOCATION_COST: usize = 128;
@@ -243,7 +250,6 @@ impl Window {
     &mut self,
     row: Record,
     position: Position,
-    grant: &Grant,
   ) -> Result<bool, Error> {
     let id = row.log_event_id;
     let stored = self.rows.entry(id).or_default();
@@ -259,7 +265,7 @@ impl Window {
       self.remove_selection(id);
       return Ok(true);
     }
-    let row = visible(row, grant.fields.as_ref());
+    let row = row.without_actor();
     let incomplete = stored.group.incomplete();
     self.by_time.insert((row.timestamp, id));
     let entry = stored.entry.get_or_insert_with(|| Entry {
@@ -279,8 +285,8 @@ impl Window {
 
 #[derive(Default)]
 struct State {
-  segments: Vec<Segment>,
-  publication: Publication,
+  inventory: Inventory,
+  recent: bool,
   navigation: Option<(LogEventId, Vec<LogEventId>)>,
   pub window: Window,
   issues: Vec<Issue>,
@@ -290,18 +296,6 @@ struct State {
 }
 
 impl State {
-  fn reset(&mut self) {
-    let navigation = self.navigation.take().or_else(|| {
-      self.window.selected.map(|id| {
-        (id, std::mem::take(&mut self.window.history))
-      })
-    });
-    *self = Self {
-      navigation,
-      ..Self::default()
-    };
-  }
-
   fn restore(&mut self) {
     let Some((id, mut history)) = self.navigation.take() else {
       return;
@@ -311,14 +305,7 @@ impl State {
       window.selected = Some(id);
       history.retain(|&id| window.get(id).is_some());
       window.history = history;
-    } else if self
-      .segments
-      .iter()
-      .any(|s| s.state == FileState::Missing)
-      || self.stop == Some(Stop::Cancelled)
-    {
-      // 公開撤去から次の公開まで、選択候補の ID だけを保持する。
-      // 再度読めた行だけを選択・履歴に戻す。
+    } else if self.stop == Some(Stop::Cancelled) {
       self.navigation = Some((id, history));
     } else {
       window.lost = true;
@@ -356,12 +343,10 @@ impl State {
   }
 }
 
-type Order = dyn Fn(Target) -> Option<Vec<Generation>> + Send;
-
 pub struct Reader {
-  authorize: Box<dyn Fn() -> Option<Grant> + Send>,
-  grant: Option<Grant>,
-  filter: Option<Filter>,
+  deployment: Deployment,
+  access: Access,
+  filter: Filter,
   order: Option<Box<Order>>,
   mode: Mode,
   limits: Limits,
@@ -370,19 +355,24 @@ pub struct Reader {
 }
 
 impl Reader {
-  /// 読取前に管理者の許可を確認する。実際の開閉は scan 時に行う。
   pub fn open(
-    authorize: impl Fn() -> Option<Grant> + Send + 'static,
+    deployment: Deployment,
     query: Query,
     mode: Mode,
   ) -> Result<Self, Error> {
-    let grant = authorize().ok_or(Error::Denied)?;
-    grant.validate()?;
-    let filter = Filter::new(query, &grant)?;
+    let filter = Filter::new(query, &deployment)?;
+    let inventory = Inventory::collect(
+      &deployment,
+      &filter.query,
+      filter.query.scope,
+      None,
+      &|| Ok(()),
+    )?;
+    let access = Access::capture(&deployment, &inventory, None);
     Ok(Self {
-      authorize: Box::new(authorize),
-      grant: Some(grant),
-      filter: Some(filter),
+      deployment,
+      access,
+      filter,
       order: None,
       mode,
       limits: Limits::default(),
@@ -429,7 +419,21 @@ impl Reader {
 
   pub fn targets(&mut self) -> Result<Vec<Target>, Error> {
     self.check()?;
-    Ok(self.grant()?.targets().collect())
+    Ok(self.deployment.targets().collect())
+  }
+
+  /// 画面に渡した値と一緒に保持して、再表示の直前に確認する。
+  pub fn access(&self) -> Access {
+    self.access.clone()
+  }
+
+  pub fn check(&mut self) -> Result<(), Error> {
+    if !self.access.current() {
+      self.access.revoke();
+      self.state = State::default();
+      return Err(Error::Incomplete);
+    }
+    Ok(())
   }
 
   /// 追従の開始・終了は新しい境界で走査し直す。残っている選択は ID で復元する。
@@ -437,69 +441,36 @@ impl Reader {
     &mut self,
     mode: Mode,
   ) -> Result<Progress, Error> {
-    self.authorize()?;
+    self.check()?;
     if self.mode == mode {
       return self.progress();
     }
     self.mode = mode;
-    self.state.reset();
+    let window = &mut self.state.window;
+    let navigation = window
+      .selected
+      .map(|id| (id, std::mem::take(&mut window.history)));
+    self.state = State {
+      navigation,
+      ..State::default()
+    };
     self.run(true)
   }
 
-  pub(crate) fn grant(&self) -> Result<&Grant, Error> {
-    self.grant.as_ref().ok_or(Error::Revoked)
-  }
-
-  fn filter(&self) -> Result<&Filter, Error> {
-    self.filter.as_ref().ok_or(Error::Revoked)
-  }
-
-  fn revoke(&mut self) {
-    self.state = State::default();
-    self.grant = None;
-    self.filter = None;
-    self.order = None;
-  }
-
-  pub fn check(&mut self) -> Result<(), Error> {
-    self.authorize()?;
-    if !self.state.publication.current() {
-      self.advance(true)?;
-    }
-    Ok(())
-  }
-
-  /// 表示用に複製した行・詳細・経過を再検証するための公開範囲。
-  pub fn publication(&self) -> Publication {
-    self.state.publication.clone()
-  }
-
-  fn authorize(&mut self) -> Result<(), Error> {
-    if self
-      .grant()?
-      .verify((self.authorize)().as_ref())
-      .is_err()
-    {
-      self.revoke();
-      return Err(Error::Revoked);
-    }
-    Ok(())
-  }
-
   /// 不正な検索式なら前回の結果と選択を維持する。
-  /// 入力や期間を変えた場合だけ走査し直す。
   pub fn search(
     &mut self,
     query: Query,
   ) -> Result<Progress, Error> {
-    self.authorize()?;
-    let filter = Filter::new(query, self.grant()?)?;
-    let previous = &self.filter()?.query;
+    self.check()?;
+    let filter = Filter::new(query, &self.deployment)?;
+    let previous = &self.filter.query;
     let same = previous.sources == filter.query.sources
       && previous.services == filter.query.services
       && previous.files == filter.query.files
-      && previous.period == filter.query.period;
-    self.filter = Some(filter);
+      && previous.period == filter.query.period
+      && previous.scope == filter.query.scope;
+    self.filter = filter;
     if same && self.state.stop.is_some() {
       self.progress()
     } else {
@@ -508,19 +479,33 @@ impl Reader {
   }
 
   pub fn scan(&mut self) -> Result<Progress, Error> {
-    self.authorize()?;
+    if !self.state.inventory.segments.is_empty()
+      && !self.access.current()
+    {
+      self.access.revoke();
+    }
     self.state = State::default();
     self.run(true)
   }
 
   pub fn resume(&mut self) -> Result<Progress, Error> {
-    self.authorize()?;
     self.interrupt.0.store(false, Ordering::Relaxed);
+    if self.mode == Mode::Follow
+      && self.state.stop == Some(Stop::Waiting)
+    {
+      return self.poll();
+    }
+    if self.state.inventory.segments.is_empty()
+      || !self.access.current()
+    {
+      return self.scan();
+    }
+    // In follow mode an interval full of conflicted IDs has no visible
+    // event to evict. Resume in a fresh interval and keep the deferred row.
     if matches!(
       self.state.stop,
       Some(Stop::Events | Stop::Memory)
-    ) && self.mode == Mode::Snapshot
-    {
+    ) {
       let old = &self.state.window;
       self.state.window = Window {
         evicted: old.evicted + old.entries().count() as u64,
@@ -528,137 +513,98 @@ impl Reader {
         ..Window::default()
       };
     }
-    let refresh = self.state.segments.is_empty()
-      || self.state.segments.iter().any(|s| s.managed)
-      || (self.mode == Mode::Follow
-        && self.state.stop == Some(Stop::Cancelled)
-        && !self.state.segments.iter().any(Segment::remaining));
-    self.run(refresh)
+    self.run(false)
   }
 
   pub fn poll(&mut self) -> Result<Progress, Error> {
-    self.authorize()?;
     if self.mode != Mode::Follow {
       return Err(Error::InvalidQuery);
     }
+    if self.access.lost() {
+      return self.scan();
+    }
     self.run(
       self.state.stop == Some(Stop::Waiting)
-        || self.state.segments.is_empty()
-        || self.state.segments.iter().any(|s| s.managed),
+        || self.state.inventory.segments.is_empty(),
     )
   }
 
   fn run(&mut self, refresh: bool) -> Result<Progress, Error> {
-    self.advance(refresh)?;
-    self.report()
-  }
-
-  fn advance(&mut self, refresh: bool) -> Result<(), Error> {
-    let refresh = refresh || !self.state.publication.current();
+    let continuing = !self.state.inventory.segments.is_empty();
     let result = self.read(refresh);
     match result {
-      Err(Error::Revoked) => {
-        self.revoke();
-        return Err(Error::Revoked);
-      }
       Err(Error::Cancelled) => {
         self.state.stop = Some(Stop::Cancelled)
       }
-      Err(Error::Incomplete) => {
-        // 実体が変わったら保留を別の実体に連結せず、古い索引も破棄する。
-        let position = self
-          .state
-          .segments
-          .iter()
-          .find(|s| s.remaining())
-          .or_else(|| self.state.segments.first())
-          .map(|s| s.position);
-        self.state.reset();
-        if let Some(position) = position {
-          self.state.issue(position, IssueKind::Changed);
-        }
-        return Err(Error::Incomplete);
-      }
       Err(error) => {
-        self.state.reset();
+        self.access.revoke();
+        self.state = State::default();
         return Err(error);
       }
       Ok(stop) => self.state.stop = Some(stop),
     }
     self.state.restore();
-    self.validate()
-  }
-
-  fn validate(&mut self) -> Result<(), Error> {
-    self.authorize()?;
-    if !self.state.publication.current() {
-      self.state.reset();
-      return Err(Error::Incomplete);
+    if !self.state.inventory.segments.is_empty() {
+      self.access = Access::capture(
+        &self.deployment,
+        &self.state.inventory,
+        continuing.then_some(&self.access),
+      );
     }
-    Ok(())
+    self.report()
   }
 
   fn read(&mut self, refresh: bool) -> Result<Stop, Error> {
-    let grant = self.grant.as_ref().ok_or(Error::Revoked)?;
-    let query =
-      &self.filter.as_ref().ok_or(Error::Revoked)?.query;
-    let check = || {
-      grant.verify((self.authorize)().as_ref())?;
-      self.interrupt.check()
-    };
+    let query = &self.filter.query;
+    let check = || self.interrupt.check();
     let state = &mut self.state;
     if refresh {
-      let (publication, mut pinned) =
-        Publication::capture(grant, query)?;
-      if !publication.covers(&state.publication) {
-        state.reset();
+      let scope = if state.inventory.segments.is_empty() {
+        query.scope
+      } else {
+        Scope::All
+      };
+      let mut next = Inventory::collect(
+        &self.deployment,
+        query,
+        scope,
+        self.order.as_deref(),
+        &check,
+      )?;
+      if !state.inventory.segments.is_empty()
+        && (self.access.lost()
+          || next.changed_access(&state.inventory))
+      {
+        self.access.revoke();
+        *state = State::default();
+        next = Inventory::collect(
+          &self.deployment,
+          query,
+          query.scope,
+          self.order.as_deref(),
+          &check,
+        )?;
+        self.access =
+          Access::capture(&self.deployment, &next, None);
       }
-      let mut segments = Vec::new();
-      let mut identities = BTreeSet::new();
-      for source in &grant.sources {
-        for target in
-          source.targets().filter(|&t| query.selects(t))
-        {
-          check()?;
-          let order =
-            self.order.as_ref().and_then(|f| f(target));
-          let next = inventory::inventory(
-            source,
-            target,
-            order,
-            &publication,
-            pinned.remove(&target),
-            check,
-          )?;
-          if segments.len() + next.len() > 16_384 {
-            return Err(Error::Limit);
-          }
-          if next
-            .iter()
-            .filter_map(|s| s.info)
-            .any(|info| !identities.insert(info.id))
-          {
-            return Err(Error::Incomplete);
-          }
-          segments.extend(next);
-        }
-      }
-      if !state.segments.is_empty() {
-        let rotated = inventory::refresh(
-          &mut segments,
-          &mut state.segments,
-          grant,
-          check,
+      if state.inventory.segments.is_empty() {
+        state.recent = query.scope == Scope::Recent;
+      } else {
+        let rotated = next.refresh(
+          &mut state.inventory,
+          &self.deployment,
+          &check,
         )?;
         state.rename(&rotated);
       }
       let known: BTreeSet<_> = state
+        .inventory
         .segments
         .iter()
         .filter(|s| s.issue.is_some())
         .map(|s| (s.position.target, s.position.generation))
         .collect();
-      for segment in &segments {
+      for segment in &next.segments {
         if let Some(reason) = segment.issue
           && !known.contains(&(
             segment.position.target,
@@ -668,35 +614,42 @@ impl Reader {
           state.issue(segment.position, reason);
         }
       }
-      state.publication = publication;
-      state.segments = segments;
+      state.inventory = next;
     }
-    let mut budget = Budget {
-      bytes: self.limits.bytes,
-      lines: self.limits.lines,
-      pinned: state
-        .segments
-        .iter()
-        .filter(|s| s.handle.is_some())
-        .count(),
-    };
     let options = ReadOptions {
-      grant,
+      deployment: &self.deployment,
       query,
       mode: self.mode,
       limits: self.limits,
-      check: &check,
+      interrupt: &self.interrupt,
     };
-    for i in 0..state.segments.len() {
+    if state.recent {
+      let stop = read_recent(state, &options)?;
+      if self.mode == Mode::Snapshot {
+        return Ok(stop);
+      }
+      state.recent = false;
+      for s in &mut state.inventory.segments {
+        if s.position.generation != Generation::Active {
+          s.tail = None;
+        } else if s
+          .tail
+          .as_mut()
+          .is_some_and(|tail| tail.freeze())
+        {
+          // 行の境界に届かなかった末尾を追記と結合してはならない。
+          let mut partial = lines::Framer::at(s.position.byte);
+          partial.discard_partial();
+          s.frame = Some(Box::new(partial));
+        }
+      }
+      return Ok(Stop::Waiting);
+    }
+    let mut budget = Budget::new(self.limits);
+    for i in 0..state.inventory.segments.len() {
       check()?;
-      let target = state.segments[i].position.target;
-      let source = grant
-        .sources
-        .iter()
-        .find(|s| s.targets().any(|t| t == target))
-        .ok_or(Error::Denied)?;
       if let Some(stop) =
-        read_segment(state, i, source, &options, &mut budget)?
+        read_segment(state, i, &options, &mut budget)?
       {
         return Ok(stop);
       }
@@ -714,10 +667,25 @@ impl Reader {
   }
 
   fn report(&mut self) -> Result<Progress, Error> {
-    let filter = self.filter()?;
+    let filter = &self.filter;
     let mut files = Vec::new();
-    let mut cursor = None;
-    for segment in &self.state.segments {
+    let mut cursor = if self.state.recent {
+      self
+        .state
+        .inventory
+        .segments
+        .iter()
+        .rev()
+        .find(|s| s.start > 0)
+        .map(|s| Position {
+          byte: s.start,
+          line: None,
+          ..s.position
+        })
+    } else {
+      None
+    };
+    for segment in &self.state.inventory.segments {
       let position = segment.position;
       let end = segment.info.map_or(0, |i| i.length);
       if cursor.is_none() && segment.remaining() {
@@ -726,7 +694,9 @@ impl Reader {
       files.push(Coverage {
         position,
         state: segment.state,
-        scanned: 0..position.byte,
+        scanned: segment.start..position.byte,
+        skipped: (segment.start > 0)
+          .then_some(0..segment.start),
         remaining: (position.byte < end)
           .then_some(position.byte..end),
         pending: segment.pending(),
@@ -748,7 +718,7 @@ impl Reader {
       evicted: self.state.window.evicted,
       selection_lost: self.state.window.lost,
     };
-    self.validate()?;
+    self.check()?;
     Ok(result)
   }
 
@@ -758,7 +728,7 @@ impl Reader {
     count: usize,
   ) -> Result<Page<'_>, Error> {
     self.check()?;
-    let filter = self.filter()?;
+    let filter = &self.filter;
     let mut rows: Vec<_> = self
       .state
       .window
@@ -779,7 +749,7 @@ impl Reader {
       .take(count)
       .map(|e| e.record.log_event_id)
       .collect();
-    self.validate()?;
+    self.check()?;
     let rows = ids
       .into_iter()
       .filter_map(|id| self.state.window.get(id))
@@ -800,7 +770,7 @@ impl Reader {
   }
 
   pub(crate) fn checkpoint(&mut self) -> Result<(), Error> {
-    self.validate()?;
+    self.check()?;
     self.interrupt.check()
   }
 }
@@ -808,10 +778,16 @@ impl Reader {
 struct Budget {
   bytes: u64,
   lines: u64,
-  pinned: usize,
 }
 
 impl Budget {
+  fn new(limits: Limits) -> Self {
+    Self {
+      bytes: limits.bytes,
+      lines: limits.lines,
+    }
+  }
+
   fn check(&self) -> Option<Stop> {
     if self.bytes == 0 {
       Some(Stop::Bytes)
@@ -824,154 +800,318 @@ impl Budget {
 }
 
 struct ReadOptions<'a> {
-  grant: &'a Grant,
+  deployment: &'a Deployment,
   query: &'a Query,
   mode: Mode,
   limits: Limits,
-  check: &'a dyn Fn() -> Result<(), Error>,
+  interrupt: &'a Interrupt,
 }
 
-fn read_segment(
-  state: &mut State,
-  i: usize,
-  source: &crate::Source,
-  options: &ReadOptions<'_>,
-  budget: &mut Budget,
-) -> Result<Option<Stop>, Error> {
-  let ReadOptions {
-    grant,
-    query,
-    mode,
-    limits,
-    check,
-  } = *options;
-  // 再オープン用の枠を一つ残す。64本目の追従も区画の識別と
-  // 読取済みプレフィックスの照合は必要なので、次回の走査で開き直す。
-  let segment = &mut state.segments[i];
-  let pin = !segment.managed
-    && (budget.pinned < crate::MAX_FILES - 1
-      || segment.handle.is_some());
-  let Some(info) = segment.info else {
-    return Ok(None);
-  };
-  let live = mode == Mode::Follow
-    && segment.position.generation == Generation::Active;
-  if !segment.remaining() && (live || !segment.pending()) {
-    if !live || segment.managed {
-      segment.handle = None;
-    }
-    return Ok(None);
+impl ReadOptions<'_> {
+  fn open(
+    &self,
+    inventory: &Inventory,
+    index: usize,
+  ) -> Result<(crate::files::Directory, File), Error> {
+    let segment = &inventory.segments[index];
+    let dir = inventory.directory(
+      self.deployment,
+      segment.position.target.service,
+    )?;
+    let file = segment.open(&dir)?;
+    Ok((dir, file))
   }
-  if segment.handle.is_some() {
-    budget.pinned -= 1;
+
+  fn check(
+    &self,
+    dir: &crate::files::Directory,
+    file: &File,
+  ) -> Result<(), Error> {
+    self.interrupt.check()?;
+    if sousarc_log_access::Policy::from_dir(&dir.fd).ok()
+      != Some(dir.policy)
+    {
+      return Err(Error::Incomplete);
+    }
+    dir
+      .policy
+      .check_file(file)
+      .map_err(|_| Error::Incomplete)?;
+    Ok(())
   }
-  let mut file = segment.open(source, &check)?;
-  let offset = segment.consumed();
-  let frame =
-    segment.frame.get_or_insert_with(Default::default);
-  let end =
-    info.length.min(offset.saturating_add(budget.bytes));
-  let mut input = lines::buffer(&mut file, offset, end)
-    .map_err(|_| Error::Incomplete)?;
-  while frame.consumed < info.length
-    || frame.deferred()
-    || (!live && frame.pending())
-  {
-    if let Some(stop) = budget.check() {
-      return Ok(Some(stop));
-    }
-    let position = segment.position;
-    let start = frame.consumed;
-    let mut value =
-      frame.next(&mut input, budget.bytes, check)?;
-    budget.bytes -= frame.consumed - start;
-    if matches!(value, Frame::Pending) {
-      if frame.consumed < info.length {
-        if budget.bytes == 0 {
-          return Ok(Some(Stop::Bytes));
-        }
-        return Err(Error::Incomplete);
-      }
-      if live {
-        break;
-      }
-      value = frame.finish(false);
-    }
+}
+
+impl State {
+  fn accept(
+    &mut self,
+    index: usize,
+    position: Position,
+    value: Frame,
+    options: &ReadOptions<'_>,
+  ) -> Result<Option<(Stop, Box<Record>)>, Error> {
     let reason = match value {
       Frame::Row(row) => {
-        if source.publication.is_some()
-          && (row.actor_hash.is_some() || row.key_id.is_some())
-        {
-          return Err(Error::Revoked);
-        }
         if let Err(reason) = row.check_source(
           position.target.service,
           position.target.file.name(),
         ) {
           Some(IssueKind::Invalid(reason))
-        } else if query.includes(grant, &row) {
-          let window = &mut state.window;
+        } else if options.query.includes(&row) {
+          let window = &mut self.window;
+          let new =
+            !window.rows.contains_key(&row.log_event_id);
           let cost =
-            if window.rows.contains_key(&row.log_event_id) {
-              LOCATION_COST
-            } else {
-              EVENT_COST + LOCATION_COST
-            };
+            LOCATION_COST + if new { EVENT_COST } else { 0 };
           loop {
-            let stop = if window.rows.len() >= limits.events
-              && !window.rows.contains_key(&row.log_event_id)
+            let stop = if new
+              && window.rows.len() >= options.limits.events
             {
               Stop::Events
-            } else if window.memory() + cost > limits.memory {
+            } else if window.memory() + cost
+              > options.limits.memory
+            {
               Stop::Memory
             } else {
               break;
             };
-            if mode == Mode::Snapshot
+            if self.recent
+              || options.mode == Mode::Snapshot
               || window.by_time.is_empty()
             {
-              frame.defer(row);
-              return Ok(Some(stop));
+              return Ok(Some((stop, row)));
             }
             if !window.evict(&row) {
-              break;
+              self.lines += 1;
+              return Ok(None);
             }
           }
-          state.lines += 1;
-          if window.memory() + cost > limits.memory
-            || (window.rows.len() >= limits.events
-              && !window.rows.contains_key(&row.log_event_id))
-          {
-            None
-          } else {
-            window
-              .add(*row, position, grant)?
-              .then_some(IssueKind::Collision)
-          }
+          self.lines += 1;
+          window
+            .add(*row, position)?
+            .then_some(IssueKind::Collision)
         } else {
           None
         }
       }
       Frame::Bad(reason) => Some(reason),
-      Frame::Pending => return Err(Error::Incomplete),
+      Frame::Pending | Frame::Partial(_) => {
+        return Err(Error::Incomplete);
+      }
     };
     if let Some(reason) = reason {
-      segment.state = FileState::Damaged;
-      state.issue_count += 1;
-      if state.issues.len() < MAX_EVENTS {
-        state.issues.push(Issue { position, reason });
-      }
+      self.inventory.segments[index].state = FileState::Damaged;
+      self.issue(position, reason);
     }
-    segment.position.line += 1;
-    segment.position.byte = frame.consumed;
-    budget.lines -= 1;
+    Ok(None)
   }
-  drop(input);
-  if live && pin {
-    segment.handle = Some(file);
-    budget.pinned += 1;
-  } else if !live {
-    segment.frame = None;
+}
+
+/// 各対象に枠を配り、短い対象の余りは次の周回で再配分する。
+fn read_recent(
+  state: &mut State,
+  options: &ReadOptions<'_>,
+) -> Result<Stop, Error> {
+  let mut ranges: Vec<Range<usize>> = Vec::new();
+  for (i, segment) in
+    state.inventory.segments.iter().enumerate()
+  {
+    if i == 0
+      || state.inventory.segments[i - 1].position.target
+        != segment.position.target
+    {
+      ranges.push(i..i + 1);
+    } else if let Some(range) = ranges.last_mut() {
+      range.end += 1;
+    }
   }
-  Ok(None)
+  let mut budget = Budget::new(options.limits);
+  loop {
+    ranges.retain(|r| {
+      state.inventory.segments[r.clone()]
+        .iter()
+        .any(|s| s.start > 0)
+    });
+    if ranges.is_empty() {
+      return Ok(Stop::Complete);
+    }
+    let count = ranges.len();
+    for (n, range) in ranges.iter().enumerate() {
+      options.interrupt.check()?;
+      let remaining = count - n;
+      let events =
+        options.limits.events - state.window.rows.len();
+      if events == 0 {
+        return Ok(Stop::Events);
+      }
+      if let Some(stop) = budget.check() {
+        return Ok(stop);
+      }
+      let limit =
+        state.window.rows.len() + events.div_ceil(remaining);
+      let mut share = Budget {
+        bytes: budget.bytes.div_ceil(remaining as u64),
+        lines: budget.lines.div_ceil(remaining as u64),
+      };
+      let before = (share.bytes, share.lines);
+      for index in range.clone().rev() {
+        if share.check().is_some()
+          || state.window.rows.len() >= limit
+        {
+          break;
+        }
+        if state.inventory.segments[index].start == 0 {
+          continue;
+        }
+        if let Some(stop) =
+          read_tail(state, index, options, &mut share, limit)?
+        {
+          return Ok(stop);
+        }
+      }
+      budget.bytes -= before.0 - share.bytes;
+      budget.lines -= before.1 - share.lines;
+    }
+  }
+}
+
+fn read_tail(
+  state: &mut State,
+  index: usize,
+  options: &ReadOptions<'_>,
+  budget: &mut Budget,
+  limit: usize,
+) -> Result<Option<Stop>, Error> {
+  let (dir, file) = options.open(&state.inventory, index)?;
+  let check = || options.check(&dir, &file);
+  let segment = &mut state.inventory.segments[index];
+  let live = options.mode == Mode::Follow
+    && segment.position.generation == Generation::Active;
+  let mut tail = segment.tail.take().unwrap_or_else(|| {
+    Box::new(lines::Tail::new(segment.start))
+  });
+  let mut block = [0; lines::BUFFER];
+  let mut buffered = 0;
+  let result = (|| {
+    while tail.start > 0
+      && budget.check().is_none()
+      && state.window.rows.len() < limit
+    {
+      options.interrupt.check()?;
+      let offset = tail.offset;
+      let value = tail.next(
+        &file,
+        &mut block,
+        &mut buffered,
+        budget.bytes,
+        &check,
+        live,
+      )?;
+      budget.bytes -= offset - tail.offset;
+      match value {
+        Frame::Pending => break,
+        Frame::Partial(frame) => {
+          let segment = &mut state.inventory.segments[index];
+          segment.frame = Some(frame);
+          segment.position.byte = tail.offset;
+        }
+        value => {
+          let position = Position {
+            byte: tail.offset,
+            line: (tail.offset == 0).then_some(1),
+            ..state.inventory.segments[index].position
+          };
+          if let Some((stop, row)) =
+            state.accept(index, position, value, options)?
+          {
+            tail.defer(row);
+            return Ok(Some(stop));
+          }
+          budget.lines -= 1;
+        }
+      }
+      tail.start = tail.offset;
+      state.inventory.segments[index].start = tail.start;
+    }
+    Ok(None)
+  })();
+  if live || tail.start > 0 {
+    state.inventory.segments[index].tail = Some(tail);
+  }
+  result
+}
+
+fn read_segment(
+  state: &mut State,
+  index: usize,
+  options: &ReadOptions<'_>,
+  budget: &mut Budget,
+) -> Result<Option<Stop>, Error> {
+  let segment = &state.inventory.segments[index];
+  let Some(info) = segment.info else {
+    return Ok(None);
+  };
+  let live = options.mode == Mode::Follow
+    && segment.position.generation == Generation::Active;
+  if !segment.remaining() && (live || !segment.pending()) {
+    return Ok(None);
+  }
+  if let Some(stop) = budget.check() {
+    return Ok(Some(stop));
+  }
+  let (dir, file) = options.open(&state.inventory, index)?;
+  let byte = segment.position.byte;
+  let mut frame = state.inventory.segments[index]
+    .frame
+    .take()
+    .unwrap_or_else(|| Box::new(lines::Framer::at(byte)));
+  let result = (|| {
+    let end = info
+      .length
+      .min(frame.consumed.saturating_add(budget.bytes));
+    let mut input = lines::buffer(&file, frame.consumed, end)
+      .map_err(|_| Error::Incomplete)?;
+    while frame.consumed < info.length
+      || frame.deferred()
+      || (!live && frame.pending())
+    {
+      if let Some(stop) = budget.check() {
+        return Ok(Some(stop));
+      }
+      let position = state.inventory.segments[index].position;
+      let start = frame.consumed;
+      options.interrupt.check()?;
+      let mut value =
+        frame.next(&mut input, budget.bytes, &|| {
+          options.check(&dir, &file)
+        })?;
+      budget.bytes -= frame.consumed - start;
+      if matches!(value, Frame::Pending) {
+        if frame.consumed < info.length {
+          if budget.bytes == 0 {
+            return Ok(Some(Stop::Bytes));
+          }
+          return Err(Error::Incomplete);
+        }
+        if live {
+          break;
+        }
+        value = frame.finish(false);
+      }
+      if let Some((stop, row)) =
+        state.accept(index, position, value, options)?
+      {
+        frame.defer(row);
+        return Ok(Some(stop));
+      }
+      let segment = &mut state.inventory.segments[index];
+      segment.position.line = position.line.map(|n| n + 1);
+      segment.position.byte = frame.consumed;
+      budget.lines -= 1;
+    }
+    Ok(None)
+  })();
+  if live || frame.consumed < info.length || frame.pending() {
+    state.inventory.segments[index].frame = Some(frame);
+  }
+  result
 }

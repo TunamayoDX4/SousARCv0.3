@@ -46,12 +46,11 @@ SIGTERM と SIGINT では受付と定期処理を止め、要求を排出する�
 `opened.shutdown.close`、`service.stop`、`writer.shutdown` の順で閉じる。
 停止猶予は 30 秒で、最後の 5 秒を writer に確保する。
 
-## 保守・閲覧
+## 保守
 
 ```sh
 sousarc-authority-server --sousarc-root-dir ROOT seed-sprites --owner-file
 sousarc-authority-server --sousarc-root-dir ROOT reindex --owner-file
-sousarc-authority-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view
 ```
 
 保守は `AuthorityFile::read_for_maintenance` と `Writer::maintenance` を使う。
@@ -68,12 +67,18 @@ DB 観測を渡す。区画への収録順は引渡し順に左右されるた�
 再索引処理の DB 観測は独立した区間になる。Fjall の DB 排他は
 稼働中の別プロセスからの保守を拒否する。
 
-`view-logs` は `AuthorityFile::read` で設定を検査し、
-`serve_view(Service::Authority, config.logging, &layout.log(), &layout.data(), &view_root)`
-を前面で実行する。通常の writer と DB を開かず、稼働中も利用できる。
-閲覧グループ、`grant.json`、失効時の撤去は
-[受渡し手順](../logging/src/writer/transfer/README.md) に従う。
-Authority の接続ファイル名は `conn_content.log`。
+## ログの直接閲覧
+
+Linux では `sousarc-logs --root ROOT --role authority --file conn_content.log` で
+配備先の接続ログを開く。起動中も停止中も、権限のある UNIX ユーザーが
+`layout.log()` の原本を読む。旧 `view-logs` と `--view-root` は用法エラー（2）。
+
+[役割単位の委任](../../doc/implement/logging.md#delegation) は監査を含む6種類と
+保存世代に及ぶ。Authority の `error.log` には監査の要約もある。
+原本には仮名と鍵世代があり、Reader と TUI は両項目を検索・表示から除外する。
+原本は機密情報として扱い、配置ユーザーの許可なく持ち出さない。
+エンドユーザーや外部の第三者に提供しない。読取権限で本人照会や鍵操作を
+承認することはできない。
 
 ## 本人照会と鍵管理
 
@@ -193,6 +198,8 @@ sousarc-authority-server --sousarc-root-dir ROOT audit-keys
 
 ## K15 の検証
 
+以下は初期実装の検証記録。閲覧用受渡しは旧方式。
+
 ```sh
 cargo test --locked -p sousarc-authority
 cargo test --locked -p sousarc-authority startup_tests::integration::
@@ -209,6 +216,9 @@ Linux の mTLS 試験は OpenSSL 3 と一時証明書、ループバックを使
 本番の root 所有とサービス UID の分離は署名済み試験配備で別途確認する。
 統合時は Content からの内部通信、旧設定の配備検証、保守の実行結果、
 権限を剥奪した後の受渡しと本人照会を照合する。
+
+直接閲覧の検証は [現行の受入条件](../../doc/implement/logging-direct.md) に従う。
+役割別の読取拒否と本人照会の独立した承認を確認する。
 
 K05 の承認対象は `src/cli.rs` の `Notice::publish` に限定した固定表示、
 `src/main.rs` の `StartupError::report`、`src/admin/local.rs` の

@@ -151,10 +151,33 @@ impl Selection {
         Some(supplied.logs.clone().context(
           crate::diagnostic::Cause::LogsUnavailable,
         )?);
-    } else if !update && !existing.has_server() {
-      selection.logs = supplied.logs.clone();
+    } else if update || existing.logs.is_none() {
+      // Adding a role keeps the existing shared viewer.
+      selection
+        .select_default_logs(existing, supplied.logs.clone());
     }
     Ok(selection)
+  }
+
+  pub(super) fn select_default_logs(
+    &mut self,
+    existing: &Installed,
+    supplied: Option<LogsBuildInfo>,
+  ) {
+    // Wait for the last pre-JSONL server during a rolling upgrade.
+    // Staging still checks the resulting set of servers against the viewer.
+    let legacy_peer =
+      existing.roles.iter().any(|(role, info)| {
+        info.build.target != "web"
+          && info.log_schema_version.is_none()
+          && !self
+            .servers
+            .iter()
+            .any(|(selected, _)| selected == role)
+      });
+    if !legacy_peer {
+      self.logs = supplied;
+    }
   }
 
   // A full deployment, including preview, inherits each installed server's
@@ -602,6 +625,116 @@ mod tests {
       stage,
       Some(revisions),
     )
+  }
+
+  #[cfg(target_os = "linux")]
+  #[test]
+  fn update_and_verify_preserve_delegated_and_private_logs()
+  -> Result<()> {
+    use nix::unistd::{
+      Gid, chown, getegid, geteuid, getgroups,
+    };
+    use std::os::unix::fs::{
+      MetadataExt, OpenOptionsExt, PermissionsExt,
+    };
+
+    let root = Scratch(tempfile::tempdir()?);
+    let path = root.path();
+    let a = Layout::new(path, Role::Authority);
+    let c = Layout::new(path, Role::Content);
+    let install = |label| {
+      pending(
+        path,
+        vec![
+          draft(path, Role::Authority, "# authority\n")?,
+          draft(path, Role::Content, "# content\n")?,
+        ],
+        label,
+      )
+    };
+    let verify = || super::super::verified(path, |_, _| Ok(()));
+    install("initial")?.install(|| Ok(()))?;
+    for dir in [a.log(), c.log()] {
+      let meta = dir.metadata()?;
+      assert_eq!(meta.mode() & 0o7777, 0o700);
+      assert_eq!(meta.uid(), geteuid().as_raw());
+      assert_eq!(meta.gid(), getegid().as_raw());
+    }
+
+    let dir = a.log();
+    let old = dir.join("application.log");
+    let mut create = fs::OpenOptions::new();
+    create.create_new(true).write(true).mode(0o600);
+    create.open(&old)?;
+    assert_eq!(old.metadata()?.gid(), getegid().as_raw());
+    // Use a different GID when available so the original keeps
+    // its service group while newly created logs inherit the reader group.
+    let group = getgroups()?
+      .into_iter()
+      .find(|gid| gid.as_raw() != 0 && *gid != getegid())
+      .unwrap_or_else(|| {
+        if geteuid().is_root() {
+          Gid::from_raw(4000)
+        } else {
+          getegid()
+        }
+      });
+    chown(&dir, None, Some(group))?;
+    fs::set_permissions(
+      &dir,
+      fs::Permissions::from_mode(0o2750),
+    )?;
+    let active = dir.join("conn_content.log");
+    let archive = dir.join("error.20240229.000001.log");
+    for file in [&active, &archive] {
+      create.open(file)?;
+      fs::set_permissions(
+        file,
+        fs::Permissions::from_mode(0o640),
+      )?;
+      assert_eq!(file.metadata()?.gid(), group.as_raw());
+    }
+    let protected = [dir, old, active, archive, c.log()];
+    let snapshot = || {
+      protected.each_ref().map(|item| {
+        let meta = item.metadata().unwrap();
+        (
+          meta.ino(),
+          meta.uid(),
+          meta.gid(),
+          meta.mode(),
+          meta.ctime(),
+          meta.ctime_nsec(),
+        )
+      })
+    };
+    let before = snapshot();
+    verify()?;
+    install("updated")?.install(|| Ok(()))?;
+    verify()?;
+    assert_eq!(snapshot(), before);
+
+    if group != getegid() {
+      // The old service GID is only valid while this file stays private.
+      let old = &protected[1];
+      fs::set_permissions(
+        old,
+        fs::Permissions::from_mode(0o640),
+      )?;
+      assert!(verify().is_err());
+      assert!(install("wrong-group").is_err());
+      assert_eq!(old.metadata()?.mode() & 0o7777, 0o640);
+      fs::set_permissions(
+        old,
+        fs::Permissions::from_mode(0o600),
+      )?;
+    }
+    let wrong_role = a.log().join("conn_authority.log");
+    fs::rename(&protected[2], &wrong_role)?;
+    assert!(verify().is_err());
+    assert!(install("invalid").is_err());
+    assert_eq!(wrong_role.metadata()?.mode() & 0o7777, 0o640);
+    Ok(())
   }
 
   #[cfg(target_os = "linux")]

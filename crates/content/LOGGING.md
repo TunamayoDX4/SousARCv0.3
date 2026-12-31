@@ -48,24 +48,24 @@ let bytes = reply.bytes().await?;
 
 [operations.rs](src/operations.rs) は公開操作単位の結果を記録する。本人の認証や変更の確定が判断できない場合は `unknown`。ローカルの権限拒否は `access.check / denied`。現行 MCP の RPC 終端は `sousarc_mcp::respond` が担当する。旧委任は通常中継を使う。ハンドル発行・更新・回収と DB 操作の確定は別の観測。Content の監査には本人の仮名や鍵世代を含めず、監査 ERROR の要約は作らない。
 
-## 閲覧用受渡しと統合
+## ログの直接閲覧
+
+Linux では、権限のある UNIX ユーザーが配備ルートを指定して `layout.log()` の原本を直接読む。Content の接続ログは次のように開く。
 
 ```sh
-sousarc-content-server --sousarc-root-dir ROOT view-logs --view-root /absolute/view
+sousarc-logs --root /srv/sousarc --role content --file conn_authority.log
 ```
 
-専用の絶対パスを検査し、配備と設定の検証後に [server.rs](src/server.rs) から[閲覧用受渡し](../logging/src/writer/transfer/README.md)を実行する。通常の Writer と DB は開かない。
+サーバーは停止中でもよい。旧 `view-logs` と `--view-root` は用法エラー（2）。[役割単位の委任](../../doc/implement/logging.md#delegation) は監査を含む6種類と保存世代に及ぶ。原本は機密情報として扱い、配置ユーザーの許可なく持ち出さない。エンドユーザーや外部の第三者に提供しない。本人照会は [Authority の独立承認](../authority/LOGGING.md#本人照会と鍵管理) を要する。
 
-```rust
-sousarc_logging::writer::transfer::serve_view(
-  service, settings, log, data, view,
-).await
-```
+## 統合試験
 
-K15 では実際の両サーバーで相互 TLS、旧 Authority との片側更新、確定後の応答喪失と監査原本の照合、閲覧許可の失効を確認する。子 Worktree の試験はループバックの合成 Authority、専用の一時配置、実際の Writer と Fjall を使う。試験用の Logger は明示的に渡す。
+初期実装の K15 では実際の両サーバーで相互 TLS、旧 Authority との片側更新、確定後の応答喪失と監査原本の照合、旧方式の閲覧許可の失効を確認する。子 Worktree の試験はループバックの合成 Authority、専用の一時配置、実際の Writer と Fjall を使う。試験用の Logger は明示的に渡す。
 
 ```sh
 RUST_LOG=trace RUST_BACKTRACE=full RUST_LIB_BACKTRACE=1 cargo test --locked -p sousarc-content
 ```
+
+直接閲覧の検証は [現行の受入条件](../../doc/implement/logging-direct.md) に従い、役割ごとの閲覧権限と切り戻し後の読取拒否を確認する。
 
 [logging_tests.rs](src/logging_tests.rs) は相関、上流失敗、本文中断、公開応答と監査の件数を検査する。[startup_tests.rs](src/startup_tests.rs) は起動失敗、TLS、DB とログの停止順、SIGTERM と SIGINT を検査する。[CLI 試験](tests/startup.rs) は合成した引数・環境値の不在と終了値を照合する。

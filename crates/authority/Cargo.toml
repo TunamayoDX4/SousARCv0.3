@@ -8,7 +8,7 @@ name = "sousarc-authority-server"
 path = "src/main.rs"
 
 [dependencies]
-sousarc-logging = { workspace = true, features = ["authority-audit", "log-view"] }
+sousarc-logging = { workspace = true, features = ["authority-audit"] }
 http-body = "1"
 http-body-util = "0.1"
 time = { version = "0.3", features = ["parsing", "formatting"] }

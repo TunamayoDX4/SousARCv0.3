@@ -50,7 +50,6 @@ fn every_command_requires_a_valid_deployment_before_starting_runtime()
   let root = dir.path().join("missing");
   for args in [
     &["serve"][..],
-    &["view-logs", "--view-root", "/bad-view"][..],
     &["audit-lookup"][..],
     &["audit-keys"][..],
     &["seed-sprites", "--owner-file"][..],
@@ -107,12 +106,28 @@ fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
     let help = String::from_utf8(result.stdout).unwrap();
     assert!(help.contains("--owner-file"));
     assert!(help.contains("log-admin/owner"));
+    assert!(help.contains("audit-lookup"));
+    assert!(help.contains("audit-keys"));
+    assert!(!help.contains("view-logs"));
+    assert!(!help.contains("--view-root"));
     assert!(!help.contains(secret));
   }
   for args in [
     &["serve", secret][..],
+    &["serve", "--view-root", secret][..],
+    &["--view-root", secret, "serve"][..],
     &["--build-info", "serve"][..],
     &["--build-info", "audit-keys"][..],
+    &["view-logs"][..],
+    &["view-logs", "--help"][..],
+    &["view-logs", "--view-root", "/private-cli-canary"][..],
+    &[
+      "--sousarc-root-dir",
+      secret,
+      "view-logs",
+      "--view-root",
+      "/private-cli-canary",
+    ][..],
     &["view-logs", "--view-root", "relative"][..],
     &["view-logs", "--view-root", "/"][..],
     &["view-logs", "--view-root", "/view/../other"][..],
@@ -123,6 +138,8 @@ fn fixed_help_and_invalid_arguments_never_replay_environment_or_values()
     &["reindex", "--owner", secret, "--bad"][..],
     &["audit-lookup", "--operator", secret][..],
     &["audit-keys", "--reason", secret][..],
+    &["audit-lookup", secret][..],
+    &["audit-keys", secret][..],
     &["view-logs", "--view-root", secret, secret][..],
   ] {
     let result = binary()

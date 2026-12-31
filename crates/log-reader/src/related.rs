@@ -1,4 +1,4 @@
-use crate::{Entry, Error, Field, Reader};
+use crate::{Entry, Error, Reader};
 use sousarc_log_schema::{
   LogEventId, Relation, SpanId, TraceId,
 };
@@ -9,7 +9,6 @@ pub enum Parent {
   Root,
   Present(SpanId),
   Missing,
-  Withheld,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -160,7 +159,7 @@ impl Reader {
     let mut events = Vec::new();
     let mut truncated = false;
     while let Some((id, depth)) = queue.pop_front() {
-      self.checkpoint()?;
+      self.interrupt().check()?;
       let window = self.window();
       let entry = window.get(id).ok_or(Error::Absent)?;
       events.push(id);
@@ -190,10 +189,6 @@ impl Reader {
   ) -> Result<Vec<Span>, Error> {
     self.check()?;
     self.checkpoint()?;
-    let can_read_parent =
-      self.grant()?.fields.as_ref().is_none_or(|fields| {
-        fields.contains(&Field::ParentSpanId)
-      });
     let mut rows = Vec::new();
     let mut spans = BTreeSet::new();
     for entry in self.window().entries() {
@@ -213,7 +208,6 @@ impl Reader {
         event: r.log_event_id,
         span: r.span_id,
         parent: match r.parent_span_id {
-          None if !can_read_parent => Parent::Withheld,
           None => Parent::Root,
           Some(id) if spans.contains(&id) => {
             Parent::Present(id)

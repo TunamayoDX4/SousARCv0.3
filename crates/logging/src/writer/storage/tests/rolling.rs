@@ -212,11 +212,13 @@ fn cleanup_waits_for_a_successful_replacement_and_retries() {
   );
   assert!(disk.maintain(false, &mut backend.health).is_err());
   assert!(disk.log.entry(&old).unwrap().is_some());
-  disk.log.rename(&collision, "unrelated").unwrap();
+  let log = root.path().join("log");
+  fs::rename(log.join(&collision), log.join("unrelated"))
+    .unwrap();
   disk.maintain(false, &mut backend.health).unwrap();
   assert_eq!(closed(disk, dest), [collision]);
   assert!(disk.log.entry(&old).unwrap().is_none());
-  assert!(disk.log.entry("unrelated").unwrap().is_some());
+  assert!(log.join("unrelated").is_file());
 }
 
 #[test]
@@ -269,8 +271,10 @@ fn lowering_the_limit_reclaims_size_rolls_on_reopen_without_reusing_names()
   assert_eq!(originals.len(), 4);
   assert_eq!(archives.len(), 4);
   let backup = "error.20251201.000001.log.bak";
-  let _file = disk.log.create(backup).unwrap();
-  let id = disk.log.entry(backup).unwrap().unwrap().id;
+  let private =
+    Directory::open(&root.path().join("log")).unwrap();
+  let _file = private.create(backup).unwrap();
+  let id = private.entry(backup).unwrap().unwrap().id;
   drop(backend);
   let service = Service::Authority;
   let mut cfg = settings();
@@ -292,7 +296,7 @@ fn lowering_the_limit_reclaims_size_rolls_on_reopen_without_reusing_names()
   assert_eq!(after[0], archives[3]);
   assert!(!archives.contains(&after[1]));
   assert!(disk.log.entry(dest.file_name()).unwrap().is_some());
-  disk.log.verify(backup, id, 0).unwrap();
+  private.verify(backup, id, 0).unwrap();
 }
 
 #[test]
@@ -339,7 +343,9 @@ fn replacement_stops_the_batch_before_any_file_is_unlinked() {
   }
   disk.settings.rolling.max_files = 1;
   let archives = closed(disk, dest);
-  disk.log.rename(&archives[1], "backup").unwrap();
+  let log = root.path().join("log");
+  fs::rename(log.join(&archives[1]), log.join("backup"))
+    .unwrap();
   let _replacement = disk.log.create(&archives[1]).unwrap();
   assert_eq!(
     disk.prune(disk.state.high, &mut backend.health),

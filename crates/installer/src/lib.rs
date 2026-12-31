@@ -49,7 +49,7 @@ pub enum Task {
   PrepareInstall { target: Target, debug: bool },
   /// Build a standalone deployment tool and its payload.
   Installer(InstallerArgs),
-  /// Compile artifacts only. Defaults to release servers and WebUI WASM.
+  /// Compile release servers, WebUI WASM and, on Linux, the log viewer by default.
   Build(request::BuildArgs),
   /// Install services. Defaults to a release production deployment.
   ///
@@ -69,7 +69,7 @@ pub enum Task {
   Update {
     #[command(flatten)]
     options: Options,
-    /// Also install or replace the Linux log viewer from the v3 payload.
+    /// Require the Linux log viewer. By default it is updated when compatible.
     #[arg(long)]
     with_logs: bool,
   },

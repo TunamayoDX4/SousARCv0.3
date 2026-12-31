@@ -1,5 +1,61 @@
 # ログ機構の実装と独立監査の分担記録
 
+## 直接閲覧への変更
+
+Orca Run `run_7e040d2f6e48`。親が [共通仕様](logging-direct.md) とログ専用の権限検査を確定し、依存関係とロックファイル、出力許可表、システム配備試験、結合後の修正と [再検証](logging-verification.md#direct-check)、コードグラフを担当した。後続の TUI と結合試験は Reader の成果を親に取り込んでから開始した。
+
+8件ともローカルの別 Worktree と専用の Task・Dispatch を使った。起動記録の指定・実効エージェントは Codex、モデルと推論強度はいずれも既定（記録値は `null`）。各基点が成果・受入の祖先であること、成果と受入の差分が一致し、受入が親の履歴にあることを確認した。
+
+### A　Authority の旧閲覧コマンドを削除
+
+- `arc-log-direct-a-6e48` · Task `task_5674cdc450a0` · Dispatch `ctx_a9a66ab84165`
+- 基点 `80dab8a0f1632b1bc8ac9179f5ede706ade7c003`
+- 成果 `bf713a9a22c453f8faf85cf32e96c39d4baa2632` → 受入 `41cef6c1fdd1753e631d8994d55e1946cc4b11eb`
+
+### B　Content の旧閲覧コマンドを削除
+
+- `arc-log-direct-b-6e48` · Task `task_e969f53f4713` · Dispatch `ctx_d52c72308417`
+- 基点 `80dab8a0f1632b1bc8ac9179f5ede706ade7c003`
+- 成果 `e7d10c4d889f9bdb6ce200ff49ba94698c0b2737` → 受入 `1c3878753c57234b975efb6d982c85e2e41c8f46`
+
+### C　共通のログ書き込みと保守処理
+
+- `arc-log-direct-c-6e48` · Task `task_629135333619` · Dispatch `ctx_b7c4dce1ae88`
+- 基点 `faa0afc391e459b0fd65a159a56513b364ad4040`
+- 成果 `db65d195ff05014851b06f82d252b05632b4efb9` → 受入 `bbcdbad8a60396bf0665d72139267560f64edb87`
+
+### D　配備と更新の権限検査
+
+- `arc-log-direct-d-6e48` · Task `task_cfb0012aaedc` · Dispatch `ctx_f42984f4fa7d`
+- 基点 `6e4513defc20220bf9a105d48776af69b5da0e37`
+- 成果 `bbea5d3024af43e4f1d8a1b8ded6dd76cbca1746` → 受入 `0351ab88bc3018de07881305d8f3bfd82970afa9`
+
+### E　原本の読み取りと走査範囲
+
+- `arc-log-direct-e-6e48` · Task `task_0f91acff17a8` · Dispatch `ctx_aa252b093180`
+- 基点 `faa0afc391e459b0fd65a159a56513b364ad4040`
+- 成果 `82de2d520fa4bce6bc5a0c90309014a00dfef296` → 受入 `6292c9e3333d75d171fa0fa4225d945673d36760`
+
+### F　TUI と疑似端末試験
+
+- `arc-log-direct-f-6e48` · Task `task_c2ee99e43270` · Dispatch `ctx_ff3cf5faee5e`
+- 基点 `97de1bec76d5614c5ac623fb0f1ee7a2079e1d74`
+- 成果 `b67088a1bc2cda508963d4bf777f99c4bed8fc26` → 受入 `066b90d6b41e2b50dd42e3193524eb485bceb087`
+
+### G　Writer との結合と別 UID 試験
+
+- `arc-log-direct-g-6e48` · Task `task_25590b78fdf7` · Dispatch `ctx_2ec5767e584b`
+- 基点 `97de1bec76d5614c5ac623fb0f1ee7a2079e1d74`
+- 成果 `673af086a9c0e37cd717840d2992a138df985ba1` → 受入 `74e2c02fb5ac259e27400f722a371e7c63099186`
+
+### H　運用文書と移行手順
+
+- `arc-log-direct-h-6e48` · Task `task_5ac89bb68e01` · Dispatch `ctx_3e1d0522e8a0`
+- 基点 `80dab8a0f1632b1bc8ac9179f5ede706ade7c003`
+- 成果 `8a2682d493948eaa7cc8e756bbcd78c85a61a61b` → 受入 `6732e5180e0fa5f3dfb6c3cf72efb60182ea9fbc`
+
+## 変更前の実装と監査
+
 実装の Orca Run は `run_6e7030615e3e`。仕様は `23918149557b229ae0aa2b879bd8af96aab9e591` の [担当別指示](../research/server-logging/spec/work.md)、実装判断は [受け渡し](../research/server-logging/spec/integration.md)、判定根拠は [試験記録](logging-verification.md) にまとめた。各担当はローカルの独立した子作業場所で作業した。モデルと推論強度は全件で指定値・実効値ともプロジェクト既定（agent は codex、model と effort は null）。起動記録に具体的なモデル名はない。
 
 親が K00 の型・公開 API・依存とロックファイルを先に確定し、K15 の実サーバー結合、回帰修正、共有許可表の検査、配備試験、資料とグラフの更新を担当した。子の成果と受入版はそれぞれレビュー対象のコミットと、親の履歴に取り込んだコミットを表す。受入後に見つけた修正や追加試験は [検証記録](logging-verification.md) を参照。

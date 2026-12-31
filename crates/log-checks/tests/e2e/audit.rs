@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_log_reader::{Field, Match, Term};
 use sousarc_logging::audit::{
   Approval, AuditHandle, Authorizer, Change, Commit, Identity,
   Lookup, LookupResult, Purpose, Subject, VerifiedUser,
@@ -216,12 +217,13 @@ async fn audit_cycle(backend: Driver) {
     .filter(|row| row.actor_hash.is_some())
     .collect();
   assert_eq!(actor_rows.len(), 2);
+  assert!(actor_rows.contains(&&first));
   assert!(actor_rows[0].actor_hash != actor_rows[1].actor_hash);
   assert!(
     actor_rows.iter().any(|row| row.key_id == Some(next)
       && row.log_event_id == session.id())
   );
-  for row in actor_rows {
+  for row in &actor_rows {
     let key = paths
       .data
       .join("log-keys")
@@ -262,19 +264,49 @@ async fn audit_cycle(backend: Driver) {
       .count(),
     2
   );
-  let mut viewer =
-    reader(root.path(), &[AUTH], Query::default());
+  let mut viewer = reader(root.path(), Query::default());
   let progress = viewer.scan().unwrap();
   assert_eq!(progress.issue_count, 0);
   let page = viewer.page(0, 100).unwrap();
-  for event in [create, session] {
+  for &original in &actor_rows {
     let row = &page
       .rows
       .iter()
-      .find(|e| e.record.log_event_id == event.id())
+      .find(|e| e.record.log_event_id == original.log_event_id)
       .unwrap()
       .record;
     assert!(row.actor_hash.is_none() && row.key_id.is_none());
+    assert_eq!(*row, original.clone().without_actor());
+  }
+  for original in actor_rows {
+    let search = |field, text: &str| Query {
+      events: vec![original.event],
+      term: Some(Term {
+        field,
+        mode: Match::Exact,
+        text: text.into(),
+      }),
+      ..Query::default()
+    };
+    let operation = original.operation.unwrap();
+    let result = viewer
+      .search(search(
+        Some(Field::Operation),
+        operation.as_str(),
+      ))
+      .unwrap();
+    assert_eq!(result.matches, 1);
+    assert_eq!(
+      viewer.page(0, 1).unwrap().rows[0].record.log_event_id,
+      original.log_event_id
+    );
+    for hidden in [
+      original.actor_hash.unwrap().as_str(),
+      original.key_id.unwrap().as_str(),
+    ] {
+      let result = viewer.search(search(None, hidden)).unwrap();
+      assert!(result.no_matches());
+    }
   }
 }
 

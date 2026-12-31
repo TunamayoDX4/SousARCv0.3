@@ -8,6 +8,8 @@ use nix::{
   unistd::{self, UnlinkatFlags},
 };
 use serde::{Deserialize, Serialize};
+#[cfg(target_os = "linux")]
+use sousarc_log_access::Policy;
 use std::{
   fs::File,
   io::Read,
@@ -36,8 +38,15 @@ pub(crate) struct Identity {
 pub(crate) struct Entry {
   pub id: Identity,
   pub len: u64,
-  #[cfg(all(target_os = "linux", feature = "log-view"))]
-  pub changed: (i64, i64),
+}
+
+impl Entry {
+  fn verify(&self, id: Identity, len: u64) -> Result<()> {
+    if self.id != id || self.len != len {
+      return Err(Failure::Io);
+    }
+    Ok(())
+  }
 }
 
 fn check(stat: FileStat, dir: bool) -> Result<Entry> {
@@ -53,6 +62,10 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
   {
     return Err(Failure::Io);
   }
+  entry(stat)
+}
+
+fn entry(stat: FileStat) -> Result<Entry> {
   Ok(Entry {
     id: Identity {
       #[cfg(target_os = "linux")]
@@ -62,14 +75,14 @@ fn check(stat: FileStat, dir: bool) -> Result<Entry> {
       inode: stat.st_ino,
     },
     len: stat.st_size.try_into().map_err(|_| Failure::Io)?,
-    #[cfg(all(target_os = "linux", feature = "log-view"))]
-    changed: (stat.st_ctime, stat.st_ctime_nsec),
   })
 }
 
 pub(crate) struct Directory {
   pub(in crate::writer) file: File,
   locked: bool,
+  #[cfg(target_os = "linux")]
+  log: Option<(crate::Service, Policy)>,
 }
 
 impl Drop for Directory {
@@ -87,10 +100,32 @@ impl Directory {
     Self {
       file,
       locked: false,
+      #[cfg(target_os = "linux")]
+      log: None,
     }
   }
 
   pub fn open(path: &Path) -> Result<Self> {
+    let dir = Self::open_path(path)?;
+    dir.id()?;
+    Ok(dir)
+  }
+
+  #[cfg(target_os = "linux")]
+  pub(super) fn open_log(
+    path: &Path,
+    service: crate::Service,
+  ) -> Result<Self> {
+    let mut dir = Self::open_path(path)?;
+    let policy = Policy::from_dir(&dir.file)?;
+    if policy.uid() != unistd::geteuid().as_raw() {
+      return Err(Failure::Io);
+    }
+    dir.log = Some((service, policy));
+    Ok(dir)
+  }
+
+  fn open_path(path: &Path) -> Result<Self> {
     let root = if path.is_absolute() { "/" } else { "." };
     // Administrators may grant search (0711) but no directory listing
     // on ancestors. Keep each hop pinned, including the final open.
@@ -109,22 +144,34 @@ impl Directory {
         _ => return Err(Failure::Io),
       }
     }
-    let dir = Self::new(
+    Ok(Self::new(
       fcntl::openat(&dir, ".", DIRECTORY, Mode::empty())?
         .into(),
-    );
-    dir.id()?;
-    Ok(dir)
+    ))
   }
 
   pub fn id(&self) -> Result<Identity> {
-    Ok(check(stat::fstat(&self.file)?, true)?.id)
+    let stat = stat::fstat(&self.file)?;
+    #[cfg(target_os = "linux")]
+    if let Some((_, policy)) = self.log {
+      if Policy::from_dir(&self.file)? != policy {
+        return Err(Failure::Io);
+      }
+      return Ok(entry(stat)?.id);
+    }
+    Ok(check(stat, true)?.id)
   }
 
-  fn check_name(name: &str) -> Result<()> {
+  fn check_name(&self, name: &str) -> Result<()> {
     if name.is_empty()
       || name.contains('/')
       || matches!(name, "." | "..")
+    {
+      return Err(Failure::Invalid);
+    }
+    #[cfg(target_os = "linux")]
+    if let Some((service, _)) = self.log
+      && super::storage::recognize(service, name).is_none()
     {
       return Err(Failure::Invalid);
     }
@@ -132,7 +179,7 @@ impl Directory {
   }
 
   pub fn child(&self, name: &str) -> Result<Self> {
-    Self::check_name(name)?;
+    self.check_name(name)?;
     self.id()?;
     match stat::mkdirat(
       &self.file,
@@ -148,7 +195,7 @@ impl Directory {
 
   pub fn existing(&self, name: &str) -> Result<Self> {
     self.id()?;
-    Self::check_name(name)?;
+    self.check_name(name)?;
     let dir = Self::new(
       fcntl::openat(
         &self.file,
@@ -169,7 +216,7 @@ impl Directory {
     &self,
     name: &str,
   ) -> Result<u64> {
-    Self::check_name(name)?;
+    self.check_name(name)?;
     let parent = stat::fstat(&self.file)?;
     check(parent, true)?;
     let before = stat::fstatat(
@@ -276,24 +323,57 @@ impl Directory {
         .to_str()
         .map_err(|_| Failure::Invalid)?;
       if !matches!(name, "." | "..") {
+        #[cfg(target_os = "linux")]
+        if let Some((service, _)) = self.log
+          && super::storage::recognize(service, name).is_none()
+        {
+          // Preserve private backups, but reject foreign log
+          // names and any unexpected group-readable entries.
+          if name.ends_with(".log") {
+            return Err(Failure::Io);
+          }
+          check(self.stat(name)?, false)?;
+          continue;
+        }
         names.push(name.to_owned());
       }
     }
     Ok(names)
   }
 
-  pub fn entry(&self, name: &str) -> Result<Option<Entry>> {
-    self.id()?;
-    Self::check_name(name)?;
-    match stat::fstatat(
+  fn stat(&self, name: &str) -> nix::Result<FileStat> {
+    stat::fstatat(
       &self.file,
       name,
       AtFlags::AT_SYMLINK_NOFOLLOW,
-    ) {
-      Ok(stat) => Ok(Some(check(stat, false)?)),
+    )
+  }
+
+  pub fn entry(&self, name: &str) -> Result<Option<Entry>> {
+    self.id()?;
+    self.check_name(name)?;
+    match self.stat(name) {
+      Ok(stat) => {
+        #[cfg(target_os = "linux")]
+        if let Some((_, policy)) = self.log {
+          if !policy.accepts(&stat) {
+            return Err(Failure::Io);
+          }
+          return Ok(Some(entry(stat)?));
+        }
+        Ok(Some(check(stat, false)?))
+      }
       Err(Errno::ENOENT) => Ok(None),
       Err(_) => Err(Failure::Io),
     }
+  }
+
+  #[cfg(target_os = "linux")]
+  pub(super) fn log_bytes(&self, name: &str) -> Result<u64> {
+    // The maintenance CLI needs ACLs and the size, but no
+    // descriptor capable of reading the server's records.
+    let (_, entry) = self.open_checked(name, OFlag::O_PATH)?;
+    Ok(entry.len)
   }
 
   pub fn verify(
@@ -302,11 +382,25 @@ impl Directory {
     id: Identity,
     len: u64,
   ) -> Result<()> {
-    let entry = self.entry(name)?.ok_or(Failure::Io)?;
-    if entry.id != id || entry.len != len {
-      return Err(Failure::Io);
+    #[cfg(target_os = "linux")]
+    if self.log.is_some() {
+      // A closed generation has no cached FD. Check ACLs
+      // before trusting it for rotation or removal.
+      let (_, actual) =
+        self.open_checked(name, OFlag::O_RDONLY)?;
+      return actual.verify(id, len);
     }
-    Ok(())
+    self.verify_name(name, id, len)
+  }
+
+  fn verify_name(
+    &self,
+    name: &str,
+    id: Identity,
+    len: u64,
+  ) -> Result<()> {
+    let entry = self.entry(name)?.ok_or(Failure::Io)?;
+    entry.verify(id, len)
   }
 
   fn open_checked(
@@ -324,35 +418,48 @@ impl Directory {
       FILE | flags,
       PRIVATE,
     )?);
+    #[cfg(target_os = "linux")]
+    let actual = if let Some((_, policy)) = self.log {
+      self.id()?;
+      let stat =
+        if flags.contains(OFlag::O_CREAT | OFlag::O_EXCL) {
+          policy.initialize_file(&file)?
+        } else {
+          policy.check_file(&file)?
+        };
+      entry(stat)?
+    } else {
+      check(stat::fstat(&file)?, false)?
+    };
+    #[cfg(target_os = "macos")]
     let actual = check(stat::fstat(&file)?, false)?;
     if before
       .is_some_and(|e| e.id != actual.id || e.len > actual.len)
     {
       return Err(Failure::Io);
     }
+    self.verify_name(name, actual.id, actual.len)?;
     Ok((file, actual))
   }
 
-  fn file(&self, name: &str, flags: OFlag) -> Result<File> {
-    let (file, actual) = self.open_checked(name, flags)?;
-    self.verify(name, actual.id, actual.len)?;
-    Ok(file)
-  }
-
-  // Only the view publisher reads a captured prefix while the
-  // writer can append. Other callers require exact lengths.
-  #[cfg(all(target_os = "linux", feature = "log-view"))]
-  pub(in crate::writer) fn read_prefix(
+  // An active generation keeps its FD across writes. Check it
+  // again even if the name still resolves to the same inode.
+  #[cfg(target_os = "linux")]
+  pub(super) fn verify_open(
     &self,
     name: &str,
-  ) -> Result<(File, Entry)> {
-    let (file, pinned) =
-      self.open_checked(name, OFlag::O_RDONLY)?;
-    let entry = self.entry(name)?.ok_or(Failure::Io)?;
-    if entry.id != pinned.id || entry.len < pinned.len {
-      return Err(Failure::Rotation);
-    }
-    Ok((file, pinned))
+    file: &File,
+    id: Identity,
+    len: u64,
+  ) -> Result<()> {
+    self.verify_name(name, id, len)?;
+    let (_, policy) = self.log.ok_or(Failure::Io)?;
+    entry(policy.check_file(file)?)?.verify(id, len)
+  }
+
+  fn file(&self, name: &str, flags: OFlag) -> Result<File> {
+    let (file, _) = self.open_checked(name, flags)?;
+    Ok(file)
   }
 
   pub fn create(&self, name: &str) -> Result<File> {
@@ -391,7 +498,7 @@ impl Directory {
 
   pub fn rename(&self, from: &str, to: &str) -> Result<()> {
     self.entry(from)?.ok_or(Failure::Io)?;
-    Self::check_name(to)?;
+    self.check_name(to)?;
     #[cfg(target_os = "linux")]
     fcntl::renameat2(
       &self.file,

@@ -8,6 +8,8 @@ use tempfile::TempDir;
 
 mod interruption;
 mod rolling;
+#[cfg(target_os = "linux")]
+mod shared;
 
 #[test]
 fn only_large_audit_snapshots_receive_a_larger_bounded_lease() {

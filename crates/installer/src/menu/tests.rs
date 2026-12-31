@@ -358,12 +358,18 @@ fn compilation_multiselect_profiles_and_history() {
     Resource::Authority,
     Resource::Content,
     Resource::Wasm,
+    #[cfg(target_os = "linux")]
+    Resource::Logs,
   ];
   assert_eq!(m.choices.resources(), defaults);
   navigate(
     &mut m,
-    &[Char(' '), Down, Char(' '), Down, Char(' '), Enter],
+    &[Char(' '), Down, Char(' '), Down, Char(' ')],
   );
+  if cfg!(target_os = "linux") {
+    navigate(&mut m, &[End, Char(' '), Up, Up]);
+  }
+  navigate(&mut m, &[Enter]);
   assert!(m.error.is_some());
   navigate(&mut m, &[Down, Char(' '), Enter, Down, Enter]);
   assert!(submit(&mut m, "出力 先\n").is_none());
@@ -621,8 +627,10 @@ fn reordered_build_preserves_checks_and_profile() -> Result<()>
   assert!(screen(&m)?.contains("›[x]Authority"));
   navigate(&mut m, &[Char(' '), Home]);
   if cfg!(target_os = "linux") {
-    assert!(screen(&m)?.contains("›[]ログ閲覧ツール（Linux）"));
-    navigate(&mut m, &[Down]);
+    assert!(
+      screen(&m)?.contains("›[x]ログ閲覧ツール（Linux）")
+    );
+    navigate(&mut m, &[Char(' '), Down]);
   }
   assert!(
     screen(&m)?.contains("›[]Rustテスト・補助プログラム")

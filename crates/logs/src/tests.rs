@@ -1,10 +1,15 @@
-use crate::{app::App, cli::Options};
+use crate::{
+  app::{App, Page},
+  cli::Options,
+};
 use crossterm::event::{
   Event, KeyCode, KeyEvent, KeyModifiers,
 };
 use ratatui::{Terminal, backend::TestBackend, style::Color};
-use sousarc_log_reader::Permission;
-use sousarc_log_schema::{Code, Level, Outcome, Record};
+use sousarc_log_reader::{Deployment, MAX_EVENTS, Scope, Stop};
+use sousarc_log_schema::{
+  Code, Level, Outcome, Record, Service,
+};
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
@@ -18,36 +23,9 @@ const EXAMPLES: &str = include_str!(
 
 fn fixture() -> (tempfile::TempDir, App) {
   let root = tempfile::tempdir().unwrap();
-  fs::set_permissions(
-    root.path(),
-    fs::Permissions::from_mode(0o750),
-  )
-  .unwrap();
-  let grant = root.path().join("grant.json");
-  let policy = serde_json::json!({
-    "version":1, "revision":1, "audit":false,
-    "expires":"2099-03-01T00:00:00.000Z",
-    "start":"2026-01-01T00:00:00.000Z", "end":"2099-02-01T00:00:00.000Z",
-    "inputs":[{"service":"content","files":["application.log","conn_authority.log","error.log"]}],
-    "fields":"all"
-  });
-  fs::write(&grant, policy.to_string()).unwrap();
-  fs::set_permissions(grant, fs::Permissions::from_mode(0o440))
-    .unwrap();
   let dir = root.path().join("var/log/sousarc/content");
   fs::create_dir_all(&dir).unwrap();
-  for name in [
-    "var",
-    "var/log",
-    "var/log/sousarc",
-    "var/log/sousarc/content",
-  ] {
-    fs::set_permissions(
-      root.path().join(name),
-      fs::Permissions::from_mode(0o750),
-    )
-    .unwrap();
-  }
+  chmod(&dir, 0o700);
   let mut rows =
     EXAMPLES.lines().filter(|line| line.starts_with('{'));
   let conn = rows.next().unwrap();
@@ -81,22 +59,28 @@ fn fixture() -> (tempfile::TempDir, App) {
   fs::write(&errors, format!("{conn_error}\n{app_error}\n"))
     .unwrap();
   for path in [application, connection, errors] {
-    fs::set_permissions(
-      path,
-      fs::Permissions::from_mode(0o440),
-    )
-    .unwrap();
+    chmod(path, 0o600);
   }
+  let app = open(&root, None);
+  (root, app)
+}
+
+fn chmod(path: impl AsRef<std::path::Path>, mode: u32) {
+  fs::set_permissions(path, fs::Permissions::from_mode(mode))
+    .unwrap();
+}
+
+fn open(root: &tempfile::TempDir, file: Option<&str>) -> App {
   let args = Options {
     root: root.path().to_owned(),
     role: None,
-    file: None,
+    file: file.map(str::to_owned),
     no_color: false,
   };
-  let permit = Permission::open(root.path()).unwrap();
-  let mut app = App::new(permit, &args, true).ok().unwrap();
+  let deployment = Deployment::open(root.path()).unwrap();
+  let mut app = App::new(deployment, &args, true).ok().unwrap();
   settle(&mut app);
-  (root, app)
+  app
 }
 
 fn settle(app: &mut App) {
@@ -272,6 +256,7 @@ fn search_in_one_or_many_files_by_any_value_or_by_field() {
         (1, "aaaaaaaa"),
         (2, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"),
         (3, "^a{32}$"),
+        (4, "a{32}"),
       ] {
         let (_root, mut app) = fixture();
         key(&mut app, KeyCode::Char('/'));
@@ -287,7 +272,7 @@ fn search_in_one_or_many_files_by_any_value_or_by_field() {
           key(&mut app, KeyCode::Right);
         }
         if single {
-          for _ in 0..4 {
+          for _ in 0..5 {
             key(&mut app, KeyCode::Down);
           }
           key(&mut app, KeyCode::Char(' '));
@@ -322,8 +307,161 @@ fn period_is_half_open_and_only_accepted_as_a_pair() {
     .unwrap();
   key(&mut app, KeyCode::Enter);
   assert_eq!(app.rows.len(), 1);
+  assert_eq!(app.form.query().unwrap().scope, Scope::All);
+  assert!(app.form.summary().contains("全世代"));
   assert_eq!(
     app.rows[0].code,
     Some(Code::TlsServerNameMismatch)
   );
+}
+
+#[test]
+fn recent_tail_scope_period_and_resume_use_real_byte_ranges() {
+  let root = tempfile::tempdir().unwrap();
+  let dir = root.path().join("var/log/sousarc/content");
+  fs::create_dir_all(&dir).unwrap();
+  chmod(&dir, 0o700);
+  let archive = dir.join("application.20261230.000001.log");
+  let active = dir.join("application.log");
+  let example = EXAMPLES
+    .lines()
+    .find(|line| {
+      line.starts_with('{') && line.contains("HTTP_5XX")
+    })
+    .unwrap();
+  let mut row =
+    Record::from_line(format!("{example}\n").as_bytes())
+      .unwrap();
+  let old = row.log_event_id;
+  let data = row.to_line().unwrap();
+  fs::write(&archive, &data).unwrap();
+  chmod(&archive, 0o600);
+  let mut bytes = b"bad\n".to_vec();
+  for n in 1..=MAX_EVENTS {
+    row.log_event_id = format!("{n:032x}").parse().unwrap();
+    row.timestamp = sousarc_log_schema::Timestamp::from_millis(
+      row.timestamp.millis() + 1,
+    )
+    .unwrap();
+    bytes.extend(row.to_line().unwrap());
+  }
+  fs::write(&active, bytes).unwrap();
+  chmod(&active, 0o600);
+  let mut app = open(&root, Some("application.log"));
+  assert_eq!(app.form.query().unwrap().scope, Scope::Recent);
+  assert_eq!(app.selected().unwrap().id, row.log_event_id);
+  assert_eq!(app.progress.as_ref().unwrap().stop, Stop::Events);
+  assert_eq!(app.rows.len(), MAX_EVENTS);
+  let mut follow = open(&root, Some("application.log"));
+  key(&mut follow, KeyCode::Char('f'));
+  assert_eq!(
+    follow.progress.as_ref().unwrap().stop,
+    Stop::Waiting
+  );
+  let waiting = screen(&draw(&mut follow, 132, 16));
+  assert!(waiting.contains("追従 待機 未走査あり"));
+  assert_eq!(follow.selected().unwrap().id, row.log_event_id);
+  key(&mut follow, KeyCode::Char('i'));
+  assert!(
+    screen(&draw(&mut follow, 132, 16)).contains("未走査 0..4")
+  );
+  drop(follow);
+  key(&mut app, KeyCode::Char('i'));
+  let coverage = screen(&draw(&mut app, 132, 16));
+  assert!(coverage.contains("未走査 0..4"));
+  assert!(coverage.contains("application.log バイト"));
+  assert!(coverage.contains(
+    "未走査 2 content application.20261230.000001.log"
+  ));
+  assert!(!coverage.contains("行None"));
+  key(&mut app, KeyCode::Esc);
+  key(&mut app, KeyCode::Char('n'));
+  assert_eq!(app.rows.len(), 1);
+  assert_eq!(app.selected().unwrap().id, old);
+  assert_eq!(app.progress.as_ref().unwrap().issue_count, 1);
+  key(&mut app, KeyCode::Char('/'));
+  for _ in 0..5 {
+    key(&mut app, KeyCode::Tab);
+  }
+  key(&mut app, KeyCode::Right);
+  assert!(
+    screen(&draw(&mut app, 88, 18)).contains("走査範囲 全世代")
+  );
+  key(&mut app, KeyCode::Enter);
+  assert_eq!(app.form.query().unwrap().scope, Scope::All);
+  assert!(app.rows.iter().any(|r| r.id == old));
+  assert!(
+    app
+      .progress
+      .as_ref()
+      .unwrap()
+      .files
+      .iter()
+      .all(|f| f.skipped.is_none())
+  );
+  key(&mut app, KeyCode::Char('/'));
+  key(&mut app, KeyCode::Left);
+  key(&mut app, KeyCode::Up);
+  app
+    .input(Event::Paste("2026-12-30T10:00:00.015Z".into()))
+    .ok()
+    .unwrap();
+  key(&mut app, KeyCode::Up);
+  app
+    .input(Event::Paste("2026-12-30T10:00:00.014Z".into()))
+    .ok()
+    .unwrap();
+  key(&mut app, KeyCode::Enter);
+  assert_eq!(app.form.query().unwrap().scope, Scope::All);
+  assert_eq!(app.rows.len(), 1);
+  assert_eq!(app.selected().unwrap().id, old);
+  assert!(
+    !screen(&draw(&mut app, 88, 18))
+      .contains("2026-12-30T10:00:00.015Z")
+  );
+}
+
+#[test]
+fn revoked_results_and_in_flight_navigation_are_discarded() {
+  for paused in [false, true] {
+    let (root, mut app) = fixture();
+    if paused {
+      key(&mut app, KeyCode::Char('f'));
+      key(&mut app, KeyCode::Char('f'));
+    }
+    key(&mut app, KeyCode::Enter);
+    key(&mut app, KeyCode::Enter);
+    assert_eq!(app.page, Page::Detail);
+    assert!(app.detail.is_some());
+    app
+      .input(Event::Key(KeyEvent::new(
+        KeyCode::Char('t'),
+        KeyModifiers::NONE,
+      )))
+      .ok()
+      .unwrap();
+    let dir = root.path().join("var/log/sousarc/content");
+    chmod(dir.join("application.log"), 0o644);
+    chmod(dir.join("error.log"), 0o644);
+    app.notice = "旧通知";
+    assert!(app.check().ok().unwrap());
+    assert!(app.rows.is_empty() && app.detail.is_none());
+    assert!(app.notice.is_empty());
+    assert_eq!(app.page, Page::List);
+    settle(&mut app);
+    assert_eq!(app.paused, paused);
+    assert_eq!(app.rows.len(), 1);
+    assert!(app.trace.is_empty() && app.detail.is_none());
+    key(&mut app, KeyCode::Esc);
+    assert_eq!(app.page, Page::List);
+    key(&mut app, KeyCode::Char('i'));
+    let text = screen(&draw(&mut app, 100, 20));
+    assert!(text.contains("未配備 authority"));
+    assert!(
+      text.contains("読取不能 2 content application.log")
+    );
+    assert!(text.contains("未作成 2 content db.log"));
+    assert!(!text.contains("HTTP_5XX"));
+    assert_eq!(app.rows[0].service, Service::Content);
+  }
 }

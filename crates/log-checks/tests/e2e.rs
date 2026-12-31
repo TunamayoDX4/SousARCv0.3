@@ -5,11 +5,12 @@ use sousarc_log_checks::{
   Canaries, Capture, JsonEvent, Secrets,
 };
 use sousarc_log_reader::{
-  Grant, LogFile, Mode, Query, Reader, Source,
+  Deployment, LogFile, Mode, Query, Reader,
 };
 use sousarc_logging::{writer::Writer, *};
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
+  collections::BTreeMap,
   fs,
   os::unix::fs::{DirBuilderExt, MetadataExt},
   path::{Path, PathBuf},
@@ -107,36 +108,9 @@ impl Paths {
   }
 }
 
-fn reader(
-  root: &Path,
-  services: &[Service],
-  query: Query,
-) -> Reader {
-  let sources = services
-    .iter()
-    .enumerate()
-    .map(|(i, &service)| {
-      Source::new(
-        i as u32 + 1,
-        root,
-        service,
-        nix::unistd::geteuid().as_raw(),
-      )
-      .with_files(LogFile::all(service))
-    })
-    .collect();
-  let end = Timestamp::from_millis(
-    Timestamp::now().unwrap().millis() + 60_000,
-  )
-  .unwrap();
-  let grant = Grant::audit(
-    1,
-    end,
-    Timestamp::from_millis(0).unwrap()..end,
-    sources,
-  );
+fn reader(root: &Path, query: Query) -> Reader {
   Reader::open(
-    move || Some(grant.clone()),
+    Deployment::open(root).unwrap(),
     query,
     Mode::Snapshot,
   )
@@ -149,6 +123,7 @@ async fn both_roles_preserve_error_identity_and_cross_file_references()
   let root = tempfile::tempdir().unwrap();
   let canaries = Canaries::new(41);
   let mut chains = Vec::new();
+  let mut originals = BTreeMap::new();
   for &service in Service::ALL {
     let paths = Paths::new(root.path(), service);
     let writer = paths.writer();
@@ -190,6 +165,13 @@ async fn both_roles_preserve_error_identity_and_cross_file_references()
     let summaries =
       if service == Service::Authority { 5 } else { 3 };
     assert_eq!(rows.len(), 25 + summaries);
+    for row in rows {
+      if row.projection == Projection::Full {
+        assert!(
+          originals.insert(row.log_event_id, row).is_none()
+        );
+      }
+    }
     for file in LogFile::all(service) {
       let errors =
         if file == LogFile::Error { summaries } else { 1 };
@@ -206,20 +188,41 @@ async fn both_roles_preserve_error_identity_and_cross_file_references()
         .unwrap();
     }
   }
-  let mut all =
-    reader(root.path(), Service::ALL, Query::default());
+  let mut all = reader(root.path(), Query::default());
+  assert_eq!(all.targets().unwrap().len(), 12);
   let progress = all.scan().unwrap();
   assert_eq!(
     (progress.lines, progress.matches, progress.issue_count),
     (58, 50, 0)
   );
+  for entry in all.page(0, 50).unwrap().rows {
+    let original =
+      originals.remove(&entry.record.log_event_id).unwrap();
+    assert_eq!(entry.record, original);
+    assert!(!entry.incomplete);
+    let mut files = vec![original.file_name()];
+    if let Some(summary) = original.summary() {
+      files.push(summary.file_name());
+    }
+    let mut actual: Vec<_> = entry
+      .locations
+      .iter()
+      .map(|position| {
+        assert_eq!(position.target.service, original.service);
+        position.target.file.name()
+      })
+      .collect();
+    files.sort_unstable();
+    actual.sort_unstable();
+    assert_eq!(actual, files);
+  }
+  assert!(originals.is_empty());
   for chain in chains {
     let walk = all.walk(chain[0]).unwrap();
     assert!(!walk.truncated && walk.events == chain);
   }
   let mut errors = reader(
     root.path(),
-    Service::ALL,
     Query {
       levels: vec![Level::Error],
       ..Query::default()
@@ -242,3 +245,6 @@ async fn both_roles_preserve_error_identity_and_cross_file_references()
 
 #[path = "e2e/audit.rs"]
 mod audit_e2e;
+
+#[path = "e2e/generations.rs"]
+mod generations;

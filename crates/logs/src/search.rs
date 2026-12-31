@@ -1,7 +1,8 @@
 use crate::cli::Options;
 use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use sousarc_log_reader::{
-  Field, Grant, LogFile, Match, Query, Term,
+  Deployment, Field, FileState, LogFile, Match, Query, Scope,
+  Term,
 };
 use sousarc_log_schema::{
   Code, Event, Level, Outcome, Service, Timestamp,
@@ -97,6 +98,8 @@ impl Group {
 #[derive(Clone)]
 pub struct Form {
   groups: [Group; 6],
+  undeployed: Option<Service>,
+  scope: Scope,
   field: usize,
   mode: usize,
   term: Input,
@@ -106,14 +109,14 @@ pub struct Form {
 }
 
 impl Form {
-  pub fn new(grant: &Grant, args: &Options) -> Self {
+  pub fn new(deployment: &Deployment, args: &Options) -> Self {
     let mut roles = Group::new(
       "役割",
-      grant.targets().map(|t| Choice::Role(t.service)),
+      deployment.targets().map(|t| Choice::Role(t.service)),
     );
     let mut files = Group::new(
       "ファイル",
-      grant.targets().map(|t| Choice::File(t.file)),
+      deployment.targets().map(|t| Choice::File(t.file)),
     );
     if let Some(role) = args.role {
       roles.selected.insert(Choice::Role(role));
@@ -122,6 +125,10 @@ impl Form {
       files.selected.insert(Choice::File(file));
     }
     Self {
+      undeployed: Service::ALL.iter().copied().find(|&role| {
+        deployment.role_state(role) == FileState::NotDeployed
+      }),
+      scope: Scope::Recent,
       groups: [
         roles,
         files,
@@ -155,22 +162,46 @@ impl Form {
     self.field.checked_sub(1).map(|i| Field::ALL[i])
   }
 
+  pub fn undeployed(&self) -> Option<Service> {
+    self
+      .undeployed
+      .filter(|_| self.groups[0].selected.is_empty())
+  }
+
+  fn has_period(&self) -> bool {
+    !self.start.value().is_empty()
+      || !self.end.value().is_empty()
+  }
+
+  fn scope_name(&self) -> &'static str {
+    if self.has_period() {
+      "全世代（期間指定）"
+    } else {
+      match self.scope {
+        Scope::Recent => "直近",
+        Scope::All => "全世代",
+      }
+    }
+  }
+
   pub fn query(&self) -> Option<Query> {
-    let mut query = Query::default();
+    let mut query = Query {
+      scope: self.scope,
+      ..Query::default()
+    };
     for &value in
       self.groups.iter().flat_map(|group| &group.selected)
     {
       value.add(&mut query);
     }
-    if !self.start.value().is_empty()
-      || !self.end.value().is_empty()
-    {
+    if self.has_period() {
       let start: Timestamp = self.start.value().parse().ok()?;
       let end: Timestamp = self.end.value().parse().ok()?;
       if start >= end {
         return None;
       }
       query.period = Some(start..end);
+      query.scope = Scope::All;
     }
     if !self.term.value().is_empty() {
       query.term = Some(Term {
@@ -197,15 +228,10 @@ impl Form {
         self.term.value().chars().count()
       )
     };
-    let period = if self.start.value().is_empty() {
-      "許可期間"
-    } else {
-      "期間指定"
-    };
     let mut summary = format!(
       "{} {} {}",
+      self.scope_name(),
       text,
-      period,
       self.groups[0].summary()
     );
     for group in &self.groups[1..] {
@@ -233,6 +259,7 @@ impl Form {
         "終了 UTC {}",
         masked(&self.end, self.focus == 4)
       ),
+      format!("走査範囲 {}", self.scope_name()),
     ];
     for group in &self.groups {
       let candidate = group.choices[group.cursor];
@@ -277,7 +304,7 @@ impl Form {
   }
 
   pub fn key(&mut self, key: KeyEvent) -> bool {
-    let count = 5 + self.groups.len();
+    let count = 6 + self.groups.len();
     match key.code {
       KeyCode::Up | KeyCode::BackTab => {
         self.focus = (self.focus + count - 1) % count
@@ -310,8 +337,19 @@ impl Form {
           cycle(&mut self.field, Field::ALL.len() + 1, key.code)
         }
         2 => cycle(&mut self.mode, MODES.len(), key.code),
+        5 => match key.code {
+          KeyCode::Left | KeyCode::Right => {
+            self.scope = match self.scope {
+              Scope::Recent => Scope::All,
+              Scope::All => Scope::Recent,
+            }
+          }
+          KeyCode::Home => self.scope = Scope::Recent,
+          KeyCode::End => self.scope = Scope::All,
+          _ => {}
+        },
         i => {
-          let group = &mut self.groups[i - 5];
+          let group = &mut self.groups[i - 6];
           match key.code {
             KeyCode::Char(' ') => group.toggle(),
             KeyCode::Delete => group.selected.clear(),

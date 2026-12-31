@@ -1,12 +1,14 @@
 use crate::LogFile;
 #[cfg(target_os = "linux")]
-use crate::{Error, Grant, Target};
+use crate::{Deployment, Error, Target};
 #[cfg(target_os = "linux")]
 use regex::{Regex, RegexBuilder};
+#[cfg(target_os = "linux")]
+use sousarc_log_schema::Record;
 use sousarc_log_schema::{
-  Code, Event, Level, Outcome, Record, Service, Timestamp,
+  Code, Event, Level, Outcome, Service, Timestamp,
 };
-use std::{collections::BTreeSet, ops::Range};
+use std::ops::Range;
 
 macro_rules! fields {
   ($($variant:ident => $field:ident),+ $(,)?) => {
@@ -43,17 +45,6 @@ macro_rules! fields {
           $(Self::$variant => stringify!($field)),+
         }
       }
-    }
-
-    pub(crate) fn visible(record: Record, fields: Option<&BTreeSet<Field>>) -> Record {
-      let mut record = record.without_actor();
-      if let Some(fields) = fields {
-        $(if !fields.contains(&Field::$variant) { record.$field = None; })+
-        if !fields.contains(&Field::RefRelation) || !fields.contains(&Field::RefEventId) {
-          record.refs = None;
-        }
-      }
-      record
     }
   };
 }
@@ -92,10 +83,19 @@ pub struct Term {
   pub text: String,
 }
 
-/// 空の選択は許可済みの全対象。同じ欄は OR、異なる欄は AND。
+/// 初期表示は各対象の末尾から遡る。期間指定時は全世代を走査する。
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub enum Scope {
+  #[default]
+  Recent,
+  All,
+}
+
+/// 空の選択は配備済みの全対象。同じ欄は OR、異なる欄は AND。
 /// 入力元・役割・記録先は開く前、期間は照合・集計の前に絞る。
 #[derive(Default)]
 pub struct Query {
+  pub scope: Scope,
   pub sources: Vec<u32>,
   pub services: Vec<Service>,
   pub files: Vec<LogFile>,
@@ -120,21 +120,16 @@ impl Query {
       && selected(&self.files, target.file)
   }
 
-  pub(crate) fn includes(
-    &self,
-    grant: &Grant,
-    record: &Record,
-  ) -> bool {
-    grant.period.contains(&record.timestamp)
-      && self
-        .period
-        .as_ref()
-        .is_none_or(|p| p.contains(&record.timestamp))
+  pub(crate) fn includes(&self, record: &Record) -> bool {
+    self
+      .period
+      .as_ref()
+      .is_none_or(|p| p.contains(&record.timestamp))
   }
 
   pub(crate) fn validate(
     &self,
-    grant: &Grant,
+    deployment: &Deployment,
   ) -> Result<(), Error> {
     if self.period.as_ref().is_some_and(Range::is_empty)
       || self.sources.len() > crate::MAX_FILES
@@ -147,20 +142,15 @@ impl Query {
     {
       return Err(Error::InvalidQuery);
     }
-    if !grant.targets().any(|t| self.selects(t))
-      || self
-        .sources
-        .iter()
-        .any(|id| !grant.targets().any(|t| t.source == *id))
-      || self
-        .services
-        .iter()
-        .any(|s| !grant.targets().any(|t| t.service == *s))
-      || self
-        .files
-        .iter()
-        .any(|f| !grant.targets().any(|t| t.file == *f))
-    {
+    if !deployment.targets().any(|t| self.selects(t)) {
+      if !self.services.is_empty()
+        && self.services.iter().all(|&s| {
+          deployment.role_state(s)
+            == crate::FileState::NotDeployed
+        })
+      {
+        return Err(Error::NotDeployed);
+      }
       return Err(Error::Denied);
     }
     Ok(())
@@ -177,9 +167,12 @@ pub(crate) struct Filter {
 impl Filter {
   pub fn new(
     mut query: Query,
-    grant: &Grant,
+    deployment: &Deployment,
   ) -> Result<Self, Error> {
-    query.validate(grant)?;
+    query.validate(deployment)?;
+    if query.period.is_some() {
+      query.scope = Scope::All;
+    }
     if query.term.as_ref().is_some_and(|t| t.text.is_empty()) {
       query.term = None;
     }

@@ -6,14 +6,14 @@
 | --- | --- |
 | Rust のないサーバーに渡す[インストーラ](installer.md)を作る | `cargo xtask installer all --out ./sousarc.tar.gz` |
 | 同梱バイナリで既存のサービスを更新する | `./sousarc-installer/sousarc-installer update --dest "$HOME/sousarc"` |
-| 配備せずに両サーバーとWeb用のWASMを作る | `cargo xtask build` |
+| 両サーバーとWeb用のWASM、Linux では閲覧ツールもビルドする | `cargo xtask build` |
 | ログ閲覧ツールだけをビルドする（Linux） | `cargo xtask build logs --out ./logs-output` |
 | 手元の開発環境を作る、または再ビルドする | `cargo xtask dev-build` |
-| 権威サーバーだけをビルドする | `cargo xtask dev-build authority --dest .sousarc/review` |
-| コンテンツ提供サーバーとWebだけをビルドする | `cargo xtask dev-build content --dest .sousarc/review` |
+| 開発環境の権威サーバーを更新する | `cargo xtask dev-build authority --dest .sousarc/review` |
+| 開発環境のコンテンツ提供サーバーとWebを更新する | `cargo xtask dev-build content --dest .sousarc/review` |
 | 専用のディレクトリへ配備する | `cargo xtask deploy --release --dest "$HOME/sousarc"` |
 | 配備済みのサービスを更新する | `cargo xtask update --dest "$HOME/sousarc"` |
-| 配備済みのサーバーと閲覧ツールを一緒に更新する（Linux） | `cargo xtask update --with-logs --dest "$HOME/sousarc"` |
+| 閲覧ツールを必須にして更新する（Linux） | `cargo xtask update --with-logs --dest "$HOME/sousarc"` |
 | 配備した版と権限を確認する | `cargo xtask verify --dest "$HOME/sousarc"` |
 | Linuxのシステムに配備する | [準備と管理者による適用](#linuxのシステムに配備する) |
 | 開発用プレビューを再起動まで含めて更新する | `cargo xtask preview deploy` |
@@ -30,7 +30,7 @@ cargo xtask build authority content --debug --out ./compiler-output
 cargo xtask build wasm tests --out ./test-output
 ```
 
-- 対象は `authority`、`content`、`wasm`、`tests` と Linux の `logs` から複数選べる。省略時は両サーバーとWASM、`all` はテストと Linux の閲覧ツールを含む全対象。テストと補助プログラムはコンパイルだけで、実行しない。
+- 対象は `authority`、`content`、`wasm`、`tests` と Linux の `logs` から複数選べる。省略時は両サーバーとWASMに加え、Linux では `bin/sousarc-logs` も作る。対象を指定すると選んだものだけを作る。`all` はテストと補助プログラムも含めてコンパイルする。テストは実行しない。
 - 既定はRelease。Debugは `--debug` で指定する。WASMのうちSSDFは選択したプロファイルでコンパイルし、Linderaはnpmのロックファイルにある配布版を使う。ViteによるWebの生成は Content を含む配布物のビルド時に行う。
 - 出力先の既定は `target/xtask/artifacts/release/` または `target/xtask/artifacts/debug/`。その下の `bin/`、`wasm/{ssdf,lindera}/`、`tests/` に選んだものを出力する。配備先に対応するビルド情報や署名、設定、鍵は生成しない。
 - `--out` には新規・空のディレクトリ、またはこのコマンドの出力先を指定する。再ビルドで `wasm` や `tests` を選ぶと、対応するディレクトリを丸ごと置き換える。出力先はコンパイル専用とし、配備先、設定ファイル、手元のデータは外に置く。置換対象に既存の配備構造やTOML、鍵などを検出すると処理を中止する。その場合は別の空の出力先を選ぶ。
@@ -72,7 +72,7 @@ cargo xtask verify --dest .sousarc/dev
 .sousarc/dev/usr/bin/sousarc-content-server --build-info
 ```
 
-- `authority` は権威サーバーのみ、`content` はコンテンツ提供サーバーとWebをビルドする。`servers` は両サーバーの実行ファイル、`web` はWebだけを更新する。初回に `servers` と `web` を分けた場合は、両方を作ってからコンテンツ提供サーバーを起動する。
+- `authority` は権威サーバー、`content` はコンテンツ提供サーバーとWeb、`servers` は両サーバーをビルドする。Linux ではいずれも閲覧ツールを追加・更新する。`web` はWebだけを更新する。初回に `servers` と `web` を分けた場合は、両方を作ってからコンテンツ提供サーバーを起動する。
 - `--dest` の既定はこの作業ツリーの `.sousarc/dev`。配備先にはDBや画像も入るため、清掃の対象となる `target/` の外を選ぶ。
 
 配備した実行ファイルの `--build-info` は起動前でも使える。出力にはGitコミットと変更の有無、ビルド時刻、環境、対象、プロファイル、論理ルート（通常は `.`、システム用は `/`）と各格納先が含まれる。配備時のJSONは `usr/share/sousarc/info/build-info-<role>.json` にあり、実行ファイル内の情報と一致する。Webには別に `build-info-web.json` がある。
@@ -164,7 +164,7 @@ SOUSARC_ROOT_DIR="$HOME/sousarc" "$HOME/sousarc/usr/bin/sousarc-content-server"
 
 指定の優先順は `--sousarc-root-dir`、`SOUSARC_ROOT_DIR`、`/`。JSON内の `/usr/`、`/var/`、`/etc/` はそのルートの下で解決する。ビルド時の配備先は記録用であり、移設後のパス解決には使わない。起動する実行ファイルも指定ルート内のものを使う。Windowsでは実行ファイルに `.exe` が付く。
 
-Linux で初めてサーバーを配備すると `usr/bin/sousarc-logs` が入る。`cargo xtask verify --with-logs --dest "$root"` で閲覧ツールの4ファイルも検証する。旧配備への追加と片側更新は [ログの移行手順](logging.md#deploy) を参照。受け渡しの開始と閲覧の許可は配備後の独立した操作になる。
+Linux の新規配備と通常の `cargo xtask update --dest "$root"` で `usr/bin/sousarc-logs` が入る。旧版から片側ずつ更新する場合は、最後の未対応サーバーの更新時に自動で追加する。`cargo xtask verify --with-logs --dest "$root"` で閲覧ツールの4ファイルも検証する。閲覧時は `"$root/usr/bin/sousarc-logs" --root "$root"` で配備先の原本を開く。別の UNIX ユーザーに読取権限を与えるには [役割単位の委任](logging.md#delegation) を参照。
 
 ## 起動前に検査する
 
@@ -265,7 +265,7 @@ cargo xtask verify --dest "$root"
 ```
 
 1. 作業前に配備を検証し、設定、鍵、DB、画像原本などのバックアップを確保する。版に応じて [SSDFの移行](run.md#ssdf-v9-への移行) も確認する。
-2. 利用者の書き込みを止め、コンテンツ提供、権威の順で停止する。特にWebとサーバーの版を同時に切り替えたい場合は、更新中にリクエストを受けないようにする。
+2. 利用者の書き込みを止め、コンテンツ提供、権威の順で停止する。特にWebとサーバーの版を同時に切り替えたい場合は、更新中にリクエストを受けないようにする。旧版のログ閲覧用プロセスを使っていた場合は、更新前に [旧公開先の停止と回収](logging.md#retire-view) を行う。
 3. 更新して再検証する。片方だけの場合は `update authority` または `update content` を使う。途中の配置や検証に失敗したときは、退避した成果物を逆順に戻す。
 4. 権威、コンテンツ提供の順で起動し、[配備結果を確認する](#配備結果を確認する)。ブラウザーでタブを読み直す。
 
@@ -290,7 +290,7 @@ cargo xtask verify --dest "$root"
 | `search_dictionary` | 辞書を `usr/share/sousarc/dictionaries` に展開して [版別のディレクトリ名](lindera.md) に変更する |
 | `--bin-out-dir`、`--web-out-dir` | 配備先のルートを `--dest DIR` で指定する |
 
-移行の予行では、隔離したDB、別ポート、開発用証明書を使う。本番の切り替え時は書き込みと両プロセスを停止し、同じ時点のDB、ハンドル、原本を保全する。開いたままのFjallを直接コピーしない。権威がPostgreSQLでもコンテンツ側のFjallは必要。DBの自動変換・自動復元は行わない。元の版に戻す場合は保存形式も確認する。
+移行の予行では、隔離したDB、別ポート、開発用証明書を使う。本番の切り替え時は書き込みと両プロセスを停止し、同じ時点のDB、ハンドル、原本を保全する。開いたままのFjallを直接コピーしない。権威がPostgreSQLでもコンテンツ側のFjallは必要。DBの自動変換・自動復元は行わない。元の版に戻す場合は保存形式も確認する。JSONL 原本と区画管理情報の保全、旧公開物の回収、旧版に戻す前の権限の復元は [ログの移行と切り戻し](logging.md#deploy) に従う。
 
 ## ローカルプレビューをsystemdで管理する
 
