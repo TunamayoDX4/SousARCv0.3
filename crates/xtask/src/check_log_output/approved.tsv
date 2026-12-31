@@ -590,7 +590,6 @@ viewer-tty	crates/logs/src/terminal.rs	Restore	fn drop (& mut self)	execute ! (s
 viewer-tty	crates/logs/src/terminal.rs	Restore	fn enter (output : Stdout) -> Result < Self , Failure >	execute ! (guard . 0 , EnterAlternateScreen , Hide , EnableBracketedPaste , Clear (ClearType :: All))
 viewer-tty	crates/logs/src/terminal.rs	tests	fn test_output () -> Stdout	expect (clippy :: disallowed_methods , reason = "Child process PTY for testing Restore")
 viewer-tty	crates/logs/src/terminal.rs	tests	fn test_output () -> Stdout	std :: io :: stdout ()
-fixture-io	crates/logs/tests/pty.rs		fn expired_detail_is_removed_in_static_and_paused_views ()	fs :: write (path , bytes)
 converter-stdin	crates/ssdf-migrate/src/converter.rs		async fn convert (value : & Value , path : & Path , max_bytes : usize ,) -> Result < Document , Failure >	stdin . write_all (& input . bytes)
 migration-diagnostic	crates/ssdf-migrate/src/output.rs		fn diagnostic (row : LogWrapperMigration)	expect (clippy :: disallowed_methods , reason = "Fixed migration diagnostic")
 migration-diagnostic	crates/ssdf-migrate/src/output.rs		fn diagnostic (row : LogWrapperMigration)	io :: stderr ()

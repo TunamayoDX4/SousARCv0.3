@@ -72,7 +72,6 @@ pub const MAX_SEGMENTS: usize = 16_384;
 pub enum Error {
   NotDeployed,
   Denied,
-  Revoked,
   InvalidQuery,
   Cancelled,
   Limit,
@@ -85,8 +84,7 @@ impl fmt::Display for Error {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str(match self {
       Self::NotDeployed => "配備先または役割が未配備",
-      Self::Denied => "閲覧許可なし",
-      Self::Revoked => "許可の変更・失効または確認不能",
+      Self::Denied => "ログの読取権限なし",
       Self::InvalidQuery => "検索条件が不正または上限超過",
       Self::Cancelled => "読取を中断",
       Self::Limit => "上限に到達",

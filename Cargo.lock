@@ -4266,7 +4266,6 @@ dependencies = [
  "crossterm",
  "nix",
  "ratatui",
- "serde_json",
  "signal-hook",
  "sousarc-log-reader",
  "sousarc-log-schema",
