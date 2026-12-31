@@ -131,6 +131,19 @@ cp -R /opt/all /tmp/changed
 printf 'invalid' >> /tmp/changed/usr/share/sousarc/info/build-info-authority.json
 check_denied "$xtask" update --dest / --from /tmp/changed
 "$xtask" verify --dest /
+# Delegate Content only. The service does not belong to the reader
+# group, and the reader must not gain access to the service account.
+logs=/var/log/sousarc
+if [[ -x /opt/all/usr/bin/sousarc-logs ]]; then
+  useradd -U -r sousarc-observer
+  observer=(runuser -u sousarc-observer --)
+  check_denied "${observer[@]}" test -x "$logs/content"
+  chgrp sousarc-observer "$logs/content"
+  chmod 2770 "$logs/content"
+  check_denied "$xtask" verify --dest /
+  chmod 2750 "$logs/content"
+  "$xtask" verify --dest /
+fi
 apply update all
 viewer_inodes >viewer.after
 if [[ -e /opt/all/usr/bin/sousarc-logs ]]; then
@@ -158,7 +171,7 @@ test -f /var/lib/sousarc/authority/images/marker
 sha256sum --check --quiet original
 runuser -u sousarc-authority -- /usr/bin/sousarc-authority-server serve >auth.log 2>&1 &
 a=$!
-runuser -u sousarc-content -- /usr/bin/sousarc-content-server >content.log 2>&1 &
+runuser -u sousarc-content -- bash -c 'umask 077; exec /usr/bin/sousarc-content-server' >content.log 2>&1 &
 c=$!
 trap 'kill "$a" "$c" 2>/dev/null || true; wait || true' EXIT
 request() {
@@ -178,5 +191,34 @@ for role in authority content; do
   test -z "$(find "$db" -type f ! -perm 0600 -print -quit)"
   test -z "$(find "$db" -type d ! -perm 0700 -print -quit)"
 done
+if [[ -x $viewer ]]; then
+  test "$(stat -c '%a %U:%G' "$logs/content")" = '2750 sousarc-content:sousarc-observer'
+  test "$(stat -c '%a %U:%G' "$logs/authority")" = '700 sousarc-authority:sousarc-authority'
+  check_denied "${observer[@]}" test -x "$logs/authority"
+  check_denied "${observer[@]}" test -w "$logs/content"
+  check_denied "${observer[@]}" test -x /var/lib/sousarc/content
+  check_denied "${observer[@]}" test -r /etc/sousarc/content/content-server.toml
+  check_denied "${observer[@]}" test -r "$key"
+  for name in application db conn_authority error user_important_ops user_security_ops; do
+    file="$logs/content/$name.log"
+    test "$(stat -c '%a %U:%G' "$file")" = '640 sousarc-content:sousarc-observer'
+    "${observer[@]}" test -r "$file"
+    check_denied "${observer[@]}" test -w "$file"
+    check_denied runuser -u nobody -- test -r "$file"
+  done
+  "$xtask" verify --dest / --with-logs
+  # Open the real root with just one readable role. Capture the PTY
+  # inside the disposable container and never print the log rows.
+  : >screen
+  close_after_paint() {
+    for _ in {1..100}; do
+      if grep -q 'service[.]start' screen; then printf q; return 0; fi
+      sleep .05
+    done
+    return 1
+  }
+  close_after_paint | timeout 12s "${observer[@]}" env TERM=xterm-256color \
+    script -qefc 'stty rows 60 cols 180; exec /usr/bin/sousarc-logs --root /' /dev/null >screen
+fi
 CONTAINER
-echo 'System deployment, permissions, signed update, default / startup and mTLS verified.'
+echo 'System deployment, log isolation, signed update, default / startup and mTLS verified.'
