@@ -500,11 +500,12 @@ impl Reader {
     {
       return self.scan();
     }
+    // In follow mode an interval full of conflicted IDs has no visible
+    // event to evict. Resume in a fresh interval and keep the deferred row.
     if matches!(
       self.state.stop,
       Some(Stop::Events | Stop::Memory)
-    ) && self.mode == Mode::Snapshot
-    {
+    ) {
       let old = &self.state.window;
       self.state.window = Window {
         evicted: old.evicted + old.entries().count() as u64,

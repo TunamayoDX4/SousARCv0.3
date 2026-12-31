@@ -1084,6 +1084,37 @@ fn late_older_row_cannot_displace_a_newer_selection() {
 }
 
 #[test]
+fn follow_can_resume_when_conflicting_ids_fill_the_window() {
+  let tree = Tree::new();
+  let mut reader = tree
+    .open(Mode::Follow)
+    .with_limits(Limits {
+      events: 1,
+      ..Limits::default()
+    })
+    .unwrap();
+  reader.scan().unwrap();
+  let mut collision = event(2);
+  collision.log_event_id = id(1);
+  for row in [event(1), collision, event(3)] {
+    tree.write(&row);
+  }
+  let full = reader.poll().unwrap();
+  assert_eq!((full.stop, full.matches), (Stop::Events, 0));
+  assert_eq!(full.issues[0].reason, IssueKind::Collision);
+  let next = reader.resume().unwrap();
+  assert_eq!(
+    (next.stop, next.lines, next.matches, next.issue_count),
+    (Stop::Waiting, 3, 1, 1)
+  );
+  assert_eq!(
+    reader.page(0, 1).unwrap().rows[0].record.log_event_id,
+    id(3)
+  );
+  assert_eq!(reader.poll().unwrap(), next);
+}
+
+#[test]
 fn follow_window_preserves_selection_and_duplicate_locations() {
   let tree = Tree::new();
   tree.write(&event(2));

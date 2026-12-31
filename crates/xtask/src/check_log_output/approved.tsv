@@ -420,6 +420,7 @@ fixture-io	crates/log-reader/tests/reader.rs		fn follow_handles_partial_lines_ro
 fixture-io	crates/log-reader/tests/reader.rs		fn follow_handles_partial_lines_rotations_and_replacement ()	tree . write (& event (2))
 fixture-io	crates/log-reader/tests/reader.rs		fn follow_handles_partial_lines_rotations_and_replacement ()	tree . write (& event (3))
 fixture-io	crates/log-reader/tests/reader.rs		fn follow_handles_partial_lines_rotations_and_replacement ()	tree . write (& event (4))
+fixture-io	crates/log-reader/tests/reader.rs		fn follow_can_resume_when_conflicting_ids_fill_the_window ()	tree . write (& row)
 fixture-io	crates/log-reader/tests/reader.rs		fn follow_window_preserves_selection_and_duplicate_locations ()	tree . write (& event (2))
 fixture-io	crates/log-reader/tests/reader.rs		fn generation_order_and_gaps_use_only_exact_names ()	fs :: write (tree . dir (Service :: Content) . join (filename) , b"SECRET" ,)
 fixture-io	crates/log-reader/tests/reader.rs		fn generation_order_and_gaps_use_only_exact_names ()	tree . write (& event (1))
