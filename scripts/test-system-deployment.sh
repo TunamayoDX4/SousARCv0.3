@@ -219,6 +219,35 @@ if [[ -x $viewer ]]; then
   }
   close_after_paint | timeout 12s "${observer[@]}" env TERM=xterm-256color \
     script -qefc 'stty rows 60 cols 180; exec /usr/bin/sousarc-logs --root /' /dev/null >screen
+
+  # Preserve already-written originals in a mixed directory across an
+  # update, then check that revoking delegation restores a private tree.
+  kill "$c" "$a"
+  wait "$c" || true
+  wait "$a" || true
+  trap - EXIT
+  private=$logs/content/db.log
+  chmod 0600 "$private"
+  chgrp sousarc-content "$private"
+  check_denied "${observer[@]}" test -r "$private"
+  originals() {
+    stat -c '%d:%i %u:%g %a %n' "$logs"/{authority,content}{,/*.log}
+    sha256sum "$logs"/{authority,content}/*.log
+  }
+  originals >logs.before
+  apply update all --with-logs
+  "$xtask" verify --dest / --with-logs
+  originals >logs.after
+  cmp -s logs.before logs.after
+  check_denied "${observer[@]}" test -r "$private"
+  "${observer[@]}" test -r "$logs/content/application.log"
+  chmod 00700 "$logs/content"
+  chgrp sousarc-content "$logs/content"
+  chmod 0600 "$logs/content"/*.log
+  chgrp sousarc-content "$logs/content"/*.log
+  "$xtask" verify --dest / --with-logs
+  check_denied "${observer[@]}" test -x "$logs/content"
+  check_denied "${observer[@]}" test -r "$logs/content/application.log"
 fi
 CONTAINER
 echo 'System deployment, log isolation, signed update, default / startup and mTLS verified.'
