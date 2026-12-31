@@ -18,7 +18,7 @@ proc-macro2 = { version = "1", features = ["span-locations"] }
 quote = "1"
 sousarc-log-schema.workspace = true
 sousarc-log-reader.workspace = true
-sousarc-logging = { workspace = true, features = ["authority-audit", "log-view"] }
+sousarc-logging = { workspace = true, features = ["authority-audit"] }
 tokio.workspace = true
 uuid.workspace = true
 regex = "1"

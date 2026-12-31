@@ -51,9 +51,9 @@ fixture-io	crates/content/src/search_dictionary.rs	tests	async fn mirror_misses_
 fixture-io	crates/content/src/search_dictionary.rs	tests	async fn mirror_requires_authority_head_for_each_hit ()	fs :: write (dir . join ("NOTICE.txt") , b"license")
 fixture-io	crates/content/src/search_dictionary.rs	tests	fn dictionary (dir : & Path , name : & str) -> PathBuf	fs :: write (dir . join (file) , LOCAL)
 fixture-io	crates/content/src/search_dictionary.rs	tests	fn dictionary (dir : & Path , name : & str) -> PathBuf	sha256:0a1fcb6a75425544c8fa125506ea1c9fa990b9bce9d1254b030a381037c54981
-startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout , command : Option < Command > ,) -> ExitCode	error . report (Role :: Content . binary ())
-startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout , command : Option < Command > ,) -> ExitCode	report (code)
-startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout , command : Option < Command > ,) -> ExitCode	report (error . code ())
+startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout) -> ExitCode	error . report (Role :: Content . binary ())
+startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout) -> ExitCode	report (code)
+startup-diagnostic	crates/content/src/server.rs		async fn run (layout : & Layout) -> ExitCode	report (error . code ())
 typed-service-event	crates/content/src/server.rs		sha256:451f2189097e32e217f56b1571c5a0903701c7e90bcad8bb414b7f70b3b0acda	row . emit ()
 fixture-io	crates/content/src/startup_tests.rs		async fn invalid_settings_fail_before_tls_or_database ()	fs :: write (& file , & input)
 fixture-io	crates/content/src/startup_tests.rs		async fn static_routes_expose_only_index_and_frontend_assets ()	fs :: write (frontend . join ("assets/app.css") , "style")
