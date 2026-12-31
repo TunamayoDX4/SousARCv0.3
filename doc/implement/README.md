@@ -1,6 +1,6 @@
 # SousARC v0.3の実装
 
-[JSONL ログの設定と運用](logging.md) ・ [TUI の使い方](logging.md#view) ・ [本人からの問い合わせ](logging.md#lookup) ・ [ログの検証と監査記録](logging-verification.md)
+[JSONL ログの設定と運用](logging.md) ・ [原本を直接読む](logging.md#view) ・ [役割別の委任と切り戻し](logging.md#delegation) ・ [本人からの問い合わせ](logging.md#lookup) ・ [ログの検証と監査記録](logging-verification.md)
 
 <a id="functions-and-references"></a>
 ## 関数と文書参照の使い分け

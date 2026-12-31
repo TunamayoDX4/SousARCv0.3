@@ -1,17 +1,19 @@
 # 第5〜6フェーズ　JSONL の読込・検索とログ閲覧 TUI
 
+> ここでのファイル・期間・項目ごとの閲覧許可と複写は旧案です。現在の読取は役割単位で、仮名と鍵世代の除外は Reader の検索・表示に適用します。期間は検索条件です。初回は「直近」で、全世代検索もできます。 現行の [直接閲覧の仕様](../../../implement/logging-direct.md) と [運用手順](../../../implement/logging.md#view) を参照してください。
+
 調査基点は `3baee6554166d22441185fd2cb6553bdfbcf121c`。第5〜6フェーズの調査から、読込ライブラリ `sousarc-log-reader` と独立バイナリ `sousarc-logs` を分ける。仕様案と受入試験は未実装。[出力契約](contract.md)、[Schema](schema.md)、[照会権限](audit.md)、[実装順](work.md)を参照する。
 
 ## 現行の確認
 
-- [ワークスペース](../../../../Cargo.toml#L1)に両クレートはない。[配備ルート](../../../../crates/layout/src/paths.rs#L66)の `var/log/sousarc/<role>/` は[新規配備時に作成](../../../../crates/installer/src/distribution/plan.rs#L421)し、[起動時に存在を検査](../../../../crates/layout/src/runtime.rs#L160)する。[標準エラーと journald](../../../implement/deployment-layout.md#L80) が現行の確認先。
+- [ワークスペース](../../../../Cargo.toml#L1)に両クレートはない。[配備ルート](../../../../crates/layout/src/paths.rs#L66)の `var/log/sousarc/<role>/` は[新規配備時に作成](../../../../crates/installer/src/distribution/plan.rs#L421)し、[起動時に存在を検査](../../../../crates/layout/src/runtime.rs#L160)する。[標準エラーと journald](../../../implement/deployment-layout.md#データと設定の分担) が現行の確認先。
 - [Unix の権限規則](../../../../crates/installer/src/permissions.rs#L283)は実行時ディレクトリ 0700、内部ファイル 0600。[/ への配備](../../../../crates/installer/src/permissions/unix.rs#L44)は役割別のアカウント、専用ルートは両役割とも配備者の UID/GID を使う。[サーバーの起動処理](../../../../crates/layout/src/runtime.rs#L49)は設定・鍵・DB にも依存する。
 - [インストーラ](../../../../crates/installer/src/tui.rs#L31)は端末を確認し、[描画と入力](../../../../crates/installer/src/tui.rs#L105)、[終了時の復元](../../../../crates/installer/src/tui.rs#L142)を実装済み。[操作ログ表示](../../../../crates/installer/src/tui.rs#L177)は文字列を出力する。[起動診断](../../../../crates/startup/src/lib.rs#L100)は工程・原因・修正を分けて表示する。
 - Graphify 0.9.61 のグラフ生成時点（`3645af5c27c3b918ceece49851a955d298bd130c`）から基点まで、対象コードの差分は0件。`graphify explain` で `stage_installation()` → `initial_files()`（EXTRACTED）と `build_installer()` → `run_artifacts()`（INFERRED）を確認し、[配備処理](../../../../crates/installer/src/distribution/plan.rs#L262)と[ビルド処理](../../../../crates/xtask/src/compile/standalone.rs#L111)で照合した。新規クレートは該当ノードがなく、依存宣言を直接確認した。
 
 ## 第5フェーズの仕様案　読込元と権限
 
-最初の対象は Linux 上の通常ファイル。役割ごとに下表の **6 種類**を選べる。稼働中は固定名とし、世代ファイルも元の種類に属する。[既存の追加案](../files.md#L27)にある HTTP と公開側接続の記録は `application.log` に含める。
+最初の対象は Linux 上の通常ファイル。役割ごとに下表の **6 種類**を選べる。稼働中は固定名とし、世代ファイルも元の種類に属する。[既存の追加案](../files.md#保存先と記録する内容)にある HTTP と公開側接続の記録は `application.log` に含める。
 
 | 役割 | 運用の3種類 | 操作の2種類 | 6番目の `error.log` に抜粋する `ERROR` |
 | --- | --- | --- | --- |

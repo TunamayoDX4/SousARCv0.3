@@ -164,7 +164,7 @@ SOUSARC_ROOT_DIR="$HOME/sousarc" "$HOME/sousarc/usr/bin/sousarc-content-server"
 
 指定の優先順は `--sousarc-root-dir`、`SOUSARC_ROOT_DIR`、`/`。JSON内の `/usr/`、`/var/`、`/etc/` はそのルートの下で解決する。ビルド時の配備先は記録用であり、移設後のパス解決には使わない。起動する実行ファイルも指定ルート内のものを使う。Windowsでは実行ファイルに `.exe` が付く。
 
-Linux の新規配備と通常の `cargo xtask update --dest "$root"` で `usr/bin/sousarc-logs` が入る。旧版から片側ずつ更新する場合は、最後の未対応サーバーの更新時に自動で追加する。`cargo xtask verify --with-logs --dest "$root"` で閲覧ツールの4ファイルも検証する。詳しくは [ログの移行手順](logging.md#deploy) を参照。受け渡しの開始と閲覧の許可は配備後の独立した操作になる。
+Linux の新規配備と通常の `cargo xtask update --dest "$root"` で `usr/bin/sousarc-logs` が入る。旧版から片側ずつ更新する場合は、最後の未対応サーバーの更新時に自動で追加する。`cargo xtask verify --with-logs --dest "$root"` で閲覧ツールの4ファイルも検証する。閲覧時は `"$root/usr/bin/sousarc-logs" --root "$root"` で配備先の原本を開く。別の UNIX ユーザーに読取権限を与えるには [役割単位の委任](logging.md#delegation) を参照。
 
 ## 起動前に検査する
 
@@ -265,7 +265,7 @@ cargo xtask verify --dest "$root"
 ```
 
 1. 作業前に配備を検証し、設定、鍵、DB、画像原本などのバックアップを確保する。版に応じて [SSDFの移行](run.md#ssdf-v9-への移行) も確認する。
-2. 利用者の書き込みを止め、コンテンツ提供、権威の順で停止する。特にWebとサーバーの版を同時に切り替えたい場合は、更新中にリクエストを受けないようにする。
+2. 利用者の書き込みを止め、コンテンツ提供、権威の順で停止する。特にWebとサーバーの版を同時に切り替えたい場合は、更新中にリクエストを受けないようにする。旧版のログ閲覧用プロセスを使っていた場合は、更新前に [旧公開先の停止と回収](logging.md#retire-view) を行う。
 3. 更新して再検証する。片方だけの場合は `update authority` または `update content` を使う。途中の配置や検証に失敗したときは、退避した成果物を逆順に戻す。
 4. 権威、コンテンツ提供の順で起動し、[配備結果を確認する](#配備結果を確認する)。ブラウザーでタブを読み直す。
 
@@ -290,7 +290,7 @@ cargo xtask verify --dest "$root"
 | `search_dictionary` | 辞書を `usr/share/sousarc/dictionaries` に展開して [版別のディレクトリ名](lindera.md) に変更する |
 | `--bin-out-dir`、`--web-out-dir` | 配備先のルートを `--dest DIR` で指定する |
 
-移行の予行では、隔離したDB、別ポート、開発用証明書を使う。本番の切り替え時は書き込みと両プロセスを停止し、同じ時点のDB、ハンドル、原本を保全する。開いたままのFjallを直接コピーしない。権威がPostgreSQLでもコンテンツ側のFjallは必要。DBの自動変換・自動復元は行わない。元の版に戻す場合は保存形式も確認する。
+移行の予行では、隔離したDB、別ポート、開発用証明書を使う。本番の切り替え時は書き込みと両プロセスを停止し、同じ時点のDB、ハンドル、原本を保全する。開いたままのFjallを直接コピーしない。権威がPostgreSQLでもコンテンツ側のFjallは必要。DBの自動変換・自動復元は行わない。元の版に戻す場合は保存形式も確認する。JSONL 原本と区画管理情報の保全、旧公開物の回収、旧版に戻す前の権限の復元は [ログの移行と切り戻し](logging.md#deploy) に従う。
 
 ## ローカルプレビューをsystemdで管理する
 
