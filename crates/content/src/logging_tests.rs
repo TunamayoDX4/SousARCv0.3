@@ -748,7 +748,9 @@ async fn mcp_tool_denial_is_distinct_from_authentication() {
   for params in [
     json!({"name":"manage_session","arguments":{"action":"create"}}),
     json!({"name":"get_documents","arguments":{"handles":[PRIVATE]}}),
+    json!({"name":"asset_get","arguments":{"uri":"sousarc://documents/AAAAAAAAAAA/revisions/0/images/AAAAAAAAAAE/vision"}}),
   ] {
+    let asset = params["name"] == "asset_get";
     let reply =
       app.clone().oneshot(mcp_request(params)).await.unwrap();
     assert_eq!(reply.status(), StatusCode::OK);
@@ -756,7 +758,11 @@ async fn mcp_tool_denial_is_distinct_from_authentication() {
     let body = to_bytes(reply.into_body(), 4096).await.unwrap();
     let rpc: serde_json::Value =
       serde_json::from_slice(&body).unwrap();
-    assert_eq!(rpc["result"]["isError"], true);
+    if asset {
+      assert_eq!(rpc["error"]["code"], -32602);
+    } else {
+      assert_eq!(rpc["result"]["isError"], true);
+    }
     let checks: Vec<_> = sink
       .rows()
       .into_iter()
@@ -785,22 +791,45 @@ async fn mcp_tool_denial_is_distinct_from_authentication() {
 
 #[tokio::test]
 async fn cache_revalidation_has_a_separate_send_and_fallback() {
-  use axum::Json;
-  let routes =
-    Router::new().fallback(|req: Request| async move {
-      let version = if req.uri().path().ends_with("revision") {
-        "2"
-      } else {
-        "1"
-      };
-      Json(
-        serde_json::json!({"revision":version,"documents":[]}),
-      )
-    });
+  let listener =
+    TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+  let State(mut up) =
+    test_upstream(listener.local_addr().unwrap());
+  up.public_path = MOUNT.into();
+  let initial = r#"{"revision":"1","documents":[]}"#;
+  let updated = r#"{"revision":"2","documents":[]}"#;
+  let peer = tokio::spawn(async move {
+    // Close each connection so only the final probe has a short body.
+    for (body, truncated) in [
+      (initial, false),
+      (r#"{"revision":"1"}"#, false),
+      (r#"{"revision":"2"}"#, false),
+      (updated, false),
+      (PRIVATE, false),
+      (updated, false),
+      (PRIVATE, true),
+      (updated, false),
+    ] {
+      let (mut socket, _) = listener.accept().await.unwrap();
+      let mut request = [0; 2048];
+      assert!(socket.read(&mut request).await.unwrap() > 0);
+      let size = body.len() + usize::from(truncated);
+      let response = format!(
+        "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: {size}\r\n\r\n{body}"
+      );
+      socket.write_all(response.as_bytes()).await.unwrap();
+    }
+  });
   let (logger, sink) = capture();
-  let app = app(authority(routes).await, logger);
+  let app = app(up, logger);
   let path = "/api/v1/search/books/018eeff1-39c3-7001-aaf2-03cd27945b02/snapshot";
-  for count in [1, 2] {
+  for (stage, snapshot) in [
+    (None, initial),
+    (Some(Stage::Reused), initial),
+    (Some(Stage::Verify), updated),
+    (Some(Stage::Decode), updated),
+    (Some(Stage::Read), updated),
+  ] {
     let reply = app
       .clone()
       .oneshot(input(Method::GET, path, Body::empty()))
@@ -808,7 +837,10 @@ async fn cache_revalidation_has_a_separate_send_and_fallback() {
       .unwrap();
     assert_eq!(reply.status(), StatusCode::OK);
     let trace = inquiry(reply.headers()).to_owned();
-    let _ = to_bytes(reply.into_body(), 100).await.unwrap();
+    assert_eq!(
+      to_bytes(reply.into_body(), 100).await.unwrap(),
+      snapshot
+    );
     let rows: Vec<_> = sink
       .rows()
       .into_iter()
@@ -818,23 +850,48 @@ async fn cache_revalidation_has_a_separate_send_and_fallback() {
       .iter()
       .filter(|r| r.event == Event::UpstreamRequest)
       .collect();
-    assert_eq!(sends.len(), count);
-    assert_eq!(
-      sends.last().unwrap().operation,
-      Some(Operation::SearchSnapshot)
-    );
-    if count == 2 {
+    let mut cache = rows.iter().filter(|r| {
+      r.event == Event::ResourceOperation
+        && r.operation == Some(Operation::SearchSnapshot)
+        && r.stage != Some(Stage::Headers)
+    });
+    let Some(stage) = stage else {
+      assert_eq!(sends.len(), 1);
       assert_eq!(
         sends[0].operation,
-        Some(Operation::SearchAuthorize)
+        Some(Operation::SearchSnapshot)
       );
-      assert!(sends[0].span_id != sends[1].span_id);
-      assert!(
-        rows.iter().any(|r| r.code == Some(Code::CacheInvalid)
-          && r.stage == Some(Stage::Verify))
+      assert!(cache.next().is_none());
+      continue;
+    };
+    assert_eq!(
+      sends[0].operation,
+      Some(Operation::SearchAuthorize)
+    );
+    if stage == Stage::Reused {
+      assert_eq!(sends.len(), 1);
+    } else {
+      assert_eq!(sends.len(), 2);
+      assert_eq!(
+        sends[1].operation,
+        Some(Operation::SearchSnapshot)
       );
+      assert_ne!(sends[0].span_id, sends[1].span_id);
+    }
+    let row = cache.next().unwrap();
+    assert!(cache.next().is_none());
+    assert_eq!(row.stage, Some(stage));
+    if matches!(stage, Stage::Read | Stage::Decode) {
+      assert_eq!(row.level, Level::Warn);
+      assert_eq!(row.outcome, Some(Outcome::Failure));
+      assert_eq!(row.code, Some(Code::CacheInvalid));
+    } else {
+      assert_eq!(row.level, Level::Debug);
+      assert_eq!(row.outcome, Some(Outcome::Success));
+      assert_eq!(row.code, None);
     }
   }
+  peer.await.unwrap();
 }
 
 #[tokio::test]

@@ -430,6 +430,9 @@ async fn read(
     } else {
       (projection, None)
     };
+  let limited = expanded
+    .as_ref()
+    .is_some_and(|display| display.limited());
   let mut reply = if annotated {
     annotated::project(
       call, &handle, snapshot, projection, expanded, &versions,
@@ -457,6 +460,11 @@ async fn read(
       reply.extensions_mut().insert(pending);
     } else {
       pending.finish(call).await?;
+    }
+    if limited {
+      reply
+        .extensions_mut()
+        .insert(crate::operations::Partial);
     }
     if let Some(reference) = reference {
       reply.extensions_mut().insert(reference);

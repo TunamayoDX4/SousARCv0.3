@@ -1,5 +1,6 @@
 use super::*;
 use axum::{Router, body::to_bytes};
+use sousarc_logging::{Operation, Outcome, Stage};
 use sousarc_mcp::{SUPPORTED_VERSIONS, VERSION_HEADER};
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::sync::{
@@ -213,12 +214,23 @@ async fn resources_are_grant_specific_and_respect_the_selected_representation()
         "d2VicA==",
       ),
     ] {
-      let tool = f
-        .images(
+      let (logger, sink) = crate::logging_tests::capture();
+      let tool = logger
+        .root()
+        .unwrap()
+        .scope(f.images(
           "tools/call",
           json!({"name":"asset_get","arguments":args}),
-        )
+        ))
         .await;
+      let rows = sink.rows();
+      let mut checks = rows.iter().filter(|r| {
+        r.operation == Some(Operation::AccessCheck)
+      });
+      let check = checks.next().unwrap();
+      assert_eq!(check.stage, Some(Stage::Verify));
+      assert_eq!(check.outcome, Some(Outcome::Success));
+      assert!(checks.next().is_none());
       assert_eq!(
         tool["result"]["content"],
         json!([{"type":"image","mimeType":mime,"data":data}])

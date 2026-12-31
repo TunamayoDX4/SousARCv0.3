@@ -192,6 +192,9 @@ impl Service for Upstream {
     let pending = response
       .extensions_mut()
       .remove::<external::PendingSessionRead>();
+    let partial = response
+      .extensions_mut()
+      .remove::<crate::operations::Partial>();
     let mut call = PreparedCall::from(
       output.render(&tool.name, response).await?,
     );
@@ -208,7 +211,13 @@ impl Service for Upstream {
           grant.finish_read(read, pending).await
         };
         match result {
-          Ok(()) => Ok(()),
+          Ok(()) => {
+            if let Some(partial) = partial {
+              partial
+                .emit(sousarc_logging::Operation::DocumentRead);
+            }
+            Ok(())
+          }
           Err(error) => {
             let response = error.into_response();
             if response.status()

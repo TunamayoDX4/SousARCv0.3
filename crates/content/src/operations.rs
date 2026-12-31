@@ -309,6 +309,13 @@ pub(super) async fn finish(
     }
     return;
   };
+  if status.is_success()
+    && let Some(partial) =
+      response.extensions_mut().remove::<Partial>()
+  {
+    partial.emit(op);
+    return;
+  }
   let audit = op.is_security() || op.is_account();
   if !audit
     && matches!(
@@ -399,6 +406,28 @@ pub(super) struct PrincipalFailure;
 #[derive(Clone, Copy)]
 pub(super) struct LocalFailure(pub Stage, pub Code);
 
+/// A bounded projection returned placeholders. REST reports it as the
+/// operation result. MCP reports the read after the RPC's final checks.
+#[derive(Clone, Copy)]
+pub(super) struct Partial;
+
+impl Partial {
+  pub(super) fn emit(self, op: Operation) {
+    if let Some(ctx) =
+      LogContext::current().filter(|ctx| !ctx.is_restricted())
+    {
+      let _ = ctx
+        .event(Event::ResourceOperation, Level::Warn)
+        .operation(op)
+        .stage(Stage::Incomplete)
+        .outcome(Outcome::Success)
+        .code(Code::PartialResult)
+        .refs(observation::causes())
+        .emit();
+    }
+  }
+}
+
 pub(super) async fn access(stage: Stage, code: Code) {
   if let Some(ctx) = LogContext::current() {
     let _ = ctx
@@ -415,7 +444,10 @@ pub(super) async fn access(stage: Stage, code: Code) {
 
 pub(super) fn cache(op: Operation, stage: Stage) {
   if let Some(ctx) = LogContext::current() {
-    let mut row = if stage == Stage::Reused {
+    // A different revision is a valid probe that requires a fresh snapshot.
+    let verified =
+      matches!(stage, Stage::Reused | Stage::Verify);
+    let mut row = if verified {
       ctx
         .event(Event::ResourceOperation, Level::Debug)
         .outcome(Outcome::Success)

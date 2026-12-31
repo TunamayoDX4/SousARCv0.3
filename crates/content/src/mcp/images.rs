@@ -26,6 +26,11 @@ impl Asset {
     grant: &McpGrant,
   ) -> Result<Value, DispatchError> {
     if !grant.images() {
+      crate::operations::access(
+        sousarc_logging::Stage::Dispatch,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Err(RpcError(-32602, "Unknown tool").into());
     }
     read(grant, &self.uri, Some(self.variant)).await
