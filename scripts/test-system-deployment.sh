@@ -133,8 +133,11 @@ check_denied "$xtask" update --dest / --from /tmp/changed
 "$xtask" verify --dest /
 apply update all
 viewer_inodes >viewer.after
-cmp -s viewer.before viewer.after
 if [[ -e /opt/all/usr/bin/sousarc-logs ]]; then
+  if grep -Fqxf viewer.before viewer.after; then exit 1; fi
+  cmp -s "$viewer" /opt/all/usr/bin/sousarc-logs
+  mv viewer.after viewer.before
+  "$xtask" verify --dest / --with-logs
   stat -c '%d:%i %n' /usr/bin/sousarc-content-server /usr/share/sousarc/info/manifest-content.json >content.before
   apply update all authority --with-logs
   stat -c '%d:%i %n' /usr/bin/sousarc-content-server /usr/share/sousarc/info/manifest-content.json >content.after
@@ -143,6 +146,7 @@ if [[ -e /opt/all/usr/bin/sousarc-logs ]]; then
   if grep -Fqxf viewer.before viewer.after; then exit 1; fi
   cmp -s "$viewer" /opt/all/usr/bin/sousarc-logs
 else
+  cmp -s viewer.before viewer.after
   check_denied "$xtask" update --dest / --from /opt/all --with-logs
 fi
 sha256sum --check --quiet original

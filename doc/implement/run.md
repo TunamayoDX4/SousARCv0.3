@@ -46,7 +46,7 @@ cargo xtask verify --dest .sousarc/dev
 
 中間生成物は通常 `target/` に置く。Orcaで中間生成物の保存先を変更する場合は、実行前に `export CARGO_BUILD_BUILD_DIR='/work/rust/targets/sousarc/{workspace-path-hash}'` を設定する。Windowsではハードリンクとアクセス制御リストに対応するNTFSを使う。[Cargoのビルド設定](https://doc.rust-lang.org/cargo/reference/config.html#buildbuild-dir)
 
-Linux での初回配備には閲覧ツールも含まれる。`cargo xtask verify --with-logs --dest .sousarc/dev` で署名と対応するログ形式を確認できる。旧配備で欠けている管理領域やツールを追加するときは [段階更新](logging.md#deploy) を参照。Windows で起動する場合は、配備前に [NTFS と所有者限定 ACL の条件](../../crates/logging/src/writer/windows/README.md) を確認する。
+Linux では初回配備とサーバーの再ビルドで `usr/bin/sousarc-logs` を自動で追加・更新する。`cargo xtask verify --with-logs --dest .sousarc/dev` で署名と対応するログ形式を確認できる。旧配備で欠けている管理領域やツールを追加するときは [段階更新](logging.md#deploy) を参照。Windows で起動する場合は、配備前に [NTFS と所有者限定 ACL の条件](../../crates/logging/src/writer/windows/README.md) を確認する。
 
 ## 起動と登録
 

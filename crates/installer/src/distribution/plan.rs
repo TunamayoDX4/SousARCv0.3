@@ -151,10 +151,33 @@ impl Selection {
         Some(supplied.logs.clone().context(
           crate::diagnostic::Cause::LogsUnavailable,
         )?);
-    } else if !update && !existing.has_server() {
-      selection.logs = supplied.logs.clone();
+    } else if update || existing.logs.is_none() {
+      // Adding a role keeps the existing shared viewer.
+      selection
+        .select_default_logs(existing, supplied.logs.clone());
     }
     Ok(selection)
+  }
+
+  pub(super) fn select_default_logs(
+    &mut self,
+    existing: &Installed,
+    supplied: Option<LogsBuildInfo>,
+  ) {
+    // Wait for the last pre-JSONL server during a rolling upgrade.
+    // Staging still checks the resulting set of servers against the viewer.
+    let legacy_peer =
+      existing.roles.iter().any(|(role, info)| {
+        info.build.target != "web"
+          && info.log_schema_version.is_none()
+          && !self
+            .servers
+            .iter()
+            .any(|(selected, _)| selected == role)
+      });
+    if !legacy_peer {
+      self.logs = supplied;
+    }
   }
 
   // A full deployment, including preview, inherits each installed server's

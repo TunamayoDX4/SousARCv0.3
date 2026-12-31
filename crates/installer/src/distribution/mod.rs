@@ -512,9 +512,7 @@ pub fn stage_local(
   let found = installed(&dest.root, preview)?;
   payload.plan.recheck(&found)?;
   let mut selection = payload.plan.selection;
-  if !found.has_server() {
-    selection.logs = contents.logs;
-  }
+  selection.select_default_logs(&found, contents.logs);
   stage_installation(dest, found, selection, stage, None)
 }
 

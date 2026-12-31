@@ -98,13 +98,13 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 
 | cargo xtask の引数 | 対象 |
 | --- | --- |
-| `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。`all` はテストと Linux の閲覧ツールも含む。 |
-| `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
+| `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM、Linux では閲覧ツールも含む Release。`all` はテストと補助プログラムも含む。 |
+| `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は Web を除く。Linux では web 単独を除き、閲覧ツールも追加・更新する。 |
 | `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive] [--internal-tls existing\|generate] [--public-https existing\|generate] [--public-host NAME]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
 | `keys mtls --dest DIR` | 両サーバーの配備先で、未作成の内部 TLS 一式を生成する。 |
 | `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
 | `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
-| `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 配置済みサービスとプロファイルを引き継ぐ。Linux では対応版が揃うと同梱の閲覧ツールも追加・更新する。`--with-logs` はツールを必須にする。稼働中サービスは再起動しない。 |
 | `installer [all\|authority\|content] --out FILE [--debug\|--system]` | [単体ツールと配布物](installer.md)を tar.gz にまとめる。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
 | `deploy` または `update` に `--dest DIR --from PAYLOAD [--sha256 HEX]` | ビルドせずに適用する。Linux の `/` にはシステム用が必要。v2・v3 は配布物の一部のサービスも選べる。閲覧ツールを含む Linux 配布物は v3。 |

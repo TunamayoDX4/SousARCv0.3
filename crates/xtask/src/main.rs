@@ -45,6 +45,7 @@ enum Task {
   ///
   /// The content component includes Web. The servers component builds both
   /// server binaries and the web component builds only the frontend.
+  /// Linux server builds also deploy the compatible log viewer.
   DevBuild {
     #[arg(value_enum, default_value = "all")]
     component: Component,
@@ -424,6 +425,7 @@ mod tests {
     assert!(!args.debug);
     assert!(args.selected(Authority) && args.selected(Content));
     assert!(args.selected(Wasm) && !args.selected(Tests));
+    assert!(args.selected(Logs) == cfg!(target_os = "linux"));
     let Shared::Build(args) = common(&[
       "build", "content", "tests", "--debug", "--out",
       "out dir",

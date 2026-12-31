@@ -47,21 +47,23 @@ cargo xtask installer all --out sousarc.tar.gz
 tar -xzf sousarc.tar.gz
 cd sousarc-installer
 ./sousarc-installer deploy authority --dest DIR --sha256 HEX
-./sousarc-installer update authority --dest DIR --sha256 HEX --with-logs
-./sousarc-installer verify --dest DIR
+./sousarc-installer update authority --dest DIR --sha256 HEX
+./sousarc-installer verify --dest DIR --with-logs
 DIR/usr/bin/sousarc-logs --version
 DIR/usr/bin/sousarc-logs --root /absolute/view
 ```
 
-`build logs` は `OUT/bin/sousarc-logs` を作る。既定は Release で、単体ビルドでは `--debug` も選べる。`build all` と対話メニューからも選べる。引数なしの `build` は両サーバーと WASM を作る。Linux 以外では明示した `logs` を拒否し、従来のビルド対象と配布形式を使う。
+Linux では対象を省略した `cargo xtask build` と対話メニューの初期選択に両サーバー、WASM、閲覧ツールが含まれる。`build logs --out OUT` は閲覧ツールだけを `OUT/bin/sousarc-logs` に作る。既定は Release で、単体ビルドでは `--debug` も選べる。Linux 以外では明示した `logs` を拒否し、従来のビルド対象と配布形式を使う。
 
 専用ルートには通常の `installer` アーカイブを検証して展開し、同梱の `payload` を使う。アーカイブと索引の SHA-256 は信頼できる別経路で受け取る。旧インストーラで索引 v3 を開けないときは作業を停止し、同じ配布版のインストーラを検証してから初めに戻る。索引の書き換えや実行ファイルの手動コピーは避ける。
 
-`cargo xtask prepare all --release --out PAYLOAD` はシステム用で、配備先は `/` に限る。管理者は信頼できる `xtask` で `deploy --dest / --from PAYLOAD --sha256 HEX` を実行する。更新時は `update` に切り替え、閲覧ツールも更新する場合は `--with-logs` を付ける。
+`cargo xtask prepare all --release --out PAYLOAD` はシステム用で、配備先は `/` に限る。管理者は信頼できる `xtask` で `deploy --dest / --from PAYLOAD --sha256 HEX` を実行する。更新時は `update` に切り替える。
 
 Linux のサーバー同梱物は索引 v3 を使う。役割数とサーバーのプロファイルにかかわらず `logs: true` は Release の閲覧ツール1本を表す。Web 単独の開発ビルドは v2。索引 v1・v2 の読取は継続する。準備物には `usr/bin/sousarc-logs` と `usr/share/sousarc/info/build-info-logs.json` の組を含める。管理者は準備物を実行せず、索引のパスと SHA-256、実行ファイルのハッシュ、ビルド情報の形式・版・対象・対応 JSONL 版・プロファイルを照合する。
 
-初めてサーバーを配備する際に v3 の閲覧ツールを配置する。役割の追加、通常の更新、開発ビルドとプレビューでは既設ツールを保持する。既設への追加や置換は `update --with-logs` で明示する。対象のサーバーと閲覧ツールを同じ取引で更新し、閲覧ツールは次回の起動から新しい版を使う。旧索引への指定は拒否する。サーバーのビルド情報 v2 の `log_schema_version` は現行の JSONL v1 を表す。旧版の未宣言値は読取可能だが、閲覧ツールを置く場合は更新後に残る全サーバーが対応版を宣言している必要がある。片側が未宣言なら両側を更新するか、先に片側ずつ通常更新してから `--with-logs` を指定する。
+Linux の v3 配布物では、新規配備時に `usr/bin/sousarc-logs` を配置する。通常の `update`、サーバーを含む `dev-build` とプレビューは、対象サーバーと一緒に閲覧ツールを追加・更新する。`deploy` で役割を追加するときは既設の閲覧ツールを保持する。`dev-build web` は閲覧ツールに触れない。
+
+更新後の全サーバーがビルド情報の `log_schema_version` で JSONL v1 への対応を宣言していれば閲覧ツールを導入できる。片側ずつ通常更新する場合は、最後の未対応サーバーを更新した時点で自動的に導入する。閲覧ツールの導入を必須にするには `update --with-logs` を使う。未対応サーバーが残る場合や閲覧ツールを含まない旧索引の場合は、配備を変更する前に失敗する。
 
 配備時に共通署名鍵で `manifest-logs.json` と `manifest-logs.json.sig` を同じ info ディレクトリに作る。署名入力は `sousarc-logs-manifest-v1`、NUL、一覧の原文の順。対象は閲覧ツールと専用ビルド情報の2件。実行ファイルは 0755、情報・一覧・署名は 0644。システム用は root 所有。検証は4ファイルの部分欠損・改変・権限違反を拒否する。通常の `verify` は全4ファイルがない場合を閲覧ツール未導入として扱う。導入済みの配備では `verify --with-logs --dest DIR` を使う。4ファイルが全て失われた場合も失敗し、配備は変更しない。
 

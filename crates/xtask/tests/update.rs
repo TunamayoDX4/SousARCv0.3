@@ -622,6 +622,12 @@ fn extracted_archives_supply_offline_install_and_selective_update()
   let updated = fs::read(a.executable()).unwrap();
   assert_ne!(previous, updated);
   assert!(updated.starts_with(b"native:new:"));
+  #[cfg(target_os = "linux")]
+  assert_eq!(
+    fs::read(root.join("app").join(LogsPaths::EXECUTABLE))
+      .unwrap(),
+    b"logs:new"
+  );
   invoke(&["deploy", "content", "--from", old], true);
   let page = c.frontend().join("index.html");
   invoke(&["update", "content", "--from", partial], false);
@@ -815,8 +821,7 @@ fn failed_compiler_cannot_replay_cargo_or_environment_values() {
 
 #[cfg(target_os = "linux")]
 #[test]
-fn viewer_selection_is_explicit_and_all_four_files_are_checked()
-{
+fn updates_include_the_viewer_and_check_all_four_files() {
   let p = Project::new();
   let root = p.root().join("app");
   let files = LogsPaths::managed(&root);
@@ -838,17 +843,26 @@ fn viewer_selection_is_explicit_and_all_four_files_are_checked()
   let c = Layout::new(&root, Role::Content);
   let content = fs::read(c.executable()).unwrap();
   let update = ["update", "authority", "--dest", "app"];
-  p.run(&update, "new", true);
+  // Adding a role keeps the already installed viewer.
   assert_eq!(
     before,
     files
       .each_ref()
       .map(|file| file.metadata().unwrap().ino())
   );
+  p.run(&update, "new", true);
+  assert_eq!(fs::read(binary).unwrap(), b"logs:new");
+  signature::verify_logs(&root).unwrap();
+  let updated = files
+    .each_ref()
+    .map(|file| file.metadata().unwrap().ino());
+  assert!(
+    before.iter().zip(updated).all(|(old, new)| *old != new)
+  );
   for failure in ["missing-logs", "duplicate-logs"] {
     p.run(&update, failure, false);
     assert_eq!(
-      before,
+      updated,
       files
         .each_ref()
         .map(|file| file.metadata().unwrap().ino())
@@ -859,7 +873,7 @@ fn viewer_selection_is_explicit_and_all_four_files_are_checked()
     "changed",
     true,
   );
-  for (file, old) in files.iter().zip(before) {
+  for (file, old) in files.iter().zip(updated) {
     assert_ne!(old, file.metadata().unwrap().ino());
   }
   assert_eq!(fs::read(binary).unwrap(), b"logs:changed");
@@ -898,11 +912,14 @@ fn viewer_selection_is_explicit_and_all_four_files_are_checked()
   p.ok(&required);
   // A server-only deployment and the loss of all viewer files look
   // identical on disk. Check the operator's explicit requirement.
-  for path in files {
+  for path in &files {
     fs::remove_file(path).unwrap();
   }
   p.ok(&verify);
   p.fail(&required);
+  p.run(&["update", "--dest", "app"], "restored", true);
+  p.ok(&required);
+  assert_eq!(fs::read(binary).unwrap(), b"logs:restored");
 }
 
 #[cfg(target_os = "linux")]
@@ -981,7 +998,7 @@ fn legacy_signed_servers_need_a_compatible_upgrade_before_adding_the_viewer()
   p.ok(&["update", "authority", "--dest", "app"]);
   assert!(!viewer.exists());
   let current = fs::read(a.executable()).unwrap();
-  p.ok(&["update", "content", "--dest", "app", "--with-logs"]);
+  p.ok(&["update", "content", "--dest", "app"]);
   assert_eq!(fs::read(a.executable()).unwrap(), current);
   signature::verify_logs(&root).unwrap();
   p.fail(&[
@@ -994,4 +1011,27 @@ fn legacy_signed_servers_need_a_compatible_upgrade_before_adding_the_viewer()
   ]);
   assert_eq!(fs::read(a.executable()).unwrap(), current);
   p.ok(&["verify", "--dest", "app"]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn development_restores_the_viewer_only_when_building_a_server()
+{
+  let p = Project::new();
+  let root = p.root().join(DEFAULT_ROOT);
+  p.ok(&["dev-build"]);
+  let files = LogsPaths::managed(&root);
+  for path in &files {
+    fs::remove_file(path).unwrap();
+  }
+  p.ok(&["dev-build", "web"]);
+  assert!(files.iter().all(|file| !file.exists()));
+  p.run(&["dev-build", "authority"], "added", true);
+  assert_eq!(fs::read(&files[0]).unwrap(), b"logs:added");
+  signature::verify_logs(&root).unwrap();
+  p.run(&["dev-build", "web"], "web", true);
+  assert_eq!(fs::read(&files[0]).unwrap(), b"logs:added");
+  p.run(&["dev-build", "servers"], "refreshed", true);
+  assert_eq!(fs::read(&files[0]).unwrap(), b"logs:refreshed");
+  p.ok(&["verify", "--with-logs", "--dest", DEFAULT_ROOT]);
 }
