@@ -221,6 +221,14 @@ impl App {
         {
           self.notice = "参照の循環または上限に到達";
         }
+        Err(Error::Limit)
+          if matches!(
+            pending,
+            Pending::Search(_) | Pending::Refresh
+          ) =>
+        {
+          return Err(Failure::TooManyFiles);
+        }
         Err(Error::Cancelled) => {
           self.close_detail();
           if let Some(progress) = &mut self.progress {

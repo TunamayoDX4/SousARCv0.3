@@ -268,6 +268,20 @@ def failures(root):
             termios.tcflow(tty.slave, termios.TCOON)
 
 
+def too_many_files(root):
+    base = fixture(root)
+    # 保存世代だけで上限に達し、固定名を含めると超過する。
+    for serial in range(1, 16_385):
+        (base / f"db.20261230.{serial:06}.log").touch(mode=0o600)
+    message = "保存世代を含むファイル数が上限を超えました。--role や --file で対象を絞ってください。\n"
+    with Session(root) as tty:
+        tty.finish(1, diagnostic=message.encode())
+    with Session(root, "--file", "application.log") as tty:
+        tty.ready()
+        tty.send(b"q")
+        tty.finish()
+
+
 def roots(directory):
     root = directory / "deploy"
     base = fixture(root)
@@ -443,7 +457,7 @@ def main():
     with tempfile.TemporaryDirectory() as directory:
         root = Path(directory)
         interrupt(root, fixture(root))
-    for exercise in (both_roles, roots, first_run, partial_role, generations):
+    for exercise in (both_roles, roots, first_run, partial_role, generations, too_many_files):
         with tempfile.TemporaryDirectory() as directory:
             exercise(Path(directory))
     for mode in ("static", "following", "paused"):

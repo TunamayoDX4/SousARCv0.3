@@ -52,6 +52,8 @@ pub(crate) enum Failure {
   Terminal,
   #[cfg(target_os = "linux")]
   Access,
+  #[cfg(target_os = "linux")]
+  TooManyFiles,
   Io,
   #[cfg(not(target_os = "linux"))]
   Platform,
@@ -76,6 +78,11 @@ fn diagnostic(error: Failure) -> ExitCode {
     Failure::Access => (
       1,
       "ログを読めません。配備ルート、対象と読取権限を確認してください。\n",
+    ),
+    #[cfg(target_os = "linux")]
+    Failure::TooManyFiles => (
+      1,
+      "保存世代を含むファイル数が上限を超えました。--role や --file で対象を絞ってください。\n",
     ),
     Failure::Io => {
       (1, "端末または読取処理に障害が発生しました。\n")
