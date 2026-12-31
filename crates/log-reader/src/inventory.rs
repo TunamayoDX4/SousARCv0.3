@@ -1,5 +1,6 @@
 use crate::{
-  Deployment, Error, Generation, Query, Scope, Target,
+  Deployment, Error, Generation, MAX_SEGMENTS, Query, Scope,
+  Target,
   files::{self, Directory, Failure, Identity, Info, Role},
   lines::{Framer, Tail},
   reader::{FileState, IssueKind, Position},
@@ -243,6 +244,11 @@ impl Inventory {
       deployment.targets().filter(|&t| query.selects(t))
     {
       check()?;
+      // Each target needs one slot even if its role is inaccessible or
+      // the active log has not been created yet.
+      let archive_limit = MAX_SEGMENTS
+        .checked_sub(inventory.segments.len() + 1)
+        .ok_or(Error::Limit)?;
       let dir =
         dirs.entry(target.service).or_insert_with(|| {
           let (role, dir) =
@@ -267,11 +273,12 @@ impl Inventory {
       {
         entry.insert(dir.stamp()?);
       }
-      let names =
-        files::generations(&dir.fd, target.file, check)?;
-      if inventory.segments.len() + names.len() > 16_384 {
-        return Err(Error::Limit);
-      }
+      let names = files::generations(
+        &dir.fd,
+        target.file,
+        archive_limit,
+        check,
+      )?;
       let start = inventory.segments.len();
       for generation in names {
         check()?;

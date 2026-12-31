@@ -307,6 +307,7 @@ impl Deployment {
 pub(crate) fn generations(
   dir: &OwnedFd,
   file: LogFile,
+  archive_limit: usize,
   mut check: impl FnMut() -> Result<(), Error>,
 ) -> Result<Vec<Generation>, Error> {
   let mut entries =
@@ -320,7 +321,7 @@ pub(crate) fn generations(
       && let Some(generation @ Generation::Dated { .. }) =
         Generation::parse(file, name)
     {
-      if result.len() >= 16_384 {
+      if result.len() >= archive_limit {
         return Err(Error::Limit);
       }
       result.push(generation);
@@ -329,4 +330,24 @@ pub(crate) fn generations(
   result.sort_unstable();
   result.push(Generation::Active);
   Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
+
+  #[test]
+  fn archive_budget_keeps_the_slot_for_the_active_name() {
+    let root = tempfile::tempdir().unwrap();
+    let fd = OwnedFd::from(File::open(root.path()).unwrap());
+    let list = |limit| {
+      generations(&fd, LogFile::Error, limit, || Ok(()))
+    };
+    assert_eq!(list(0).unwrap(), [Generation::Active]);
+    File::create(root.path().join("error.20261231.000001.log"))
+      .unwrap();
+    assert_eq!(list(0), Err(Error::Limit));
+    assert_eq!(list(1).unwrap().len(), 2);
+  }
 }

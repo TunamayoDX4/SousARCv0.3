@@ -65,6 +65,8 @@ pub const MAX_BYTES: u64 = 256 << 20;
 pub const MAX_LINES: u64 = 200_000;
 pub const MAX_MEMORY: usize = 64 << 20;
 pub const MAX_FILES: usize = 64;
+/// 選択した固定名（未作成も含む）と保存世代の合計上限。
+pub const MAX_SEGMENTS: usize = 16_384;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Error {
