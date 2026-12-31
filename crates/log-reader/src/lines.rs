@@ -311,6 +311,7 @@ pub(crate) fn buffer(
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{cell::Cell, io::Cursor};
 
   #[test]
