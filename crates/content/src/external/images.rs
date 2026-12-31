@@ -185,6 +185,16 @@ impl Call {
       authority::receive(reply, 0).await?;
       return Err(Failure::upstream());
     }
+    let reject_headers = |reply: &mut crate::relay::Reply| {
+      let stage = sousarc_logging::Stage::Headers;
+      if reply
+        .reject(stage, sousarc_logging::Code::InvalidResponse)
+      {
+        Failure::upstream()
+      } else {
+        Failure::malformed(stage)
+      }
+    };
     let mime_type = match reply
       .response
       .headers()
@@ -199,26 +209,12 @@ impl Call {
       Some("image/webp") if variant == ImageVariant::Stored => {
         "image/webp"
       }
-      _ => {
-        reply.reject(
-          sousarc_logging::Stage::Headers,
-          sousarc_logging::Code::InvalidResponse,
-        );
-        return Err(Failure::malformed(
-          sousarc_logging::Stage::Headers,
-        ));
-      }
+      _ => return Err(reject_headers(&mut reply)),
     };
     let Some(length) =
       reply.response.content_length().filter(|n| *n > 0)
     else {
-      reply.reject(
-        sousarc_logging::Stage::Headers,
-        sousarc_logging::Code::InvalidResponse,
-      );
-      return Err(Failure::malformed(
-        sousarc_logging::Stage::Headers,
-      ));
+      return Err(reject_headers(&mut reply));
     };
     let limit = if variant == ImageVariant::Vision {
       VISION_MAX_BYTES

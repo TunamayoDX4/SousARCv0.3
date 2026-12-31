@@ -91,6 +91,10 @@ async fn private(req: Request) -> Response {
       ([(header::CONTENT_TYPE, "text/html")], b"invalid")
         .into_response()
     }
+    (_, "revision=4&variant=vision") => {
+      ([(header::CONTENT_TYPE, "image/png")], Body::empty())
+        .into_response()
+    }
     (_, "revision=2&variant=vision") => (
       [(header::CONTENT_TYPE, "image/jpeg")],
       vec![0; VISION_MAX_BYTES + 1],
@@ -238,5 +242,58 @@ async fn links_are_batched_and_validated_against_the_requested_nodes()
         .await
         .is_err()
     );
+  }
+}
+
+#[tokio::test]
+async fn rejected_image_headers_have_one_cause_and_a_separate_http_result()
+ {
+  use sousarc_logging::{Code, Event, Level, Relation, Stage};
+  let (up, handle) = fixture().await;
+  for revision in [1, 4] {
+    let (logger, sink) = crate::logging_tests::capture();
+    let app = sousarc_transport::observation::wrap(
+      routes().with_state(up.clone()),
+      logger,
+      "",
+    );
+    let reply = app
+      .oneshot(
+        Request::get(format!(
+          "/documents/{}/images/{NODE}?revision={revision}",
+          handle.id
+        ))
+        .header(header::AUTHORIZATION, "Bearer images")
+        .body(Body::empty())
+        .unwrap(),
+      )
+      .await
+      .unwrap();
+    assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+    let rows = sink.rows();
+    let mut errors = rows
+      .iter()
+      .filter(|r| r.code == Some(Code::InvalidResponse));
+    let cause = errors.next().unwrap();
+    assert!(errors.next().is_none());
+    assert_eq!(cause.level, Level::Error);
+    assert_eq!(cause.stage, Some(Stage::Headers));
+    assert_eq!(
+      cause.event,
+      if revision == 1 {
+        Event::UpstreamBody
+      } else {
+        Event::ResourceOperation
+      }
+    );
+    assert!(rows.iter().any(|r| r.event
+      == Event::HttpResponse
+      && r.status == Some(502)
+      && r.refs.as_ref().is_some_and(|refs| {
+        refs.iter().any(|link| {
+          link.relation == Relation::CausedBy
+            && link.log_event_id == cause.log_event_id
+        })
+      })));
   }
 }

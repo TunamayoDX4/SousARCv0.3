@@ -296,15 +296,17 @@ pub(super) struct Reply {
 }
 
 impl Reply {
-  pub fn reject(&mut self, stage: Stage, code: Code) {
-    if let Some(mut body) = self.body.take() {
+  // Return whether the cause was accepted. A zero-length body
+  // has no observation, so the caller still owns the diagnosis.
+  pub fn reject(&mut self, stage: Stage, code: Code) -> bool {
+    self.body.take().is_some_and(|mut body| {
       body.finish(
         Level::Error,
         stage,
         Outcome::Failure,
         Some(code),
-      );
-    }
+      )
+    })
   }
 
   pub fn discard(mut self) {
@@ -369,9 +371,9 @@ impl BodyObservation {
     stage: Stage,
     outcome: Outcome,
     code: Option<Code>,
-  ) {
+  ) -> bool {
     if self.done {
-      return;
+      return false;
     }
     self.done = true;
     let mut row = self
@@ -385,14 +387,14 @@ impl BodyObservation {
     if let Some(code) = code {
       row = row.code(code);
     }
-    if let Ok(id) = row.emit()
-      && outcome == Outcome::Failure
-    {
-      observation::caused_by(id);
-    }
+    let accepted = row.emit();
     if outcome == Outcome::Failure {
+      if let Ok(id) = accepted {
+        observation::caused_by(id);
+      }
       self.info.ctx.recovery_failed();
     }
+    accepted.is_ok()
   }
 
   fn complete(&mut self) {
