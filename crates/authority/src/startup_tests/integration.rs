@@ -1,5 +1,5 @@
 use super::*;
-use sousarc_logging::{Record, Timestamp, storage::Opened};
+use sousarc_logging::{Record, storage::Opened};
 use sousarc_store::Batch;
 use sousarc_test_assertions::{
   assert_eq_redacted as assert_eq,
@@ -230,72 +230,6 @@ async fn writer_exclusion_precedes_database_and_audit() {
       Err(Failure::Code(Code::LogIo))
     ));
   }
-  assert!(!layout.log_keys().unwrap().exists());
-  assert_eq!(fs::read_dir(layout.db()).unwrap().count(), 0);
-  writer.shutdown(WRITER_BUDGET).await.unwrap();
-}
-
-#[tokio::test]
-async fn view_uses_the_live_originals_without_opening_storage()
-{
-  let config = setup(FJALL);
-  let layout = &config.layout;
-  let writer = Writer::open(
-    Service::Authority,
-    AuthorityFile::read(layout).unwrap().logging,
-    &layout.log(),
-    &layout.data(),
-  )
-  .unwrap();
-  let ctx = writer.logger().root().unwrap();
-  let _ = ctx
-    .event(Event::ServiceStart, Level::Info)
-    .stage(Stage::Ready)
-    .emit()
-    .unwrap();
-  let view = config._dir.path().join("view");
-  fs::create_dir(&view).unwrap();
-  fs::set_permissions(&view, fs::Permissions::from_mode(0o700))
-    .unwrap();
-  let grant = view.join("grant.json");
-  let now = Timestamp::now().unwrap().millis();
-  let stamp =
-    |delta| Timestamp::from_millis(now + delta).unwrap();
-  fs::write(&grant,serde_json::to_vec(&serde_json::json!({
-    "version":1,"revision":1,"audit":false,"start":stamp(-10000),"end":stamp(60000),"expires":stamp(120000),
-    "inputs":[{"service":"authority","files":["application.log"]}],"fields":"all"
-  })).unwrap()).unwrap();
-  fs::set_permissions(
-    &grant,
-    fs::Permissions::from_mode(0o400),
-  )
-  .unwrap();
-  let command = Command::ViewLogs {
-    view_root: view.clone(),
-  };
-  let published =
-    view.join("var/log/sousarc/authority/application.log");
-  let watch = async {
-    loop {
-      if fs::metadata(&published)
-        .is_ok_and(|meta| meta.len() > 0)
-      {
-        break;
-      }
-      sleep(Duration::from_millis(20)).await;
-    }
-    fs::remove_file(&grant).unwrap();
-  };
-  let (result, ()) = timeout(Duration::from_secs(6), async {
-    tokio::join!(run(command, layout.clone()), watch)
-  })
-  .await
-  .unwrap();
-  assert!(matches!(
-    result,
-    Err(Failure::Code(Code::AuditLookupDenied))
-  ));
-  assert!(!published.exists());
   assert!(!layout.log_keys().unwrap().exists());
   assert_eq!(fs::read_dir(layout.db()).unwrap().count(), 0);
   writer.shutdown(WRITER_BUDGET).await.unwrap();

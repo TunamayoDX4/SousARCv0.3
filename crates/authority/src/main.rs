@@ -20,8 +20,7 @@ use sousarc_config::AuthorityFile;
 use sousarc_layout::{Layout, Role};
 use sousarc_logging::{
   Code, Event, Level, LogContext, LogWrapperDiagnostic,
-  Operation, Outcome, Service, Stage, diagnose,
-  writer::{Writer, transfer::serve_view},
+  Operation, Outcome, Service, Stage, diagnose, writer::Writer,
 };
 use sousarc_startup::StartupError;
 use std::{process::ExitCode, time::Duration};
@@ -177,30 +176,17 @@ async fn run(
   layout: Layout,
 ) -> Result<(), Failure> {
   let config = match command {
-    Command::Serve | Command::ViewLogs { .. } => {
-      AuthorityFile::read(&layout)?
-    }
+    Command::Serve => AuthorityFile::read(&layout)?,
     _ => AuthorityFile::read_for_maintenance(&layout)?,
   };
+  if matches!(
+    command,
+    Command::Reindex { .. } | Command::SeedSprites { .. }
+  ) {
+    return maintenance::run(command, &layout, config).await;
+  }
   let log = layout.log();
   let data = layout.data();
-  match command {
-    Command::ViewLogs { view_root } => {
-      serve_view(
-        Service::Authority,
-        config.logging,
-        &log,
-        &data,
-        &view_root,
-      )
-      .await?;
-      return Ok(());
-    }
-    Command::Reindex { .. } | Command::SeedSprites { .. } => {
-      return maintenance::run(command, &layout, config).await;
-    }
-    _ => {}
-  }
   let writer = Writer::open(
     Service::Authority,
     config.logging,
