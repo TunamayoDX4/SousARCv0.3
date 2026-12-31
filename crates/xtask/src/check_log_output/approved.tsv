@@ -16,7 +16,6 @@ startup-fixture	crates/authority/src/startup_tests.rs		fn invalid_runtime_settin
 startup-fixture	crates/authority/src/startup_tests.rs	TestConfig	fn from_toml (text : & str) -> Self	fs :: write (layout . config () , text)
 fixture-io	crates/authority/src/startup_tests/integration.rs		async fn exercise_server (signal : & str)	fs :: write (layout . config () , original . replace ("127.0.0.1:0" , & address) ,)
 fixture-io	crates/authority/src/startup_tests/integration.rs		async fn protected_owner_works_without_echoing_the_account ()	fs :: write (& owner , b"private-user\n")
-fixture-io	crates/authority/src/startup_tests/integration.rs		async fn view_uses_the_live_originals_without_opening_storage ()	sha256:833fab4c181dde888ef0e08e07e7c57fea5f03fdd4a77c505ed7bd80f3d8db0a
 fixture-io	crates/authority/src/startup_tests/integration.rs		fn request (dir : & Path , address : & str , request : & str , verified : bool ,) -> Vec < u8 >	child . stdin . take () . unwrap () . write_all (request . as_bytes ())
 fixed-help	crates/content/src/cli.rs		fn usage (kind : Usage) -> ExitCode	expect (clippy :: disallowed_methods , reason = "Fixed command help and usage only")
 fixed-help	crates/content/src/cli.rs		fn usage (kind : Usage) -> ExitCode	io :: stderr ()
