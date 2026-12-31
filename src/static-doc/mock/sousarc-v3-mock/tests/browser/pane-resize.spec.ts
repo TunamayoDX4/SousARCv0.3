@@ -16,9 +16,9 @@ async function drag(page: Page, divider: Locator, dx: number, dy = 0) {
   await page.mouse.up()
 }
 
-test('paired borders enclose a 0.125rem gap and both side panes resize independently', async ({ page }, testInfo) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+test('paired borders enclose a 0.125rem gap and both side panes resize independently', async ({ page }) => {
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   await ready(page)
   const left = page.getByRole('separator', { name: 'ナビゲーションと本文の境界', exact: true })
   const right = page.getByRole('separator', { name: '本文とチャットの境界', exact: true })
@@ -48,8 +48,7 @@ test('paired borders enclose a 0.125rem gap and both side panes resize independe
   expect((await bounds(main)).width).toBeCloseTo(initial.main.width - 150, 0)
   await expect(page.locator('[data-resizing]')).toHaveCount(0)
   await expect(left).toHaveAttribute('aria-valuetext', /ナビゲーション 378px/)
-  await page.screenshot({ path: testInfo.outputPath('resized-panes.png') })
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('double clicking a side divider restores its default width while preserving the other side and drafts', async ({ page }) => {
@@ -175,7 +174,7 @@ test('right click does not resize and pointer cancellation clears drag state', a
   expect((await bounds(page.locator('#doc-nav'))).width).toBeCloseTo(navWidth + 30, 0)
 })
 
-test('the same component resizes horizontal and nested vertical dividers without disturbing other tracks', async ({ page }, testInfo) => {
+test('the same component resizes horizontal and nested vertical dividers without disturbing other tracks', async ({ page }) => {
   await page.goto('/tests/browser/fixtures/split-layout.html')
   const horizontal = page.getByRole('separator', { name: '上ペインと下ペインの境界', exact: true })
   const vertical = page.getByRole('separator', { name: '左ペインと中央ペインの境界', exact: true })
@@ -210,7 +209,6 @@ test('the same component resizes horizontal and nested vertical dividers without
   expect((await bounds(upper)).height).toBeCloseTo(initial.upper.height + 76, 0)
   await expect(page.getByRole('textbox', { name: '保持する入力', exact: true })).toHaveValue('入れ子の分割後も保持')
   await expect(page.locator('[data-resizing]')).toHaveCount(0)
-  await page.screenshot({ path: testInfo.outputPath('nested-rows-and-columns.png') })
 })
 
 test('double clicking restores configured horizontal flex weights and nested defaults independently', async ({ page }) => {

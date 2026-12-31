@@ -5,7 +5,13 @@ use sousarc_store::{
   Batch, Record, SharedStore, verify_contract,
   verify_queued_expiry,
 };
-use sqlx::PgPool;
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
+use sqlx::{
+  ConnectOptions, PgPool, postgres::PgConnectOptions,
+};
 
 #[tokio::test]
 async fn invalid_connection_url_hides_details() {
@@ -36,7 +42,10 @@ async fn invalid_connection_url_hides_details() {
 #[ignore = "requires a disposable empty database in SOUSARC_TEST_POSTGRES_URL"]
 async fn postgres_store_contract() -> Result<()> {
   let url = std::env::var("SOUSARC_TEST_POSTGRES_URL")?;
-  let pool = PgPool::connect(&url).await?;
+  let options = url
+    .parse::<PgConnectOptions>()?
+    .disable_statement_logging();
+  let pool = PgPool::connect_with(options).await?;
   let uninitialized: bool = sqlx::query_scalar(
     "SELECT to_regclass('sousarc_store_format') IS NULL
         AND to_regclass('sousarc_store_records') IS NULL",
@@ -69,9 +78,13 @@ async fn postgres_store_contract() -> Result<()> {
   drop((first, second));
   let reopened = open(&url).await?;
   assert_eq!(reopened.get("gate").await?, Some(vec![7]));
+  storage::verify(&url, &pool).await?;
   verify_format_version(&url, &pool).await?;
   Ok(())
 }
+
+#[path = "postgres/storage.rs"]
+mod storage;
 
 async fn verify_prefixes(store: &SharedStore) -> Result<()> {
   let mut records: Vec<Record> = [
@@ -182,7 +195,7 @@ async fn verify_rollback(
   let sqlx::Error::Database(error) = error.downcast()? else {
     anyhow::bail!("expected a PostgreSQL constraint violation");
   };
-  assert_eq!(error.code().as_deref(), Some("23514"));
+  assert!(error.code().as_deref() == Some("23514"));
   assert_eq!(store.get("gate").await?, Some(vec![7]));
   Ok(())
 }

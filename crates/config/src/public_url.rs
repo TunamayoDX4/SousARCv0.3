@@ -42,10 +42,19 @@ pub(crate) fn https_endpoint(raw: &str) -> Option<(Url, &str)> {
 
 /// Browser-visible HTTPS endpoint. Keep the origin separate for
 /// WebAuthn, signatures and request-origin checks.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PublicUrl {
   origin: Url,
   base: String,
+}
+
+impl std::fmt::Debug for PublicUrl {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.debug_struct("PublicUrl").finish_non_exhaustive()
+  }
 }
 
 impl PublicUrl {

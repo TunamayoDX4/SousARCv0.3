@@ -54,8 +54,8 @@ test('review link opens an independent tab and keeps every original draft and la
 })
 
 test('direct entry shows canonical counts, provenance, stable anchors and research links after reload', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   await openReview(page)
   await expect(page.getByRole('status')).toContainText(`全${findings.length}件中、${findings.length}件を表示`)
   for (const [kind, label] of [['missing', '不足'], ['contradiction', '矛盾'], ['clarification', '要明確化']]) {
@@ -104,7 +104,7 @@ test('direct entry shows canonical counts, provenance, stable anchors and resear
   const missingDiagramTargets = await page.locator('#diagrams a').evaluateAll((links) =>
     links.map((link) => (link as HTMLAnchorElement).hash.slice(1)).filter((id) => !document.getElementById(id)))
   expect(missingDiagramTargets).toEqual([])
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('bookmarks to resolved and merged issues reach their current explanation', async ({ page }) => {
@@ -193,7 +193,7 @@ test('Japanese substring search and combined feature and kind filters update the
   await expect(kind).toHaveValue('')
 })
 
-test('desktop and 390px layouts keep sources and diagrams inside the page and separate mock CSS', async ({ page }, testInfo) => {
+test('desktop and 390px layouts keep sources and diagrams inside the page and separate mock CSS', async ({ page }) => {
   await openReview(page)
   await expect(page.locator('#root')).toHaveCount(0)
   const desktopStyle = await page.evaluate(() => ({
@@ -205,15 +205,19 @@ test('desktop and 390px layouts keep sources and diagrams inside the page and se
   expect(desktopStyle.bodyHeight).toBeGreaterThan(desktopStyle.viewport)
   expect(desktopStyle.heading).toBeGreaterThan(32)
   expect(desktopStyle.mockStyle).toBe(false)
-  await page.screenshot({ path: testInfo.outputPath('review-desktop.png') })
   // Native controls and the skip link work without pointer input.
   await page.keyboard.press('Tab')
   await expect(page.getByRole('link', { name: '本文へ移動', exact: true })).toBeFocused()
+  // The skip link focuses the main region both on click and on the subsequent hash change.
+  const changed = page.evaluate(() => new Promise<void>(resolve =>
+    window.addEventListener('hashchange', () => resolve(), { once: true })))
   await page.keyboard.press('Enter')
+  await changed
   await expect(page.locator('#review-main')).toBeFocused()
-  await page.getByLabel('全文検索', { exact: true }).focus()
-  await page.keyboard.type('Tag')
-  await page.keyboard.press('Tab')
+  const query = page.getByLabel('全文検索', { exact: true })
+  await query.pressSequentially('Tag')
+  await expect(query).toHaveValue('Tag')
+  await query.press('Tab')
   await expect(page.getByLabel('機能', { exact: true })).toBeFocused()
   await page.getByRole('button', { name: '条件をクリア', exact: true }).click()
   await page.setViewportSize({ width: 390, height: 844 })
@@ -222,15 +226,12 @@ test('desktop and 390px layouts keep sources and diagrams inside the page and se
   await page.locator(`#${first.id} summary`).click()
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   expect(await page.getByLabel('全文検索', { exact: true }).evaluate((element) => element.getBoundingClientRect().width)).toBeGreaterThan(250)
-  await page.screenshot({ path: testInfo.outputPath('review-narrow-detail.png') })
   await page.locator('.review-jump-nav').getByRole('link', { name: '責務・判断の図', exact: true }).click()
   const scroller = page.locator('.review-diagram-scroll').first()
   await scroller.focus()
   expect(await scroller.evaluate((element) => element.scrollWidth > element.clientWidth)).toBe(true)
   await page.keyboard.press('ArrowRight')
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('review-narrow-diagram.png') })
   await page.goto('/implementation-review/')
   await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
-  await page.screenshot({ path: testInfo.outputPath('review-narrow-overview.png') })
 })

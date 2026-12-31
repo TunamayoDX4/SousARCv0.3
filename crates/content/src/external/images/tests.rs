@@ -1,5 +1,6 @@
 use super::*;
 use axum::{Json, body::Body, http::HeaderMap};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use tower::ServiceExt;
 
 const OWNER: &str = "0193dea2-2bf5-7404-bc1e-d95f336cf09f";
@@ -36,10 +37,7 @@ fn only_canonical_resource_identifiers_are_accepted() {
     ("stored", "stored#123"),
     ("stored", "original"),
   ] {
-    assert!(
-      resource_parts(&uri.replace(from, to)).is_err(),
-      "{to}"
-    );
+    assert!(resource_parts(&uri.replace(from, to)).is_err());
   }
 }
 
@@ -91,6 +89,10 @@ async fn private(req: Request) -> Response {
     }
     (_, "revision=1&variant=vision") => {
       ([(header::CONTENT_TYPE, "text/html")], b"invalid")
+        .into_response()
+    }
+    (_, "revision=4&variant=vision") => {
+      ([(header::CONTENT_TYPE, "image/png")], Body::empty())
         .into_response()
     }
     (_, "revision=2&variant=vision") => (
@@ -175,8 +177,7 @@ async fn media_reads_validate_grants_versions_and_content() {
   ] {
     assert_eq!(
       rest(&up, &handle, token, query).await.status().as_u16(),
-      status,
-      "{query}"
+      status
     );
   }
   let mut headers = HeaderMap::new();
@@ -241,5 +242,58 @@ async fn links_are_batched_and_validated_against_the_requested_nodes()
         .await
         .is_err()
     );
+  }
+}
+
+#[tokio::test]
+async fn rejected_image_headers_have_one_cause_and_a_separate_http_result()
+ {
+  use sousarc_logging::{Code, Event, Level, Relation, Stage};
+  let (up, handle) = fixture().await;
+  for revision in [1, 4] {
+    let (logger, sink) = crate::logging_tests::capture();
+    let app = sousarc_transport::observation::wrap(
+      routes().with_state(up.clone()),
+      logger,
+      "",
+    );
+    let reply = app
+      .oneshot(
+        Request::get(format!(
+          "/documents/{}/images/{NODE}?revision={revision}",
+          handle.id
+        ))
+        .header(header::AUTHORIZATION, "Bearer images")
+        .body(Body::empty())
+        .unwrap(),
+      )
+      .await
+      .unwrap();
+    assert_eq!(reply.status(), StatusCode::BAD_GATEWAY);
+    let rows = sink.rows();
+    let mut errors = rows
+      .iter()
+      .filter(|r| r.code == Some(Code::InvalidResponse));
+    let cause = errors.next().unwrap();
+    assert!(errors.next().is_none());
+    assert_eq!(cause.level, Level::Error);
+    assert_eq!(cause.stage, Some(Stage::Headers));
+    assert_eq!(
+      cause.event,
+      if revision == 1 {
+        Event::UpstreamBody
+      } else {
+        Event::ResourceOperation
+      }
+    );
+    assert!(rows.iter().any(|r| r.event
+      == Event::HttpResponse
+      && r.status == Some(502)
+      && r.refs.as_ref().is_some_and(|refs| {
+        refs.iter().any(|link| {
+          link.relation == Relation::CausedBy
+            && link.log_event_id == cause.log_event_id
+        })
+      })));
   }
 }

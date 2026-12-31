@@ -1,10 +1,14 @@
 use super::Plan;
 use anyhow::{Context, Result, ensure};
 use sousarc_layout::{
-  Build, BuildInfo, Environment, GitInfo, Mode, Paths, Role,
-  SCHEMA_VERSION,
+  Build, BuildInfo, Environment, GitInfo, LOG_SCHEMA_VERSION,
+  LogsBuildInfo, Mode, Paths, Role, SCHEMA_VERSION,
 };
-use std::{env, path::Path, process::Command};
+use std::{
+  env, io,
+  path::Path,
+  process::{Command, Stdio},
+};
 use time::{
   OffsetDateTime, format_description::well_known::Rfc3339,
 };
@@ -23,8 +27,7 @@ impl Provenance {
     let git = git_info(workspace)?;
     let rustc = rustc_info(workspace)?;
     let target = host_target(&rustc)?;
-    let version =
-      rustc.lines().next().context("Missing rustc version")?;
+    let version = tool_release(&rustc, "rustc")?;
     let cargo = command_output(
       cargo.current_dir(workspace).arg("--version"),
       "Cargo version",
@@ -34,8 +37,8 @@ impl Provenance {
       environment: Environment {
         os: env::consts::OS.into(),
         arch: env::consts::ARCH.into(),
-        rustc: version.into(),
-        cargo,
+        rustc: version,
+        cargo: tool_release(&cargo, "cargo")?,
         target: target.into(),
       },
       built_at: OffsetDateTime::now_utc().format(&Rfc3339)?,
@@ -52,6 +55,8 @@ impl Provenance {
     let info = BuildInfo {
       schema_version: SCHEMA_VERSION,
       ssdf_schema_version: Some(sousarc_ssdf::SCHEMA_VERSION),
+      log_schema_version: (target != "web")
+        .then_some(LOG_SCHEMA_VERSION),
       component: role,
       version: env!("CARGO_PKG_VERSION").into(),
       git: self.git.clone(),
@@ -71,8 +76,16 @@ impl Provenance {
       },
       paths: Paths::for_role(role),
     };
-    info.validate(role)?;
-    Ok(serde_json::to_string(&info)?)
+    let bytes = serde_json::to_string(&info)?;
+    BuildInfo::check_public(bytes.as_bytes(), role)?;
+    Ok(bytes)
+  }
+
+  pub(super) fn logs_json(
+    &self,
+    binary: &Path,
+  ) -> Result<Vec<u8>> {
+    LogsBuildInfo::generate(binary, &self.environment.target)
   }
 }
 
@@ -81,7 +94,9 @@ pub(super) fn rustc_info(workspace: &Path) -> Result<String> {
     .or_else(|| env::var_os("CARGO_BUILD_RUSTC"))
     .unwrap_or_else(|| "rustc".into());
   command_output(
-    Command::new(rustc).current_dir(workspace).arg("-vV"),
+    sousarc_installer::child::command(rustc)
+      .current_dir(workspace)
+      .arg("-vV"),
     "rustc version",
   )
 }
@@ -90,65 +105,65 @@ pub(super) fn host_target(rustc: &str) -> Result<&str> {
   rustc
     .lines()
     .find_map(|line| line.strip_prefix("host: "))
-    .filter(|target| !target.is_empty())
+    .filter(|target| *target == BuildInfo::NATIVE_TARGET)
     .context("Missing host target in rustc version")
 }
 
 fn git_info(workspace: &Path) -> Result<GitInfo> {
   let commit = command_output(
-    Command::new("git")
+    sousarc_installer::child::command("git")
       .current_dir(workspace)
       .args(["rev-parse", "HEAD"]),
     "Git commit",
   )?;
-  let branch = Command::new("git")
+  // Drain without retaining paths. Branch names are arbitrary input and
+  // have no role in checking the commit or the signed artifact.
+  let mut child = sousarc_installer::child::command("git")
     .current_dir(workspace)
-    .args(["symbolic-ref", "--quiet", "HEAD"])
-    .output()
-    .context("Read Git branch")?;
-  let branch = if branch.status.success() {
-    let reference = String::from_utf8(branch.stdout)?;
-    Some(
-      reference
-        .trim()
-        .strip_prefix("refs/heads/")
-        .context("Invalid Git branch")?
-        .to_owned(),
-    )
-  } else {
-    ensure!(
-      branch.status.code() == Some(1),
-      "Read Git branch: {}",
-      branch.status
-    );
-    None
-  };
-  let status = command_output(
-    Command::new("git").current_dir(workspace).args([
+    .args([
       "status",
       "--porcelain=v1",
       "--untracked-files=normal",
-    ]),
-    "Git status",
-  )?;
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::piped())
+    .stderr(Stdio::null())
+    .spawn()
+    .context("Git status")?;
+  let size = io::copy(
+    &mut child.stdout.take().context("Git status")?,
+    &mut io::sink(),
+  );
+  ensure!(child.wait()?.success(), "Git status");
   Ok(GitInfo {
     commit,
-    branch,
-    dirty: !status.is_empty(),
+    branch: None,
+    dirty: size? != 0,
   })
+}
+
+fn tool_release(output: &str, tool: &str) -> Result<String> {
+  let mut parts = output.split_ascii_whitespace();
+  ensure!(
+    parts.next() == Some(tool),
+    "Unexpected tool version"
+  );
+  let version = parts.next().context("Missing tool version")?;
+  Ok(format!("{tool} {version}"))
 }
 
 fn command_output(
   command: &mut Command,
-  what: &str,
+  what: &'static str,
 ) -> Result<String> {
-  let output = command
-    .output()
-    .with_context(|| format!("Read {what}"))?;
-  ensure!(
-    output.status.success(),
-    "Read {what}: {}",
-    output.status
-  );
-  Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+  let (status, bytes) =
+    sousarc_installer::child::capture(command, 4096)
+      .context(what)?;
+  ensure!(status.success(), "Cannot read build metadata");
+  Ok(
+    std::str::from_utf8(&bytes)
+      .context(what)?
+      .trim()
+      .to_owned(),
+  )
 }

@@ -9,11 +9,12 @@ mod tokens;
 
 use crate::{
   Auth,
+  observation::{Attempt, route},
   records::{Stored, load, now},
 };
 use axum::{
   Json, Router,
-  extract::{DefaultBodyLimit, State},
+  extract::{DefaultBodyLimit, FromRequestParts, State},
   http::{HeaderMap, StatusCode, header},
   middleware::map_response,
   response::{IntoResponse, Response},
@@ -21,6 +22,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use sousarc_logging::Operation;
 use sousarc_store::Batch;
 use std::sync::Arc;
 
@@ -38,6 +40,20 @@ struct OAuth {
   consents: Arc<consent::Consents>,
 }
 
+struct RequestOAuth(OAuth);
+
+impl FromRequestParts<OAuth> for RequestOAuth {
+  type Rejection = std::convert::Infallible;
+  async fn from_request_parts(
+    parts: &mut axum::http::request::Parts,
+    state: &OAuth,
+  ) -> std::result::Result<Self, Self::Rejection> {
+    let mut state = state.clone();
+    state.auth.1 = parts.extensions.get::<Attempt>().cloned();
+    Ok(Self(state))
+  }
+}
+
 impl Auth {
   /// Content maps the public endpoints and discovery URLs to these fixed routes.
   pub fn oauth_router(&self) -> Router {
@@ -50,13 +66,17 @@ impl Auth {
 }
 
 fn build(state: OAuth) -> Router {
-  let mcp_metadata = get(|State(s): State<OAuth>| async move {
-    resource_metadata(&s, MCP)
-  });
+  let discovery = |method| {
+    route(&state.auth, Operation::OauthDiscovery, method)
+  };
+  let mcp_metadata =
+    discovery(get(|State(s): State<OAuth>| async move {
+      resource_metadata(&s, MCP)
+    }));
   Router::new()
     .route(
       "/.well-known/oauth-authorization-server",
-      get(metadata),
+      discovery(get(metadata)),
     )
     .route(
       "/.well-known/oauth-protected-resource",
@@ -68,35 +88,42 @@ fn build(state: OAuth) -> Router {
     )
     .route(
       "/.well-known/oauth-protected-resource/api/v1/external",
-      get(|State(s): State<OAuth>| async move {
+      discovery(get(|State(s): State<OAuth>| async move {
         resource_metadata(&s, REST)
-      }),
+      })),
     )
     .route(
       "/oauth/authorize",
-      get(consent::authorize).post(consent::decide),
+      route(
+        &state.auth,
+        Operation::OauthAuthorize,
+        get(consent::authorize),
+      )
+      .merge(route(
+        &state.auth,
+        Operation::OauthConsent,
+        post(consent::decide),
+      )),
     )
-    .route("/oauth/token", post(tokens::exchange))
-    .route("/oauth/revoke", post(tokens::revoke))
+    .route(
+      "/oauth/token",
+      route(
+        &state.auth,
+        Operation::OauthExchange,
+        post(tokens::exchange),
+      ),
+    )
+    .route(
+      "/oauth/revoke",
+      route(
+        &state.auth,
+        Operation::OauthRevoke,
+        post(tokens::revoke),
+      ),
+    )
     .layer(DefaultBodyLimit::max(16 * 1024))
     .layer(map_response(private_response))
     .with_state(state)
-}
-
-// Match the authority audit stream. Only validated identifiers go here.
-fn audit(
-  action: &'static str,
-  user: &str,
-  grant: Option<&str>,
-  target: Option<&sousarc_model::external::GrantTarget>,
-) {
-  eprintln!(
-    "{}",
-    json!({
-      "event":"oauth", "time":now(), "action":action, "user":user,
-      "grant_id":grant.map(|id|format!("oauth:{id}")), "target":target,
-    })
-  );
 }
 
 async fn private_response(mut response: Response) -> Response {
@@ -198,7 +225,7 @@ impl Scopes {
 type Result<T> = std::result::Result<T, Error>;
 
 #[derive(Debug, Clone, Copy)]
-enum Error {
+pub(crate) enum Error {
   Request,
   Client,
   Target,
@@ -210,6 +237,7 @@ enum Error {
   Login,
   Busy,
   Service,
+  Unknown,
 }
 impl Error {
   fn status(self) -> StatusCode {
@@ -217,7 +245,9 @@ impl Error {
       Self::Forbidden => StatusCode::FORBIDDEN,
       Self::Login => StatusCode::UNAUTHORIZED,
       Self::Busy => StatusCode::TOO_MANY_REQUESTS,
-      Self::Service => StatusCode::SERVICE_UNAVAILABLE,
+      Self::Service | Self::Unknown => {
+        StatusCode::SERVICE_UNAVAILABLE
+      }
       _ => StatusCode::BAD_REQUEST,
     }
   }
@@ -232,19 +262,42 @@ impl Error {
       Self::ResponseType => "unsupported_response_type",
       Self::Forbidden => "access_denied",
       Self::Login => "login_required",
-      Self::Busy | Self::Service => "temporarily_unavailable",
+      Self::Busy | Self::Service | Self::Unknown => {
+        "temporarily_unavailable"
+      }
     }
   }
 }
 impl IntoResponse for Error {
   fn into_response(self) -> Response {
-    (self.status(), Json(json!({"error":self.name()})))
-      .into_response()
+    let mut response =
+      (self.status(), Json(json!({"error":self.name()})))
+        .into_response();
+    response.extensions_mut().insert(self);
+    response
   }
 }
 impl From<anyhow::Error> for Error {
-  fn from(_: anyhow::Error) -> Self {
-    Self::Service
+  fn from(error: anyhow::Error) -> Self {
+    if error
+      .downcast_ref::<sousarc_logging::storage::DbFailure>()
+      .is_some_and(|db| {
+        db.outcome == sousarc_logging::Outcome::Unknown
+      })
+    {
+      Self::Unknown
+    } else {
+      Self::Service
+    }
+  }
+}
+
+impl From<crate::router::Error> for Error {
+  fn from(error: crate::router::Error) -> Self {
+    match error {
+      crate::router::Error::Unknown => Self::Unknown,
+      _ => Self::Service,
+    }
   }
 }
 
@@ -253,20 +306,9 @@ async fn read<T: DeserializeOwned>(
   key: String,
   missing: Error,
 ) -> Result<Stored<T>> {
-  load(&auth.0.store, key).await?.ok_or(missing)
-}
-
-async fn commit(
-  auth: &Auth,
-  batch: Batch,
-  expires: u64,
-  conflict: Error,
-) -> Result<()> {
-  if auth.0.store.commit_before(batch, Some(expires)).await? {
-    Ok(())
-  } else {
-    Err(conflict)
-  }
+  crate::observation::quiet(load(&auth.0.store, key))
+    .await?
+    .ok_or(missing)
 }
 
 fn resource_path<'a>(

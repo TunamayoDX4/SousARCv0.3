@@ -1,3 +1,4 @@
+use super::decision;
 use axum::{
   Json, Router,
   body::{Body, to_bytes},
@@ -10,6 +11,7 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sousarc_auth::Auth;
+use sousarc_logging::{Code, LogContext, Operation, Stage};
 use sousarc_model::{User, external::ExternalAccess};
 use tower::ServiceExt;
 use uuid::Uuid;
@@ -58,15 +60,26 @@ async fn issue(
   let input =
     Json::<DelegationRequest>::from_request(req, &mcp).await;
   let session = mcp.auth.delegation_session(&headers).await?;
-  let Json(input) = input.map_err(|error| error.status())?;
-  if !input.extra.is_empty() {
-    return Err(StatusCode::UNPROCESSABLE_ENTITY);
-  }
-  mcp.check_book(session.user(), input.book).await?;
-  let grant = mcp
-    .auth
-    .issue_search_delegation(session, input.book)
-    .await?;
+  let book = match input {
+    Ok(Json(input)) if input.extra.is_empty() => Ok(input.book),
+    Ok(_) => Err(StatusCode::UNPROCESSABLE_ENTITY),
+    Err(error) => Err(error.status()),
+  };
+  let book = match book {
+    Ok(book) => book,
+    Err(status) => {
+      decision(
+        Operation::DelegationIssue,
+        Stage::Decode,
+        Some(Code::AuthRejected),
+      )
+      .await;
+      return Err(status);
+    }
+  };
+  mcp.check_book(session.user(), book).await?;
+  let grant =
+    mcp.auth.issue_search_delegation(session, book).await?;
   Ok((StatusCode::CREATED, Json(grant)).into_response())
 }
 
@@ -82,8 +95,10 @@ impl Mcp {
         .body(Body::empty())
         .expect("valid Book revision URI");
     let response =
-      self.read.clone().oneshot(request).await.unwrap();
-    match response.status() {
+      LogContext::bind(self.read.clone().oneshot(request))
+        .await
+        .unwrap();
+    let result = match response.status() {
       StatusCode::OK => Ok(()),
       // Give invisible and absent Books the same response.
       StatusCode::FORBIDDEN | StatusCode::NOT_FOUND => {
@@ -91,7 +106,17 @@ impl Mcp {
       }
       StatusCode::UNAUTHORIZED => Err(StatusCode::UNAUTHORIZED),
       _ => Err(StatusCode::SERVICE_UNAVAILABLE),
-    }
+    };
+    let failure = result.err().map(|status| {
+      if status.is_server_error() {
+        Code::AuthUnavailable
+      } else {
+        Code::AuthRejected
+      }
+    });
+    decision(Operation::AccessCheck, Stage::Lookup, failure)
+      .await;
+    result
   }
 }
 
@@ -175,7 +200,9 @@ impl Service for Mcp {
       .body(Body::from(Value::Object(arguments).to_string()))
       .expect("valid search request");
     let response =
-      self.read.clone().oneshot(request).await.unwrap();
+      LogContext::bind(self.read.clone().oneshot(request))
+        .await
+        .unwrap();
     match response.status() {
       StatusCode::OK => {}
       StatusCode::BAD_REQUEST

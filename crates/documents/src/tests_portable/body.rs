@@ -1,5 +1,9 @@
 use super::*;
 use crate::catalog::{WorkingEntry, WorkingVersion, decode};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::io::Write;
 
 fn legacy(text: &str) -> Document {
@@ -268,7 +272,7 @@ async fn legacy_replace_cannot_erase_a_formula_but_merge_and_copy_are_allowed()
       StatusCode::BAD_REQUEST,
     )
     .await;
-  assert_eq!(error["error"], "invalid_document");
+  assert!(error["error"] == "invalid_document");
   f.send(
     &format!("{url}/apply"),
     apply(&plan),

@@ -1,4 +1,4 @@
-import { execFileSync } from 'node:child_process'
+import { childOutput } from '../childProcess.ts'
 import { expect, type Locator, type Page } from '@playwright/test'
 import { button } from './auth-helpers.ts'
 import { article, book, edit, entry, header, life, money, seedTags, test, titleField, tree } from './editor-library.ts'
@@ -30,13 +30,13 @@ async function download(page: Page, input: object, title: string) {
   expect(reply.request().postDataJSON()).toEqual(input)
   expect(file.suggestedFilename()).toBe('Markdown-' + title + '.zip')
   // Open the browser's saved ZIP, verifying member CRCs without extracting server-provided paths.
-  const files: Record<string, string> = JSON.parse(execFileSync('python3', ['-c', `
+  const files: Record<string, string> = JSON.parse(childOutput('archive', 'python3', ['-c', `
 import json, sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as z:
     assert z.testzip() is None
     assert len(z.namelist()) == len(set(z.namelist()))
     print(json.dumps({p:z.read(p).decode('utf-8') for p in z.namelist()}, ensure_ascii=False))
-`, await file.path()], { encoding: 'utf8', maxBuffer: 4 * 1024 * 1024 }))
+`, await file.path()], { maxBuffer: 4 * 1024 * 1024 }))
   const manifest: { resolution: string; documents: Row[] } = JSON.parse(files['manifest.json'])
   const rows = manifest.documents
   const diagnostics = rows.reduce((sum, row) => sum + row.diagnostics.length, 0)

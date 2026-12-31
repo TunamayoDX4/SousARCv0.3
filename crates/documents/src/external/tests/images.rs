@@ -2,6 +2,7 @@ use super::*;
 use axum::Extension;
 use sousarc_images::{ImageConfig, ImageService};
 use sousarc_model::external::images::IMAGE_NODE_BATCH;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   path::PathBuf,

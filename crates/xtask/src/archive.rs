@@ -4,7 +4,9 @@ use anyhow::{Context, Result, ensure};
 use flate2::{Compression, write::GzEncoder};
 use sha2::{Digest, Sha256};
 use sousarc_installer::InstallerArgs;
-use sousarc_layout::{Layout, Mode, Role, absolute_root};
+use sousarc_layout::{
+  Layout, LogsPaths, Mode, Role, absolute_root,
+};
 use std::{
   fs::{self, File},
   io::{self, Seek, Write},
@@ -71,14 +73,22 @@ pub(crate) fn create(
       .iter()
       .map(|&role| Layout::new(&payload, role).executable()),
   );
+  if plan.includes_logs() {
+    executables.push(payload.join(LogsPaths::EXECUTABLE));
+  }
 
   let mut archive = NamedTempFile::new_in(stage.path())?;
   pack(archive.as_file_mut(), &root, &executables)?;
   let digest = publish(archive, &workspace, &out)?;
-  println!(
-    "インストーラ  {}\nアーカイブ SHA-256  {digest}\n索引 SHA-256  {index}",
-    out.display()
-  );
+  sousarc_installer::diagnostic::Progress::Archive {
+    archive: sousarc_installer::diagnostic::Fingerprint::new(
+      &digest,
+    )?,
+    index: sousarc_installer::diagnostic::Fingerprint::new(
+      &index,
+    )?,
+  }
+  .send()?;
   Ok(())
 }
 
@@ -180,6 +190,7 @@ mod tests {
   use flate2::read::GzDecoder;
   use sousarc_installer::distribution::Target;
   use sousarc_layout::BuildInfo;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::{collections::BTreeMap, io::Read};
 
   #[test]
@@ -245,7 +256,25 @@ fn main() {}
     ));
     let payload = root.join("payload");
     let layout = Layout::new(&payload, Role::Authority);
-    assert_eq!(files.len(), 4);
+    assert_eq!(
+      files.len(),
+      if cfg!(target_os = "linux") { 6 } else { 4 }
+    );
+    if cfg!(target_os = "linux") {
+      assert_eq!(
+        files[&payload.join(LogsPaths::EXECUTABLE)].0,
+        0o755
+      );
+      assert_eq!(
+        files[&payload.join(LogsPaths::BUILD_INFO)].0,
+        0o644
+      );
+      let index: serde_json::Value = serde_json::from_slice(
+        &files[&payload.join("sousarc-bundle.json")].1,
+      )?;
+      assert_eq!(index["version"], 3);
+      assert_eq!(index["logs"], true);
+    }
     assert_eq!(files[&exe].0, 0o755);
     assert_eq!(files[&layout.executable()].0, 0o755);
     assert_eq!(

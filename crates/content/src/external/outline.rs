@@ -128,13 +128,13 @@ mod tests {
       (Some("4.."), 4..=6),
       (Some("1..7"), 1..=6),
     ] {
-      assert_eq!(levels(range).ok(), Some(expected));
+      assert!(levels(range).ok() == Some(expected));
     }
     for invalid in [
       "0", "7", "..=7", "3..3", "4..=2", "1..=", " 2",
       "2..4..6", "",
     ] {
-      assert!(levels(Some(invalid)).is_err(), "{invalid}");
+      assert!(levels(Some(invalid)).is_err());
     }
   }
 }

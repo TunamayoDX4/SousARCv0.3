@@ -1,3 +1,7 @@
+#[expect(
+  clippy::disallowed_macros,
+  reason = "Cargo requires these two constant build directives"
+)]
 fn main() {
   println!("cargo::rerun-if-changed=build.rs");
   // Unoptimized WASM can hold 16 formula frames in each of 17

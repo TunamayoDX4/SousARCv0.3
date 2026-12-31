@@ -1,0 +1,32 @@
+[package]
+name = "sousarc-log-checks"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde_json.workspace = true
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true
+anyhow.workspace = true
+async-trait.workspace = true
+sha2.workspace = true
+tempfile = "3"
+syn = { version = "2", features = ["full", "parsing", "visit", "extra-traits"] }
+proc-macro2 = { version = "1", features = ["span-locations"] }
+quote = "1"
+sousarc-log-schema.workspace = true
+sousarc-log-reader.workspace = true
+sousarc-logging = { workspace = true, features = ["authority-audit", "log-view"] }
+tokio.workspace = true
+uuid.workspace = true
+regex = "1"
+blake3 = "1"
+sousarc-store.workspace = true
+sousarc-fjall = { path = "../fjall" }
+sousarc-postgres = { path = "../postgres" }
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+libc = "0.2"

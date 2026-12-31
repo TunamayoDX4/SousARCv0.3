@@ -32,7 +32,7 @@ test('invalid review data fails with an actionable path before rendering', () =>
     ['duplicate source', (data) => { data[0].sources.push(data[0].sources[0]) }, /重複/],
     ['duplicate finding', (data) => { data[0].findings.push(data[0].findings[0]) }, /重複/],
     ['wrong prefix', (data) => { data[0].findings[0].id = 'other-feature-finding' }, /始めて/],
-    ['cross-file source', (data) => { data[0].findings[0].sourceIds = [data[1].sources[0].id] }, /同じファイルに出典/],
+    ['cross-file source', (data) => { data[0].findings[0].sourceIds = [data[1].sources[0].id] }, /同じファイルに指定の出典/],
     ['empty evidence', (data) => { data[0].findings[0].sourceIds = [] }, /sourceIds/],
     ['missing source location', (data) => {
       data[0].sources[0].kind = 'code'

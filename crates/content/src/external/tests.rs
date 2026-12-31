@@ -1,3 +1,7 @@
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 mod batch;
 mod resolution;
 use super::*;
@@ -518,7 +522,7 @@ async fn data(r: Response) -> Bytes {
   to_bytes(r.into_body(), SMALL * 2).await.unwrap()
 }
 async fn success(r: Response) -> Value {
-  assert!(r.status().is_success(), "unexpected {}", r.status());
+  assert!(r.status().is_success());
   serde_json::from_slice(&data(r).await).unwrap()
 }
 
@@ -529,7 +533,8 @@ async fn concurrent_issuance_sliding_expiry_reclamation_and_restart()
   let path = dir.path().join("db");
   let owner = OWNER.parse().unwrap();
   let key = KEY.parse().unwrap();
-  let store = HandleStore::open(&path).unwrap();
+  let store =
+    HandleStore::new(sousarc_fjall::open(&path).unwrap());
   let (left, right) = tokio::join!(
     store.issue(owner, key, 100),
     store.issue(owner, key, 100)
@@ -547,7 +552,8 @@ async fn concurrent_issuance_sliding_expiry_reclamation_and_restart()
     .unwrap()
     .unwrap();
   drop(store);
-  let store = HandleStore::open(&path).unwrap();
+  let store =
+    HandleStore::new(sousarc_fjall::open(&path).unwrap());
   let last = store
     .lookup(owner, &first.id, 100 + week)
     .await
@@ -1325,11 +1331,7 @@ async fn navigation_hops_follow_the_configured_limit_and_protocol_types()
   ] {
     let reply =
       f.get("grant1", &format!("{base}&hops={value}")).await;
-    assert_eq!(
-      reply.status(),
-      StatusCode::BAD_REQUEST,
-      "{value}"
-    );
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
   }
   for value in [
     Value::Null,
@@ -1350,7 +1352,7 @@ async fn navigation_hops_follow_the_configured_limit_and_protocol_types()
       "list_document_relations",
       json!({"handle":source,"relation":"outgoing_links","hops":value}),
     ).await;
-    assert_eq!(reply["error"]["code"], -32602, "{value}");
+    assert_eq!(reply["error"]["code"], -32602);
   }
   assert!(f.a.navigation.lock().unwrap().is_empty());
 
@@ -1477,11 +1479,7 @@ async fn navigation_checks_authority_shape_before_updating_handle_leases()
       Some((StatusCode::OK, page.clone()));
     let response =
       f.get("grant1", &format!("{base}?{query}")).await;
-    assert_eq!(
-      response.status(),
-      StatusCode::BAD_GATEWAY,
-      "{query}: {page}"
-    );
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
   }
 
   let error = json!({"error":"traversal_too_large"});
@@ -1489,9 +1487,9 @@ async fn navigation_checks_authority_shape_before_updating_handle_leases()
     Some((StatusCode::PAYLOAD_TOO_LARGE, error.clone()));
   let rest = f.get("grant1", &format!("{base}?{links}")).await;
   assert_eq!(rest.status(), StatusCode::PAYLOAD_TOO_LARGE);
-  assert_eq!(
-    serde_json::from_slice::<Value>(&data(rest).await).unwrap(),
-    error
+  assert!(
+    serde_json::from_slice::<Value>(&data(rest).await).unwrap()
+      == error
   );
   let mcp = f.tool(
     "list_document_relations",
@@ -1873,7 +1871,7 @@ async fn mounted_mcp_checks_host_and_origin_without_path() {
       .body(Body::from(r#"{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}"#))
       .unwrap();
     let r = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(r.status(), status, "{host} {origin}");
+    assert_eq!(r.status(), status);
   }
 }
 
@@ -2116,11 +2114,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
   ] {
     let reply =
       f.get("grant1", &format!("{base}/{suffix}")).await;
-    assert_eq!(
-      reply.status(),
-      StatusCode::BAD_REQUEST,
-      "{suffix}"
-    );
+    assert_eq!(reply.status(), StatusCode::BAD_REQUEST);
   }
   let grant = f.mcp_grant("grant1").await;
   for (name, arguments) in [
@@ -2210,11 +2204,7 @@ async fn annotated_rejects_invalid_arguments_and_checks_revision_only_for_visibl
     let mut arguments = arguments;
     arguments["handle"] = json!(id);
     let reply = invoke(&grant, name, arguments.clone()).await;
-    assert_eq!(
-      reply.err().map(|e| e.0),
-      Some(-32602),
-      "{name}: {arguments}"
-    );
+    assert!(reply.err().map(|e| e.0) == Some(-32602));
   }
   assert_eq!(f.a.reads.load(SeqCst), 0);
   let stale = format!(
@@ -2318,10 +2308,7 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     "export?format=annotated&expected_revision=1",
     "section?format=annotated&heading=Missing",
   ] {
-    assert!(
-      !get(suffix).await.status().is_success(),
-      "{suffix}"
-    );
+    assert!(!get(suffix).await.status().is_success());
   }
   f.a.image_links_conflict.store(true, SeqCst);
   assert_eq!(
@@ -2369,7 +2356,7 @@ async fn annotated_current_reads_focus_and_only_commit_successful_session_reads(
     stale.extensions().get::<PendingSessionRead>().is_none()
   );
   let invalid = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","occurrence":1})).await;
-  assert_eq!(invalid.err().map(|e| e.0), Some(-32602));
+  assert!(invalid.err().map(|e| e.0) == Some(-32602));
   let reply = invoke(&grant,"get_section",json!({"session_code":"desk:YQ","format":"annotated","expected_revision":"0"})).await.ok().unwrap();
   let read =
     reply.extensions().get::<PendingRead>().unwrap().clone();

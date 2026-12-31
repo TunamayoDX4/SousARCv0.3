@@ -79,6 +79,7 @@ test('copies only public artifacts into a fresh deployment root with independent
     for (const path of [
       'etc/sousarc/' + role + '/tls',
       'var/lib/sousarc/' + role + '/db',
+      'var/lib/sousarc/' + role + '/log-state/maintenance',
       'var/lib/sousarc/' + role + '/connect-keys/private',
       'var/lib/sousarc/' + role + '/connect-keys/public',
       'var/log/sousarc/' + role,
@@ -88,6 +89,12 @@ test('copies only public artifacts into a fresh deployment root with independent
     }
   }
   expect(await readdir(join(root, 'var/lib/sousarc/authority/images'))).toEqual([])
+  for (const dir of ['log-keys', 'log-admin']) {
+    const authorityDir = join(root, 'var/lib/sousarc/authority', dir)
+    expect(await readdir(dir === 'log-keys' ? authorityDir : join(authorityDir, 'used'))).toEqual([])
+    if (process.platform !== 'win32') expect((await lstat(authorityDir)).mode & 0o777).toBe(0o700)
+    await expect(lstat(join(root, 'var/lib/sousarc/content', dir))).rejects.toMatchObject({ code: 'ENOENT' })
+  }
   expect(await readdir(join(root, share, 'dictionaries'))).toEqual([])
   const binary = artifacts[0]
   await writeFile(join(root, binary), 'changed')

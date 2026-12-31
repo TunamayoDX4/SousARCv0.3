@@ -1,6 +1,18 @@
 use super::*;
 use sousarc_layout::Layout;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::fs;
+
+// The Rust test harness prints the Debug representation of returned
+// errors. Discard fixture and subprocess errors before that boundary.
+#[derive(Debug)]
+pub(super) struct TestFailure;
+
+impl<E: Into<anyhow::Error>> From<E> for TestFailure {
+  fn from(_: E) -> Self {
+    Self
+  }
+}
 
 pub(super) const AUTHORITY: &str = r#"
 [authority]
@@ -54,7 +66,7 @@ secret_key_env = "postgresql://user:private-db@example.invalid/db"
 
 fn assert_env_warnings(report: &Report) {
   assert_eq!(report.failures, 0);
-  let output = report.lines.join("\n");
+  let output = report.lines().join("\n");
   for secret in ["private-", "://", "-----BEGIN", "\x1b"] {
     assert!(!output.contains(secret));
   }
@@ -65,20 +77,97 @@ fn assert_env_warnings(report: &Report) {
     "images.storages.*.access_key_env",
     "images.storages.*.secret_key_env",
   ] {
-    assert!(
-      report.lines.iter().any(|line| {
-        line.starts_with("警告")
-          && line.contains(key)
-          && line.contains("環境変数名")
-      }),
-      "{key}"
-    );
+    assert!(report.lines().iter().any(|line| {
+      line.starts_with("警告")
+        && line.contains(key)
+        && line.contains("環境変数名")
+    }));
   }
 }
 
 #[test]
+fn report_formats_only_classified_problems_and_warnings()
+-> Result<(), TestFailure> {
+  let mut report = Report::default();
+  report.check(Label::ReadConfig(Role::Authority), Ok(()));
+  for error in [
+    anyhow::anyhow!("private-cause\nprivate-path"),
+    std::io::Error::new(
+      std::io::ErrorKind::PermissionDenied,
+      "private-io",
+    )
+    .into(),
+  ] {
+    assert!(
+      report
+        .check::<()>(
+          Label::ReadConfig(Role::Content),
+          Err(Problem::classify(error)),
+        )
+        .is_none()
+    );
+  }
+  report.unchecked(Detail::StoredSchema);
+  report.warn(Detail::DictionaryRelay);
+  assert_eq!(report.failures(), 2);
+  assert!(
+    report.lines()
+      == [
+        "正常  authority の設定読込",
+        "失敗  content の設定読込\n対象の配置・設定と読取権限を確認してください。",
+        "失敗  content の設定読込\nアクセス権限がありません",
+        "未確認  既存 DB・保存済み文書のスキーマ版",
+        "警告  content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。",
+      ]
+  );
+  let display = report.to_string();
+  assert!(display == "検証失敗 2 項目
+　正常  authority の設定読込
+　失敗  content の設定読込
+　対象の配置・設定と読取権限を確認してください。
+　失敗  content の設定読込
+　アクセス権限がありません
+　未確認  既存 DB・保存済み文書のスキーマ版
+　警告  content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。");
+  assert!(format!("{report:?}") == display);
+  let mut warnings = Vec::new();
+  report.write_warnings_to(&mut warnings)?;
+  assert!(warnings == "警告  content.search_dictionary の IPADIC ミラーを読み込めません。権威サーバーへ中継します。\n".as_bytes());
+  Ok(())
+}
+
+#[test]
+fn environment_groups_known_keys_and_hides_unknown_settings()
+-> Result<(), TestFailure> {
+  let mut config = sousarc_config::validate(
+    Role::Authority,
+    Path::new("authority-server.toml"),
+    &unsafe_env_names(),
+  )?;
+  config
+    .environment
+    .get_mut("postgresql://user:private-db@example.invalid/db")
+    .expect("shared database and S3 fixture")
+    .insert("private-key\nprivate-value");
+  let mut report = Report::default();
+  environment(&mut report, Role::Authority, &config, true);
+  assert_env_warnings(&report);
+  let lines = report.lines();
+  assert!(lines.iter().any(|line| {
+    line == "警告  authority images.storages.*.secret_key_env、設定項目（非表示）、storage.url_env 環境変数名を確認してください。"
+  }));
+  let mut warnings = Vec::new();
+  report.write_warnings_to(&mut warnings)?;
+  assert!(
+    !String::from_utf8_lossy(&warnings).contains("private-")
+  );
+  assert!(!report.to_string().contains("private-"));
+  Ok(())
+}
+
+#[test]
 fn config_warns_for_hidden_names_without_checking_the_process()
--> Result<()> {
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let path = dir.path().join("authority-server.toml");
   let text = unsafe_env_names();
@@ -88,15 +177,17 @@ fn config_warns_for_hidden_names_without_checking_the_process()
     role: None,
   })?;
   assert_env_warnings(&report);
-  assert!(!report.lines.join("\n").contains("現在のプロセス"));
+  assert!(
+    !report.lines().join("\n").contains("現在のプロセス")
+  );
   report.finish()?;
-  assert_eq!(fs::read_to_string(path)?, text);
+  assert!(fs::read_to_string(path)? == text);
   Ok(())
 }
 
 #[test]
 fn config_path_stays_hidden_in_both_load_and_validation_errors()
--> Result<()> {
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let root = dir
     .path()
@@ -106,23 +197,23 @@ fn config_path_stays_hidden_in_both_load_and_validation_errors()
     path: path.clone(),
     role: None,
   };
-  let error = inspect(&check).err().unwrap();
+  let error =
+    inspect(&check).expect_err("missing config must fail");
   assert!(!format!("{error:#}").contains("private-path"));
   fs::create_dir_all(root)?;
   fs::write(path, AUTHORITY.replace("tls/authority.key", ""))?;
   let report = inspect(&check)?;
-  let output = report.lines.join("\n");
+  let output = report.lines().join("\n");
   assert_eq!(report.failures, 1);
   assert!(output.contains("authority.key"));
-  assert!(output.contains(display::HIDDEN));
   assert!(!output.contains("private-path"));
   Ok(())
 }
 
 #[cfg(unix)]
 #[test]
-fn normalized_url_in_config_path_is_still_hidden() -> Result<()>
-{
+fn normalized_url_in_config_path_is_still_hidden()
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let root = dir
     .path()
@@ -132,15 +223,14 @@ fn normalized_url_in_config_path_is_still_hidden() -> Result<()>
   fs::write(&path, "[authority")?;
   let report = inspect(&Check::Config { path, role: None })?;
   assert_eq!(report.failures, 1);
-  let output = report.lines.join("\n");
-  assert!(output.contains(display::HIDDEN));
+  let output = report.lines().join("\n");
   assert!(!output.contains("private-path"));
   Ok(())
 }
 
 #[test]
 fn config_checks_original_without_repairing_or_exposing_values()
--> Result<()> {
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let path = dir.path().join("authority-server.toml");
   fs::write(&path, AUTHORITY)?;
@@ -160,7 +250,9 @@ fn config_checks_original_without_repairing_or_exposing_values()
       validate_source(&mut report, &sources[0]).is_none()
     );
     assert_eq!(report.failures, 1);
-    assert!(!report.lines.join("\n").contains("private-value"));
+    assert!(
+      !report.lines().join("\n").contains("private-value")
+    );
     assert!(
       run(&Check::Config {
         path: path.clone(),
@@ -168,14 +260,14 @@ fn config_checks_original_without_repairing_or_exposing_values()
       })
       .is_err()
     );
-    assert_eq!(fs::read_to_string(&path)?, text);
+    assert!(fs::read_to_string(&path)? == text);
   }
   Ok(())
 }
 
 #[test]
 fn config_checks_both_original_files_and_can_select_one()
--> Result<()> {
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let a = Layout::new(dir.path(), Role::Authority);
   let c = Layout::new(dir.path(), Role::Content);
@@ -194,13 +286,13 @@ fn config_checks_both_original_files_and_can_select_one()
   check(Some(Role::Authority))?;
   assert!(check(Some(Role::Content)).is_err());
   assert!(check(None).is_err());
-  assert_eq!(fs::read_to_string(c.config())?, "[content]\n");
+  assert!(fs::read_to_string(c.config())? == "[content]\n");
   Ok(())
 }
 
 #[test]
 fn config_compares_normalized_public_urls_without_rewriting_them()
--> Result<()> {
+-> Result<(), TestFailure> {
   let dir = tempfile::tempdir()?;
   let a = dir.path().join("authority-server.toml");
   let c = dir.path().join("content-server.toml");
@@ -250,27 +342,25 @@ fn config_compares_normalized_public_urls_without_rewriting_them()
     fs::write(&a, &auth)?;
     fs::write(&c, &content)?;
     let report = inspect_pair(None)?;
-    let output = report.lines.join("\n");
+    let output = report.lines().join("\n");
     assert_eq!(
       report.failures,
-      usize::from(mismatch.is_some()),
-      "{output}"
+      usize::from(mismatch.is_some())
     );
     assert!(output.contains("content.public_url"));
     assert!(!output.contains("://"));
     if let Some(key) = mismatch {
       assert!(
-        output.contains("不一致") && output.contains(key),
-        "{output}"
+        output.contains("不一致") && output.contains(key)
       );
     }
-    assert_eq!(fs::read_to_string(&a)?, auth);
-    assert_eq!(fs::read_to_string(&c)?, content);
+    assert!(fs::read_to_string(&a)? == auth);
+    assert!(fs::read_to_string(&c)? == content);
   }
   for role in Role::ALL {
     let report = inspect_pair(Some(role))?;
     assert_eq!(report.failures, 0);
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
         && line.contains("content.public_url")
         && line.contains("auth.public_path")
@@ -281,7 +371,7 @@ fn config_compares_normalized_public_urls_without_rewriting_them()
   let report = inspect_pair(None)?;
   assert_eq!(report.failures, 1);
   assert!(
-    report.lines.join("\n").contains("auth.public_origin")
+    report.lines().join("\n").contains("auth.public_origin")
   );
   Ok(())
 }
@@ -291,6 +381,7 @@ mod signed {
   use super::*;
   use crate::permissions::Policy;
   use sousarc_layout::{Paths, signature};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::collections::BTreeMap;
 
   fn info(
@@ -309,7 +400,7 @@ mod signed {
       "paths": Paths::for_role(role),
     });
     BuildInfo::decode(json.to_string().as_bytes(), role)
-      .unwrap()
+      .unwrap_or_else(|_| panic!("invalid build fixture"))
   }
 
   fn prepare(
@@ -334,7 +425,10 @@ mod signed {
         layout.log(),
         layout.cache(),
         layout.dictionaries(),
-      ] {
+      ]
+      .into_iter()
+      .chain(layout.logging_directories())
+      {
         fs::create_dir_all(dir)?;
       }
       let bytes =
@@ -397,7 +491,7 @@ mod signed {
 
   #[test]
   fn ssdf_checks_signed_server_and_web_versions_without_opening_db()
-  -> Result<()> {
+  -> Result<(), TestFailure> {
     let expected = sousarc_ssdf::SCHEMA_VERSION;
     for (a, c, web, success) in [
       (Some(expected), Some(expected), Some(expected), true),
@@ -431,9 +525,9 @@ mod signed {
         .is_ok(),
         success
       );
-      assert_eq!(
-        fs::read_to_string(database.join("marker"))?,
-        "existing data"
+      assert!(
+        fs::read_to_string(database.join("marker"))?
+          == "existing data"
       );
       let content = Layout::new(dir.path(), Role::Content);
       fs::write(content.web_info(), b"tampered")?;
@@ -447,23 +541,23 @@ mod signed {
     let mut report = Report::default();
     schema_version(
       &mut report,
-      "authority",
+      Component::Service(Role::Authority),
       &info(Role::Authority, false, None),
     );
     schema_version(
       &mut report,
-      "content",
+      Component::Service(Role::Content),
       &info(Role::Content, false, Some(expected)),
     );
     schema_version(
       &mut report,
-      "web",
+      Component::Web,
       &info(Role::Content, true, Some(expected + 1)),
     );
     assert_eq!(report.failures, 2);
-    assert!(report.lines[0].contains("不明"));
-    assert!(report.lines[1].contains("一致"));
-    assert!(report.lines[2].contains("不一致"));
+    assert!(report.lines()[0].contains("不明"));
+    assert!(report.lines()[1].contains("一致"));
+    assert!(report.lines()[2].contains("不一致"));
 
     let dir = tempfile::tempdir()?;
     prepare(
@@ -479,7 +573,7 @@ mod signed {
 
   #[test]
   fn startup_checks_the_configured_name_before_connecting()
-  -> Result<()> {
+  -> Result<(), TestFailure> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();
     let version = Some(sousarc_ssdf::SCHEMA_VERSION);
@@ -503,11 +597,11 @@ mod signed {
     let config = Layout::new(root, Role::Content).config();
     // Matching loopback ports are not sufficient for TLS.
     let report = inspect(&check)?;
-    let output = report.lines.join("\n");
-    assert_eq!(report.failures, 1, "{output}");
+    let output = report.lines().join("\n");
+    assert_eq!(report.failures, 1);
     assert!(output.contains("失敗  原典サーバー証明書"));
     assert!(
-      output.contains("localhost")
+      !output.contains("localhost")
         && output.contains("ホスト名")
     );
     assert!(output.contains("正常  クライアント証明書"));
@@ -522,12 +616,11 @@ mod signed {
     ] {
       fs::write(&config, CONTENT.replace("localhost", host))?;
       let report = inspect(&check)?;
-      let output = report.lines.join("\n");
-      assert_eq!(report.failures, 0, "{output}");
+      let output = report.lines().join("\n");
+      assert_eq!(report.failures, 0);
       assert!(
         output
-          .contains(&format!("{status}  原典サーバー証明書")),
-        "{output}"
+          .contains(&format!("{status}  原典サーバー証明書"))
       );
       assert!(output.contains("別ホスト"));
     }
@@ -567,7 +660,7 @@ mod signed {
 
   #[test]
   fn startup_skips_peer_checks_for_single_service_deployments()
-  -> Result<()> {
+  -> Result<(), TestFailure> {
     let dir = tempfile::tempdir()?;
     let cert_dir = dir.path().join("certs");
     crate::certs::generate(&cert_dir)?;
@@ -576,13 +669,13 @@ mod signed {
       prepare_local_tls(&root, &[role], &cert_dir)?;
       let report = inspect(&Check::Startup { dest: root })?;
       assert_eq!(report.failures, 0);
-      assert!(report.lines.iter().any(|line| {
+      assert!(report.lines().iter().any(|line| {
         line.starts_with("未確認")
           && line.contains("content.public_url")
       }));
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.starts_with("未確認")
             && line.contains("内部 TLS 証明書"))
@@ -593,7 +686,7 @@ mod signed {
 
   #[test]
   fn startup_and_preview_check_public_urls_independently_of_listeners()
-  -> Result<()> {
+  -> Result<(), TestFailure> {
     let dir = tempfile::tempdir()?;
     let cert_dir = dir.path().join("certs");
     crate::certs::generate(&cert_dir)?;
@@ -616,17 +709,13 @@ mod signed {
       fs::write(&c, &content)?;
       let report =
         inspect(&Check::Startup { dest: root.clone() })?;
-      assert_eq!(
-        report.failures, failures,
-        "{:?}",
-        report.lines
-      );
+      assert_eq!(report.failures, failures);
       assert!(
         report
-          .lines
+          .lines()
           .iter()
           .any(|line| line.starts_with("未確認")
-            && line.contains("公開ポート 443"))
+            && line.contains("直接接続設定"))
       );
       #[cfg(target_os = "linux")]
       {
@@ -643,14 +732,10 @@ mod signed {
             &content,
           )?,
         )?;
-        assert_eq!(
-          preview.failures, failures,
-          "{:?}",
-          preview.lines
-        );
+        assert_eq!(preview.failures, failures);
         assert_eq!(
           preview
-            .lines
+            .lines()
             .join("\n")
             .contains("content.public_url"),
           failures != 0
@@ -661,7 +746,8 @@ mod signed {
   }
 
   #[test]
-  fn startup_checks_both_trust_stores() -> Result<()> {
+  fn startup_checks_both_trust_stores()
+  -> Result<(), TestFailure> {
     let dir = tempfile::tempdir()?;
     let cert_dir = dir.path().join("certs");
     crate::certs::generate(&cert_dir)?;
@@ -680,12 +766,9 @@ mod signed {
         fs::read(cert_dir.join("public-ca.pem"))?,
       )?;
       let report = inspect(&check)?;
-      let output = report.lines.join("\n");
-      assert_eq!(report.failures, 1, "{output}");
-      assert!(
-        output.contains(&format!("失敗  {label}")),
-        "{output}"
-      );
+      let output = report.lines().join("\n");
+      assert_eq!(report.failures, 1);
+      assert!(output.contains(&format!("失敗  {label}")));
       assert!(output.contains("CA"));
       fs::write(ca, original)?;
     }
@@ -694,7 +777,7 @@ mod signed {
 
   #[test]
   fn startup_checks_tls_limits_paths_and_keeps_storage_unchanged()
-  -> Result<()> {
+  -> Result<(), TestFailure> {
     let dir = tempfile::tempdir()?;
     let root = dir.path().join("deployment");
     let cert_dir = dir.path().join("certs");
@@ -712,16 +795,15 @@ mod signed {
     let draft = root.join("authority-server.toml");
     fs::write(&draft, "invalid draft")?;
     run(&check)?;
-    assert_eq!(fs::read_to_string(&draft)?, "invalid draft");
+    assert!(fs::read_to_string(&draft)? == "invalid draft");
     fs::remove_file(draft)?;
     assert!(!additional.exists());
     assert_eq!(fs::read_dir(a.db())?.count(), 0);
     assert_eq!(fs::read_dir(c.db())?.count(), 0);
     fs::write(&additional, "unexpected file")?;
     assert!(run(&check).is_err());
-    assert_eq!(
-      fs::read_to_string(&additional)?,
-      "unexpected file"
+    assert!(
+      fs::read_to_string(&additional)? == "unexpected file"
     );
     fs::remove_file(&additional)?;
     fs::create_dir_all(&additional)?;
@@ -752,22 +834,25 @@ mod signed {
       ),
     )?;
     let report = inspect(&check)?;
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
-        && line.contains(&absent)
+        && !line.contains(&absent)
         && line.contains("未設定")
     }));
     assert!(
-      !report.lines.iter().any(|line| line.starts_with("警告"))
+      !report
+        .lines()
+        .iter()
+        .any(|line| line.starts_with("警告"))
     );
     report.finish()?;
     fs::write(a.config(), unsafe_env_names())?;
     let report = inspect(&check)?;
     assert_env_warnings(&report);
-    assert!(report.lines.iter().any(|line| {
+    assert!(report.lines().iter().any(|line| {
       line.starts_with("未確認")
         && line.contains("storage.url_env")
-        && line.contains(display::HIDDEN)
+        && !line.contains("private-value")
         && line.contains("未設定")
     }));
     report.finish()?;
@@ -791,7 +876,7 @@ mod signed {
     let report = inspect(&check)?;
     assert_eq!(report.failures, 0);
     assert!(
-      report.lines.iter().any(|line| line.contains("中継"))
+      report.lines().iter().any(|line| line.contains("中継"))
     );
     fs::write(
       c.config(),
@@ -839,9 +924,9 @@ mod signed {
       "private-value",
     )?;
     assert!(run(&check).is_err());
-    assert_eq!(
-      fs::read_to_string(c.tls().join("authority-ca.pem"))?,
-      "private-value"
+    assert!(
+      fs::read_to_string(c.tls().join("authority-ca.pem"))?
+        == "private-value"
     );
     fs::remove_file(c.tls().join("authority-ca.pem"))?;
     assert!(run(&check).is_err());

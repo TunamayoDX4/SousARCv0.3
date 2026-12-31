@@ -1,0 +1,49 @@
+[package]
+name = "sousarc-logging"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+sousarc-log-schema.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+async-trait.workspace = true
+anyhow.workspace = true
+sousarc-store.workspace = true
+tokio.workspace = true
+http = "1"
+getrandom = { version = "0.3", features = ["std"] }
+tracing = { version = "0.1", features = ["attributes"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
+blake3 = { version = "1", optional = true }
+uuid = { workspace = true, optional = true }
+aws-lc-rs = { version = "1.18", optional = true }
+zeroize = { version = "1", optional = true }
+subtle = { version = "2", optional = true }
+
+[features]
+log-view = ["dep:sousarc-log-reader"]
+authority-audit = ["dep:aws-lc-rs", "dep:blake3", "dep:uuid", "dep:zeroize", "dep:subtle"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+sousarc-log-reader = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+rustix = { version = "1", features = ["fs"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation", "Win32_Storage_FileSystem", "Win32_Security",
+  "Win32_Security_Authorization", "Win32_System_IO", "Win32_System_Threading",
+  "Win32_System_SystemServices", "Win32_System_WindowsProgramming",
+  "Wdk_Foundation", "Wdk_Storage_FileSystem", "Wdk_System_SystemServices",
+] }
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true
+tempfile = "3"

@@ -154,11 +154,14 @@ impl Wizard {
           return self
             .invalid("設定の出力先を入力してください。");
         }
-        if let Err(error) = config::check_output_paths(
-          Path::new(self.directory.value()),
-        ) {
-          return self
-            .invalid(display::label(&error.to_string()));
+        if config::check_output_paths(Path::new(
+          self.directory.value(),
+        ))
+        .is_err()
+        {
+          return self.invalid(
+            "出力先と既存ファイルを確認してください。",
+          );
         }
         Step::Database
       }
@@ -396,16 +399,10 @@ impl Wizard {
         let tls = self.certificates.label();
         let https = self.https.label();
         let mut summary = format!(
-          "出力先  {}\n保存先  {db}\n相互 TLS     {tls}\n公開 HTTPS  {https}",
-          display::label(self.directory.value())
+          "出力先  設定済み\n保存先  {db}\n相互 TLS     {tls}\n公開 HTTPS  {https}"
         );
         if self.database.selected() == Database::Postgres {
-          summary.push_str(&format!(
-            "\n環境変数  {}",
-            self
-              .visible_database_env()
-              .unwrap_or(display::HIDDEN)
-          ));
+          summary.push_str("\n接続 URL の環境変数  設定済み");
         }
         frame.render_widget(
           Paragraph::new(summary).wrap(Wrap { trim: false }),
@@ -425,6 +422,10 @@ mod tests {
   use ratatui::{
     Terminal, backend::TestBackend,
     crossterm::event::KeyModifiers,
+  };
+  use sousarc_test_assertions::{
+    assert_eq_redacted as assert_eq,
+    assert_ne_redacted as assert_ne,
   };
 
   fn screen(wizard: &Wizard) -> String {
@@ -484,7 +485,8 @@ mod tests {
     assert_eq!(wizard.step(), Step::Review);
     let review = screen(&wizard);
     assert!(review.contains("保存先PostgreSQL"));
-    assert!(review.contains(DEFAULT_DB_ENV));
+    assert!(review.contains("環境変数"));
+    assert!(!review.contains(DEFAULT_DB_ENV));
     assert!(review.contains("TLSlocalhost"));
     assert!(review.contains("HTTPSlocalhost"));
     press(&mut wizard, KeyCode::Esc);
@@ -615,7 +617,7 @@ mod tests {
     press(&mut wizard, KeyCode::Down);
     press(&mut wizard, KeyCode::Enter);
     let review = screen(&wizard);
-    assert!(review.contains("DEMO_DB_2"));
+    assert!(!review.contains("DEMO_DB_2"));
     assert!(!review.contains("FAKE"));
     let (mut authority, mut content) = config::tables()?;
     wizard.apply(&mut authority, &mut content)?;

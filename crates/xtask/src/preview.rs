@@ -11,7 +11,7 @@ use sousarc_startup::{StartupError, io_cause};
 use std::{
   env, fs, io,
   path::{Path, PathBuf},
-  process::{Command, ExitStatus, Stdio},
+  process::{ExitStatus, Stdio},
   thread,
   time::{Duration, Instant},
 };
@@ -110,9 +110,7 @@ pub(crate) fn execute(
           preview.check_https(base)?;
         } else {
           preview.observe_processes([true, true])?;
-          eprintln!(
-            "起動直後のプロセスを確認しました。HTTPS 応答は未確認です。公開 CA、curl、固定ポートが必要です。"
-          );
+          sousarc_installer::diagnostic::Progress::PreviewUnchecked.send()?;
         }
         Ok(())
       })();
@@ -192,23 +190,9 @@ fn report_failure(
         StateMatch::StoppedWithFailure => "操作前の稼働状況に戻しました。停止中のユニットに systemd の失敗記録が残っています。",
       }).into(),
     ),
-    Err(restore) => {
-      let detail = restore
-        .downcast_ref::<StartupError>()
-        .map(|error| {
-          error
-            .to_string()
-            .lines()
-            .collect::<Vec<_>>()
-            .join(" / ")
-        })
-        .unwrap_or_else(|| {
-          "復元の詳細を取得できませんでした。".to_owned()
-        });
-      Err(anyhow::Error::new(diagnostic.with_note(format!(
-        "プレビューを操作前の状態に復元できませんでした。{detail}"
-      ))).context(RollbackFailed))
-    }
+    Err(_) => Err(anyhow::Error::new(diagnostic.with_note(
+      "プレビューを操作前の状態に復元できませんでした。"
+    )).context(RollbackFailed)),
   }
 }
 
@@ -259,7 +243,7 @@ impl Preview {
       "curl をインストールし、起動ユーザーの PATH で実行できるようにしてください。",
     ).with_target("curl")
     };
-    let status = Command::new("curl")
+    let status = sousarc_installer::child::command("curl")
       .arg("--version")
       .stdout(Stdio::null())
       .stderr(Stdio::null())
@@ -309,11 +293,8 @@ impl Preview {
     self.check_running_binaries(&units)?;
     let base = self.probe_base(&settings)?;
     let backup = self.backup(&pending)?;
-    println!(
-      "Previous preview artifacts: {}",
-      crate::display::path(&backup)
-    );
-
+    sousarc_installer::diagnostic::Progress::PreviewBackup
+      .send()?;
     if let Err(error) = self.stop_all() {
       return report_failure(
         error,
@@ -362,7 +343,8 @@ impl Preview {
       };
       return report_failure(error, restore);
     }
-    println!("Preview HTTPS is ready at {base}/");
+    sousarc_installer::diagnostic::Progress::PreviewReady
+      .send()?;
     Ok(())
   }
 
@@ -457,31 +439,33 @@ impl Preview {
     base: &str,
     path: &str,
   ) -> Result<u16, String> {
-    let output = Command::new("curl")
-      .args([
-        "-q",
-        "--silent",
-        "--show-error",
-        "--noproxy",
-        "*",
-        "--max-time",
-        "2",
-        "--output",
-        "/dev/null",
-        "--write-out",
-        "%{http_code}",
-        "--cacert",
-      ])
-      .arg(self.ca())
-      .arg(format!("{base}{path}"))
-      .output()
-      .map_err(|error| {
-        format!("curl を実行できません。{}", io_cause(&error))
-      })?;
-    if !output.status.success() {
-      return Err(curl_failure(output.status));
+    let (status, stdout) = sousarc_installer::child::capture(
+      sousarc_installer::child::command("curl")
+        .args([
+          "-q",
+          "--silent",
+          "--show-error",
+          "--noproxy",
+          "*",
+          "--max-time",
+          "2",
+          "--output",
+          "/dev/null",
+          "--write-out",
+          "%{http_code}",
+          "--cacert",
+        ])
+        .arg(self.ca())
+        .arg(format!("{base}{path}")),
+      16,
+    )
+    .map_err(|error| {
+      format!("curl を実行できません。{}", io_cause(&error))
+    })?;
+    if !status.success() {
+      return Err(curl_failure(status));
     }
-    std::str::from_utf8(&output.stdout)
+    std::str::from_utf8(&stdout)
       .ok()
       .and_then(|text| text.trim().parse::<u16>().ok())
       .filter(|status| (100..=599).contains(status))

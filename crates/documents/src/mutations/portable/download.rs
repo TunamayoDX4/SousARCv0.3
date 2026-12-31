@@ -1,6 +1,8 @@
 use super::*;
 use axum::{body::Body, http::Method};
-use std::{fmt::Write, io::Seek};
+use futures_util::{StreamExt, stream::poll_fn};
+use sousarc_logging::Event;
+use std::{fmt::Write, io::Seek, task::Poll};
 use tokio_util::io::ReaderStream;
 
 #[derive(Deserialize)]
@@ -40,10 +42,23 @@ pub(super) async fn fetch(
     method == Method::HEAD,
   )?;
   let body = match file {
-    Some(file) => Body::from_stream(ReaderStream::new(
-      tokio::fs::File::from_std(file),
-    )),
-    None => Body::empty(),
+    Some(file) => {
+      observe::success(
+        Operation::DocumentExport,
+        Stage::Commit,
+      );
+      stream_download(file, size)
+    }
+    None => {
+      observe::resource(
+        Operation::DocumentRead,
+        Stage::Lookup,
+        Level::Debug,
+        Outcome::Success,
+        None,
+      );
+      Body::empty()
+    }
   };
   Ok(
     (
@@ -59,6 +74,80 @@ pub(super) async fn fetch(
     )
       .into_response(),
   )
+}
+
+struct DownloadBody {
+  context: Option<LogContext>,
+  remaining: u64,
+}
+
+impl DownloadBody {
+  fn finish(&mut self, outcome: Outcome, code: Option<Code>) {
+    let Some(ctx) = self.context.take() else {
+      return;
+    };
+    let level = if code.is_some() {
+      Level::Warn
+    } else {
+      Level::Debug
+    };
+    let mut event = ctx
+      .event(Event::ResourceOperation, level)
+      .operation(Operation::DocumentExport)
+      .stage(Stage::Body)
+      .outcome(outcome);
+    if let Some(code) = code {
+      event = event.code(code);
+    }
+    let _ = event.emit();
+  }
+}
+
+impl Drop for DownloadBody {
+  fn drop(&mut self) {
+    if self.remaining == 0 {
+      self.finish(Outcome::Success, None);
+    } else {
+      self
+        .finish(Outcome::Unknown, Some(Code::BodyInterrupted));
+    }
+  }
+}
+
+fn stream_download(file: File, size: u64) -> Body {
+  let mut reader =
+    ReaderStream::new(tokio::fs::File::from_std(file));
+  let mut body = DownloadBody {
+    context: LogContext::current(),
+    remaining: size,
+  };
+  Body::from_stream(poll_fn(move |cx| {
+    let poll = reader.poll_next_unpin(cx);
+    match &poll {
+      Poll::Ready(Some(Ok(bytes))) => {
+        let Some(left) =
+          body.remaining.checked_sub(bytes.len() as u64)
+        else {
+          body.finish(
+            Outcome::Failure,
+            Some(Code::InvalidResponse),
+          );
+          return poll;
+        };
+        body.remaining = left;
+      }
+      Poll::Ready(Some(Err(_))) => {
+        body.finish(Outcome::Failure, Some(Code::StorageFailed))
+      }
+      Poll::Ready(None) if body.remaining == 0 => {
+        body.finish(Outcome::Success, None)
+      }
+      Poll::Ready(None) => body
+        .finish(Outcome::Failure, Some(Code::InvalidResponse)),
+      Poll::Pending => {}
+    }
+    poll
+  }))
 }
 
 // Format-specific choices stay here. Collection, checking the saved
@@ -86,7 +175,14 @@ impl Format {
           if e.is::<codec::LimitExceeded>() {
             return LARGE;
           }
-          tracing::warn!(%e,"cannot encode document archive");
+
+          observe::resource(
+            Operation::DocumentTransfer,
+            Stage::Write,
+            Level::Error,
+            Outcome::Failure,
+            Some(Code::StorageFailed),
+          );
           INVALID
         })
       }
@@ -162,6 +258,7 @@ pub(super) async fn prepare(
     saved?;
     return Err(STALE);
   }
+  observe::success(Operation::DocumentTransfer, Stage::Prepare);
   Ok(Json(Ticket {
     id,
     filename,

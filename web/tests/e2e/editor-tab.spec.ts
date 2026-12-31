@@ -9,7 +9,7 @@ let origin: string
 test.beforeAll(async () => {
   server = await createServer({
     root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false,
-    server: { host: '127.0.0.1', port: 0 }, appType: 'custom', logLevel: 'error',
+    server: { host: '127.0.0.1', port: 0 }, appType: 'custom', logLevel: 'silent',
   })
   await server.listen()
   origin = server.resolvedUrls!.local[0]

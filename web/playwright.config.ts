@@ -9,9 +9,11 @@ if (process.env.NO_COLOR) {
 
 export default defineConfig({
   testDir: './tests/e2e',
+  reporter: './tests/e2e/reporter.ts',
+  preserveOutput: 'never',
   globalSetup: process.env.SOUSARC_TEST_CIMD_TUNNEL === '1' ? './tests/e2e/cimd-tunnel.ts' : undefined,
   workers: 1,
   timeout: 240_000,
-  use: { ignoreHTTPSErrors: true, headless: true },
+  use: { ignoreHTTPSErrors: true, headless: true, trace: 'off', screenshot: 'off', video: 'off' },
   projects: [{ name: 'fjall' }, { name: 'postgresql' }],
 })

@@ -5,6 +5,67 @@ use crate::config::{
 };
 use std::io::{self, BufRead, Write};
 
+/// Preserve canonical line editing and signal handling while disabling
+/// local echo for the line-mode fallback. Pipes have no terminal echo.
+#[cfg(unix)]
+pub(crate) struct Echo(Option<libc::termios>);
+
+#[cfg(unix)]
+pub(crate) fn disable_echo() -> io::Result<Echo> {
+  use std::io::IsTerminal;
+  if !io::stdin().is_terminal() {
+    return Ok(Echo(None));
+  }
+  let mut settings =
+    std::mem::MaybeUninit::<libc::termios>::uninit();
+  // SAFETY: tcgetattr initializes the termios buffer on success.
+  if unsafe {
+    libc::tcgetattr(libc::STDIN_FILENO, settings.as_mut_ptr())
+  } != 0
+  {
+    return Err(io::Error::last_os_error());
+  }
+  let original = unsafe { settings.assume_init() };
+  let mut hidden = original;
+  hidden.c_lflag &= !(libc::ECHO | libc::ECHONL);
+  // SAFETY: both pointers refer to initialized termios for stdin.
+  if unsafe {
+    libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &hidden)
+  } != 0
+  {
+    return Err(io::Error::last_os_error());
+  }
+  Ok(Echo(Some(original)))
+}
+
+#[cfg(unix)]
+impl Drop for Echo {
+  fn drop(&mut self) {
+    if let Some(original) = &self.0 {
+      // SAFETY: the original settings belong to stdin and remain initialized.
+      unsafe {
+        libc::tcsetattr(
+          libc::STDIN_FILENO,
+          libc::TCSANOW,
+          original,
+        );
+      }
+    }
+  }
+}
+
+#[cfg(not(unix))]
+pub(crate) fn disable_echo() -> io::Result<()> {
+  use std::io::IsTerminal;
+  if io::stdin().is_terminal() {
+    return Err(io::Error::new(
+      io::ErrorKind::Unsupported,
+      "interactive terminal required",
+    ));
+  }
+  Ok(())
+}
+
 pub(crate) fn configure(
   input: impl BufRead,
   output: impl Write,
@@ -26,7 +87,7 @@ pub(crate) fn configure(
     Database::Postgres => {
       writeln!(
         dialog.output,
-        "UTF-8 の PostgreSQL データベースと、テーブルを作成できる接続ユーザーを用意してください。\n権威サーバーの起動環境で接続 URL（例 postgresql://sousarc@localhost/sousarc）を環境変数に設定し、ここでは変数名を入力します。"
+        "UTF-8 の PostgreSQL データベースと、テーブルを作成できる接続ユーザーを用意してください。\n権威サーバーの起動環境で接続 URLを環境変数に設定し、ここでは変数名を入力します。"
       )?;
       loop {
         let Some(name) = dialog.with_default(
@@ -93,10 +154,32 @@ struct Dialog<R, W> {
   output: W,
 }
 
+enum Prompt {
+  Number,
+  Setting {
+    label: &'static str,
+    default: &'static str,
+  },
+}
+
+impl std::fmt::Display for Prompt {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    match self {
+      Self::Number => f.write_str("番号"),
+      Self::Setting { label, default } => {
+        write!(f, "{label} [Enter: {default}]")
+      }
+    }
+  }
+}
+
 impl<R: BufRead, W: Write> Dialog<R, W> {
   fn ask(
     &mut self,
-    prompt: &str,
+    prompt: Prompt,
   ) -> io::Result<Option<String>> {
     write!(self.output, "{prompt} > ")?;
     self.output.flush()?;
@@ -112,10 +195,10 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
 
   fn with_default(
     &mut self,
-    prompt: &str,
-    default: &str,
+    label: &'static str,
+    default: &'static str,
   ) -> io::Result<Option<String>> {
-    Ok(self.ask(&format!("{prompt} [Enter: {default}]"))?.map(
+    Ok(self.ask(Prompt::Setting { label, default })?.map(
       |value| {
         if value.is_empty() {
           default.to_owned()
@@ -128,7 +211,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
 
   fn select<T: Copy>(
     &mut self,
-    title: &str,
+    title: &'static str,
     choices: &[Choice<T>],
   ) -> io::Result<Option<T>> {
     writeln!(self.output, "\n{title}")?;
@@ -137,7 +220,7 @@ impl<R: BufRead, W: Write> Dialog<R, W> {
       writeln!(self.output, "  {}. {label}", choice.number)?;
     }
     writeln!(self.output, "  0. 終了")?;
-    while let Some(answer) = self.ask("番号")? {
+    while let Some(answer) = self.ask(Prompt::Number)? {
       if let Ok(number) = answer.trim().parse::<usize>() {
         if number == 0 {
           return Ok(None);
@@ -162,6 +245,7 @@ mod tests {
   use super::*;
   use crate::config::tables;
   use anyhow::Result;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn answers_follow_the_printed_numbers_after_reordering()

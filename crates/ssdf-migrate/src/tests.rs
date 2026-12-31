@@ -1,5 +1,7 @@
 use super::*;
 use serde_json::json;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
+use std::path::Path;
 
 fn args(mode: Mode) -> Args {
   Args {
@@ -96,7 +98,8 @@ async fn preview_and_v9_through_v15_in_the_same_store()
   let db = sousarc_fjall::open(&dir.path().join("test-db"))?;
   let cfg = args(Mode::Check);
   let original = decode(&legacy(8)?, cfg.max_bytes)?;
-  let current = convert(&original, &cfg.converter)?;
+  let current =
+    convert(&original, &cfg.converter, cfg.max_bytes).await?;
   let expected = pack_with_limit(&current, cfg.max_bytes)?;
   let mut preview = decode(&expected, cfg.max_bytes)?;
   let path = "/doc-root/children/0/body/rows/0/cols/0/children";
@@ -221,5 +224,41 @@ async fn errors_and_concurrent_changes_do_not_partially_upgrade()
   assert!(!db.commit(plan.batch).await?);
   assert_eq!(db.get(SAVED).await?, Some(legacy(4)?));
   assert_eq!(db.get(DRAFT).await?, Some(legacy(7)?));
+  Ok(())
+}
+
+#[tokio::test]
+async fn converter_rejects_noise_missing_modules_and_excess_output()
+-> Result<()> {
+  use std::fs;
+  let dir = tempfile::tempdir()?;
+  let script = dir.path().join("private-path.cjs");
+  assert!(matches!(
+    convert(&json!({}), &script, 512).await,
+    Err(Failure::Converter)
+  ));
+  fs::write(
+    &script,
+    r#"process.stderr.write("PRIVATE");process.stdout.write("invalid")"#,
+  )?;
+  assert!(matches!(
+    convert(&json!({}), &script, 512).await,
+    Err(Failure::InvalidBody)
+  ));
+  // Write beyond the output bound without reading the input.
+  fs::write(
+    &script,
+    r#"process.stdout.write("x".repeat(1024*1024));setInterval(()=>{},1000)"#,
+  )?;
+  let result = tokio::time::timeout(
+    std::time::Duration::from_secs(10),
+    convert(&json!({}), &script, 512),
+  )
+  .await?;
+  assert!(matches!(result, Err(Failure::Converter)));
+  assert!(matches!(
+    convert(&json!("x".repeat(8000)), &script, 512).await,
+    Err(Failure::Converter)
+  ));
   Ok(())
 }

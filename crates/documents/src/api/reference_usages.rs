@@ -397,7 +397,13 @@ async fn read(
     page.exports = Some(exports);
     page.exports_truncated = more;
   }
-  respond(&page)
+  let mut response = respond(&page)?;
+  if page.exports_truncated {
+    response
+      .extensions_mut()
+      .insert(crate::observe::Partial);
+  }
+  Ok(response)
 }
 
 fn respond(page: &impl Serialize) -> ApiResult {

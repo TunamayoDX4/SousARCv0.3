@@ -1,4 +1,6 @@
 //! See doc/implement/reference-cost.md. With --web, stdout feeds Node.
+mod support;
+
 use serde::{Serialize, Serializer};
 use serde_json::{Value, json};
 use sousarc_ssdf::{
@@ -7,9 +9,15 @@ use sousarc_ssdf::{
   searchable_nodes, unpack,
 };
 use std::{
-  collections::BTreeMap, hint::black_box, sync::Arc,
+  collections::BTreeMap,
+  fmt,
+  hint::black_box,
+  io::{self, Write},
+  process::ExitCode,
+  sync::Arc,
   time::Instant,
 };
+use support::{Failure, Mode};
 use uuid::Uuid;
 
 const ROOT: Uuid =
@@ -115,8 +123,94 @@ fn originals(sources: &Packed) -> Vec<u8> {
   out
 }
 
-fn main() {
-  let web = std::env::args().any(|arg| arg == "--web");
+enum ReferenceMetric {
+  Header,
+  Sample {
+    docs: usize,
+    copies: usize,
+    batches: usize,
+    root_zstd: usize,
+    root_msgpack: usize,
+    sources_zstd: usize,
+    sources_json: usize,
+    markdown_bytes: usize,
+    search_bytes: usize,
+    medians_us: [f64; 9],
+  },
+}
+
+impl fmt::Display for ReferenceMetric {
+  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    let Self::Sample {
+      docs,
+      copies,
+      batches,
+      root_zstd,
+      root_msgpack,
+      sources_zstd,
+      sources_json,
+      markdown_bytes,
+      search_bytes,
+      medians_us,
+    } = self
+    else {
+      return f.write_str(
+        "docs copies batches root.zst root.msgpack sources.zst \
+         sources.json md.bytes search.bytes | median us: screen \
+         sources source.md source.search core resolve resolved.md \
+         resolved.annotated resolved.search",
+      );
+    };
+    write!(
+      f,
+      "{docs} {copies} {batches} {root_zstd} {root_msgpack} {sources_zstd} \
+       {sources_json} {markdown_bytes} {search_bytes} |"
+    )?;
+    for time in medians_us {
+      write!(f, " {time:.2}")?;
+    }
+    Ok(())
+  }
+}
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only reference benchmark counts and timings reach stderr"
+)]
+fn write_metric(
+  metric: ReferenceMetric,
+) -> Result<(), Failure> {
+  writeln!(io::stderr().lock(), "{metric}")
+    .map_err(|_| Failure::Output)
+}
+
+// This functional payload is consumed by web/tests/reference-cost.ts.
+#[derive(Serialize)]
+struct ReferenceFixture {
+  copies: usize,
+  formula: &'static str,
+  key: Uuid,
+  sources: Value,
+  wire: Vec<u8>,
+}
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "The --web pipe carries only generated reference cases"
+)]
+fn write_fixture(
+  fixture: ReferenceFixture,
+) -> Result<(), Failure> {
+  let mut bytes = serde_json::to_vec(&fixture)
+    .map_err(|_| Failure::Output)?;
+  bytes.push(b'\n');
+  io::stdout()
+    .lock()
+    .write_all(&bytes)
+    .map_err(|_| Failure::Output)
+}
+
+fn run(mode: Mode) -> Result<(), Failure> {
   let source: Document = serde_json::from_str(include_str!(
     "../tests/fixtures/reference-cost.json"
   ))
@@ -124,13 +218,8 @@ fn main() {
   let formula =
     json!(source.evaluate_functions())["totalCell0A"]["text"]
       .clone();
-  assert_eq!(formula, "49");
-  eprintln!(
-    "docs copies batches root.zst root.msgpack sources.zst \
-     sources.json md.bytes search.bytes | median us: screen \
-     sources source.md source.search core resolve resolved.md \
-     resolved.annotated resolved.search"
-  );
+  assert!(formula == "49");
+  write_metric(ReferenceMetric::Header)?;
   for (docs, copies) in
     [(0, 1), (1, 1), (10, 1), (32, 1), (1, 32)]
   {
@@ -152,20 +241,20 @@ fn main() {
       || expand(decoded.clone(), |key| cache[&key].clone());
 
     let (view, batches) = resolve();
-    assert_eq!(batches, usize::from(docs != 0));
+    assert!(batches == (usize::from(docs != 0)));
     assert!(view.diagnostics.is_empty());
-    assert_eq!(view.sources.len(), docs * copies * 4);
+    assert!(view.sources.len() == docs * copies * 4);
     let md = view.markdown(&Value::Null).unwrap();
     let nodes = view.searchable_nodes();
-    assert_eq!(md.matches("隊長は青葉").count(), docs * copies);
-    assert_eq!(md.matches(">49<").count(), docs * copies);
+    assert!(md.matches("隊長は青葉").count() == docs * copies);
+    assert!(md.matches(">49<").count() == docs * copies);
     assert!(!md.contains("cell_ref"));
-    assert_eq!(md.matches("出典").count(), docs * copies);
+    assert!(md.matches("出典").count() == docs * copies);
     assert!(!nodes.iter().any(|n| n.text.contains("出典")
       || n.text.contains("cell_ref")));
-    assert_eq!(
-      nodes.iter().filter(|n| n.text == formula).count(),
-      docs * copies
+    assert!(
+      (nodes.iter().filter(|n| n.text == formula).count())
+        == docs * copies
     );
 
     let search_bytes =
@@ -185,7 +274,7 @@ fn main() {
       )
       .unwrap()
     };
-    let times = [
+    let medians_us = [
       median(screen),
       raw_us,
       median(source_md),
@@ -197,25 +286,33 @@ fn main() {
         resolve().0.annotated(Default::default()).unwrap()
       }),
       median(|| resolve().0.searchable_nodes()),
-    ]
-    .map(|us| format!("{us:.2}"))
-    .join(" ");
-    eprintln!(
-      "{docs} {copies} {batches} {} {} {} {} {} {search_bytes} | {times}",
-      packed.len(),
-      screen().len(),
-      sources.values().map(Vec::len).sum::<usize>(),
-      if docs == 0 { 0 } else { rows.len() },
-      md.len()
-    );
-    if web {
-      println!(
-        "{}",
-        json!({
-          "key":ROOT, "wire":screen(), "copies":copies, "formula":formula,
-          "sources":serde_json::from_slice::<Value>(&rows).unwrap()
-        })
-      );
+    ];
+    write_metric(ReferenceMetric::Sample {
+      docs,
+      copies,
+      batches,
+      root_zstd: packed.len(),
+      root_msgpack: screen().len(),
+      sources_zstd: sources.values().map(Vec::len).sum(),
+      sources_json: if docs == 0 { 0 } else { rows.len() },
+      markdown_bytes: md.len(),
+      search_bytes,
+      medians_us,
+    })?;
+    if matches!(mode, Mode::Web) {
+      write_fixture(ReferenceFixture {
+        copies,
+        formula: "49",
+        key: ROOT,
+        sources: serde_json::from_slice(&rows)
+          .map_err(|_| Failure::Output)?,
+        wire: screen(),
+      })?;
     }
   }
+  Ok(())
+}
+
+fn main() -> ExitCode {
+  support::execute(run)
 }

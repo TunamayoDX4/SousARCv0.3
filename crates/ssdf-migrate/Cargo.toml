@@ -12,12 +12,14 @@ sousarc-documents = { path = "../documents" }
 sousarc-postgres = { path = "../postgres" }
 sousarc-ssdf = { path = "../ssdf" }
 sousarc-store.workspace = true
+sousarc-startup.workspace = true
 sousarc-transport = { path = "../transport" }
 tokio.workspace = true
 uuid.workspace = true
 zstd = "0.13"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 rmp-serde.workspace = true
 sousarc-fjall = { path = "../fjall" }
 tempfile = "3"

@@ -156,7 +156,7 @@ mod tests {
     )
     .unwrap();
     let v1 = "yupM8Jvd9COa-UktRIP9nYvki12OhsFX08AJ_yZZt6Q.25.PyA6hG49kscrDgfQQG7iCw4pcsMbZZIr02rTbaDhf9Y";
-    assert_eq!(cursor.offset(Some(v1)).unwrap(), 25);
-    assert_eq!(cursor.encode(25), v1);
+    assert!(cursor.offset(Some(v1)).unwrap() == 25);
+    assert!(cursor.encode(25) == v1);
   }
 }

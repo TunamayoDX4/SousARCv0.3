@@ -5,19 +5,21 @@ use super::{
 use crate::{
   Auth,
   crypto::{hash, token},
+  observation::{RequestAuth, route},
   records::{CAS_RETRIES, insert, load, now},
   router::{Error, Post, Result},
 };
 use axum::{
   Json, Router,
-  extract::{Path, Query, State, rejection::QueryRejection},
+  extract::{Path, Query, rejection::QueryRejection},
   http::{HeaderMap, HeaderValue, StatusCode, header},
   middleware::map_response,
   response::{IntoResponse, Response},
-  routing::{delete, get},
+  routing::{delete, get, patch, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::GrantTarget;
 use sousarc_store::Batch;
 use uuid::Uuid;
@@ -27,11 +29,24 @@ const SCAN_BUDGET: usize = 100;
 
 pub(crate) fn router(auth: Auth) -> Router {
   Router::new()
-    .merge(crate::integrations::router())
-    .route("/api-tokens", get(list).post(issue))
+    .merge(crate::integrations::router(&auth))
+    .route(
+      "/api-tokens",
+      route(&auth, Operation::PatList, get(list)).merge(route(
+        &auth,
+        Operation::PatIssue,
+        post(issue),
+      )),
+    )
     .route(
       "/api-tokens/{id}",
-      delete(revoke).patch(update_batch_export),
+      route(&auth, Operation::PatRevoke, delete(revoke)).merge(
+        route(
+          &auth,
+          Operation::PatUpdate,
+          patch(update_batch_export),
+        ),
+      ),
     )
     .method_not_allowed_fallback(|| async {
       (
@@ -107,17 +122,6 @@ pub(crate) fn not_found() -> Response {
     .into_response()
 }
 
-fn audit(action: &str, grant: &Grant, status: StatusCode) {
-  eprintln!(
-    "{}",
-    json!({"event":"personal_api_token","time":now(),"action":action,
-      "user":grant.user_key,"grant_id":grant.info.id,"target":grant.info.target,
-      "read":grant.info.read,"write":grant.info.write,"sessions":grant.info.sessions,
-      "images":grant.info.images,"batch_export":grant.info.batch_export,
-      "status":status.as_u16()})
-  );
-}
-
 fn valid_token_name(name: &str) -> bool {
   (1..=80).contains(&name.len())
     && name.bytes().all(|byte| {
@@ -127,9 +131,15 @@ fn valid_token_name(name: &str) -> bool {
 }
 
 async fn issue(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Post(cookies, input): Post<CreateToken>,
 ) -> Result<Response> {
+  let operation = if input.replaces_id.is_some() {
+    Operation::PatReissue
+  } else {
+    Operation::PatIssue
+  };
+  auth.classify(operation);
   let (_, session, account) =
     auth.session_account(&cookies).await?;
   if !valid_token_name(&input.name)
@@ -200,12 +210,15 @@ async fn issue(
     list_revision_key(&account.user.key),
     Some(id.to_string().into_bytes()),
   ));
-  if !auth.commit_before(batch, session.expires()).await? {
+  if !auth
+    .grant(batch, session.expires(), operation, &account.user)
+    .await?
+  {
     // Distinguish an expired or revoked session from a conflicting update.
+    auth.stage(Stage::Commit);
     auth.session_account(&cookies).await?;
     return Err(Error::InvalidFlow);
   }
-  audit("issue", &grant, StatusCode::CREATED);
   let receipt = json!({
     "id": id,
     "token": bearer,
@@ -223,7 +236,7 @@ enum TokenPatch {
 }
 
 async fn update_batch_export(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Path(id): Path<String>,
   Post(cookies, TokenPatch::BatchExport(enabled)): Post<
     TokenPatch,
@@ -236,12 +249,14 @@ async fn update_batch_export(
       return Ok(not_found());
     };
     let Some(mut grant) =
-      super::owned_grant(&auth, &account, id)
-        .await?
-        .filter(|grant| grant.info.expires_at > now())
+      super::owned_grant(&auth, &account, id).await?
     else {
       return Ok(not_found());
     };
+    if grant.info.expires_at <= now() {
+      auth.stage(Stage::Expired);
+      return Ok(not_found());
+    }
     if enabled && !grant.info.read {
       return Err(Error::InvalidRequest);
     }
@@ -249,7 +264,8 @@ async fn update_batch_export(
     let mut batch = Batch::default();
     session.check(&mut batch);
     account.check(&mut batch);
-    if enabled != grant.info.batch_export {
+    let changed = enabled != grant.info.batch_export;
+    if changed {
       grant.value.info.batch_export = enabled;
       grant.value.batch_export_generation = grant
         .batch_export_generation
@@ -265,20 +281,39 @@ async fn update_batch_export(
       grant.check(&mut batch);
     }
     let deadline = session.expires().min(grant.info.expires_at);
-    if auth.commit_before(batch, deadline).await? {
-      audit(
-        "update_batch_export",
-        &grant,
-        StatusCode::NO_CONTENT,
-      );
+    let applied = if !changed {
+      auth.stage(Stage::Unchanged);
+      auth.commit_before(batch, deadline).await?
+    } else if enabled {
+      auth
+        .grant(
+          batch,
+          deadline,
+          Operation::PatUpdate,
+          &account.user,
+        )
+        .await?
+    } else {
+      auth
+        .revoke(
+          batch,
+          Some(deadline),
+          Operation::PatUpdate,
+          Some(&account.user),
+          None,
+        )
+        .await?
+    };
+    if applied {
       return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    auth.retry();
   }
   Err(Error::Unavailable)
 }
 
 async fn list(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   headers: HeaderMap,
   query: std::result::Result<Query<ListTokens>, QueryRejection>,
 ) -> Result<Response> {
@@ -358,7 +393,7 @@ async fn list(
 }
 
 async fn revoke(
-  State(auth): State<Auth>,
+  RequestAuth(auth): RequestAuth,
   Path(id): Path<String>,
   headers: HeaderMap,
 ) -> Result<Response> {
@@ -389,10 +424,19 @@ async fn revoke(
     session.check(&mut batch);
     account.check(&mut batch);
     super::remove_grant(&mut batch, &grant);
-    if auth.commit_before(batch, session.expires()).await? {
-      audit("revoke", &grant, StatusCode::NO_CONTENT);
+    if auth
+      .revoke(
+        batch,
+        Some(session.expires()),
+        Operation::PatRevoke,
+        Some(&account.user),
+        None,
+      )
+      .await?
+    {
       return Ok(StatusCode::NO_CONTENT.into_response());
     }
+    auth.retry();
   }
   Err(Error::Unavailable)
 }

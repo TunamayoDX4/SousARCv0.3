@@ -7,6 +7,7 @@ use sousarc_ssdf::{
   pack, searchable_nodes, unpack, visit_body_link_hrefs,
   visit_internal_links,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
@@ -57,15 +58,13 @@ fn keyed(body: &Value) -> Value {
 
 fn reject(value: &Value) {
   assert!(
-    serde_json::from_value::<Document>(value.clone()).is_err(),
-    "JSON accepted {value}"
+    serde_json::from_value::<Document>(value.clone()).is_err()
   );
   assert!(
     decode_named::<WriteDocument>(
       &rmp_serde::to_vec_named(value).unwrap()
     )
-    .is_err(),
-    "MessagePack accepted {value}"
+    .is_err()
   );
 }
 
@@ -211,8 +210,7 @@ fn rejects_invalid_grid_runs_and_merge_limits() {
     (vec![vec![dummy(u32::MAX)]], None),
   ] {
     assert!(
-      import(&mock_table(rows.clone(), position)).is_err(),
-      "accepted {rows:?} ({position:?})"
+      import(&mock_table(rows.clone(), position)).is_err()
     );
   }
   let mut limit = vec![vec![dummy(256)]; 256];

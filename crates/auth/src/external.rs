@@ -11,6 +11,7 @@ use crate::{
 };
 use axum::http::{HeaderMap, StatusCode, header};
 use serde::{Deserialize, Serialize};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::{ExternalAccess, GrantTarget};
 use sousarc_store::Batch;
 use uuid::Uuid;
@@ -96,7 +97,7 @@ impl Grant {
       },
       delegation: None,
     }
-    .write(batch, &self.user_key, self.generation)
+    .stage_index(batch, &self.user_key, self.generation)
   }
 }
 
@@ -104,13 +105,25 @@ pub(super) async fn migrate_owner(
   auth: &Auth,
   account: &Account,
 ) -> anyhow::Result<()> {
+  crate::observation::job(
+    Operation::ExternalCleanup,
+    migrate_owner_batch(auth, account),
+  )
+  .await
+}
+
+async fn migrate_owner_batch(
+  auth: &Auth,
+  account: &Account,
+) -> anyhow::Result<Stage> {
   let store = &auth.0.store;
+  let mut conflicted = false;
   let ready = format!(
     "auth/integrations/pat-migration/{}/{}",
     account.user.key, account.generation
   );
   if store.get(&ready).await?.is_some() {
-    return Ok(());
+    return Ok(Stage::Unchanged);
   }
   for (key, raw) in
     store.scan(&owner_prefix(&account.user.id)).await?
@@ -132,16 +145,20 @@ pub(super) async fn migrate_owner(
       batch.checks.push((owner_key, None));
       batch.checks.push((key, Some(raw)));
       grant.index(&mut batch)?;
-      store.commit(batch).await?;
+      conflicted |= !store.commit(batch).await?;
     }
   }
-  store
+  conflicted |= !store
     .commit(Batch {
       writes: vec![(ready, Some(vec![]))],
       ..Default::default()
     })
     .await?;
-  Ok(())
+  Ok(if conflicted {
+    Stage::Retry
+  } else {
+    Stage::Updated
+  })
 }
 
 async fn owned_grant(
@@ -200,6 +217,18 @@ pub(crate) fn cookies(headers: &HeaderMap) -> Cookies {
 impl Auth {
   /// Authenticate a PAT for one of the two public bearer resources.
   pub async fn personal_access(
+    &self,
+    headers: &HeaderMap,
+    resource_path: &str,
+  ) -> Result<ExternalAccess, StatusCode> {
+    self
+      .access(Operation::AccessCheck, async move |auth| {
+        auth.check_personal_access(headers, resource_path).await
+      })
+      .await
+  }
+
+  async fn check_personal_access(
     &self,
     headers: &HeaderMap,
     resource_path: &str,
@@ -274,6 +303,17 @@ impl Auth {
 
   /// Authenticate same-origin browser queries, including document exports.
   pub async fn external_session(
+    &self,
+    headers: &HeaderMap,
+  ) -> Result<ExternalAccess, StatusCode> {
+    self
+      .access(Operation::AccessCheck, async move |auth| {
+        auth.check_external_session(headers).await
+      })
+      .await
+  }
+
+  async fn check_external_session(
     &self,
     headers: &HeaderMap,
   ) -> Result<ExternalAccess, StatusCode> {

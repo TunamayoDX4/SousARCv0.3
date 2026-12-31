@@ -105,7 +105,7 @@ pub(super) async fn read(
   let definitions: BTreeMap<String, String> =
     if let Some(bytes) = state.store.get(&key).await? {
       let max_bytes = state.max_bytes;
-      tokio::task::spawn_blocking(move || {
+      crate::observe::spawn_blocking(move || {
         let body = sousarc_ssdf::unpack(&bytes, max_bytes)?;
         Ok::<_, anyhow::Error>(
           body

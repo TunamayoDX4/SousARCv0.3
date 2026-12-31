@@ -1,10 +1,12 @@
 //! TOML の読み込みと、公開リスナー・サーバー間接続の証明書設定。
 pub mod query;
 
+mod accept;
 mod runtime;
 mod settings;
 mod tls;
 
+pub use accept::{ObservedTls, TlsPeer};
 pub use runtime::startup_runtime;
 pub use settings::{decode, settings};
 pub use tls::{
@@ -85,3 +87,5 @@ pub fn s3_endpoint(
     ),
   }
 }
+
+pub mod observation;

@@ -1,6 +1,7 @@
 //! Authored keys and typed values shared by cells and body functions.
 use super::*;
 use serde_json::{Value as Json, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const REGION: &str = "region0000A";
 const TOTAL: &str = "output0000A";
@@ -105,8 +106,7 @@ fn key(s: &str) -> NodeKey {
 
 fn reject(wire: Json) {
   assert!(
-    serde_json::from_value::<Document>(wire.clone()).is_err(),
-    "{wire}"
+    serde_json::from_value::<Document>(wire.clone()).is_err()
   );
   assert!(
     crate::decode_named::<crate::WriteDocument>(

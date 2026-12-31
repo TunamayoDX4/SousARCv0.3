@@ -20,7 +20,7 @@ test('v13 inline displays, dependent formulas and trial expressions share checke
 }, async t => {
   const body = fixture('linked-inputs')
   const server = await createServer({
-    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     cacheDir: 'node_modules/.vite-linked-inputs',
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [{
@@ -68,8 +68,8 @@ test('v13 inline displays, dependent formulas and trial expressions share checke
   const browser = await chromium.launch({ executablePath: chromium.executablePath() })
   t.after(() => browser.close())
   const page = await browser.newPage()
-  const errors: string[] = []
-  page.on('pageerror', error => errors.push(error.message))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   let supplied = fixture('table-functions')
   supplied.schema_version = 13
   supplied.metadata!.exports![0].target = { kind: 'cell', table: 'report0000A', key: 'totalCell0A' }
@@ -208,5 +208,5 @@ test('v13 inline displays, dependent formulas and trial expressions share checke
   await expect(page.locator('.reference-view')).toHaveCount(0)
   await expect(page.locator('main')).not.toContainText('72')
   assert.deepEqual(await page.evaluate('window.original()'), body)
-  assert.deepEqual(errors, [])
+  assert.equal(errors, 0)
 })

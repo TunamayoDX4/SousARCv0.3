@@ -1,7 +1,6 @@
 use crate::{
   certs,
   config::Certificates,
-  display,
   distribution::TlsOptions,
   settings::Decision,
   tui::{self, Selection, View},
@@ -36,8 +35,8 @@ enum Step {
 
 struct Wizard<'a> {
   request: &'a TlsOptions,
-  internal: Option<&'a str>,
-  public: Option<&'a str>,
+  internal: bool,
+  public: bool,
   need_host: bool,
   step: Step,
   mtls: Selection<Certificates>,
@@ -80,8 +79,8 @@ impl<'a> Wizard<'a> {
     };
     Some(Self {
       request,
-      internal,
-      public,
+      internal: internal.is_some(),
+      public: public.is_some(),
       need_host,
       step,
       mtls: choices(
@@ -117,7 +116,7 @@ impl<'a> Wizard<'a> {
       return None;
     }
     let mut result = self.request.clone();
-    if self.internal.is_some() {
+    if self.internal {
       result.internal_tls = Some(self.mtls.selected());
     }
     result.public_https.get_or_insert(self.https.selected());
@@ -138,7 +137,7 @@ impl<'a> Wizard<'a> {
       Step::Host if self.request.public_https.is_none() => {
         Step::Https
       }
-      Step::Https if self.internal.is_some() => Step::Internal,
+      Step::Https if self.internal => Step::Internal,
       _ => return Some(Decision::Back),
     };
     None
@@ -198,15 +197,12 @@ impl View for Wizard<'_> {
     let (title, hint) = match self.step {
       Step::Internal => (
         "サーバー間の相互 TLS",
-        format!(
-          "Authority 接続先  {}",
-          display::label(self.internal.unwrap_or_default())
-        ),
+        "content.authority_url を使用します。".to_owned(),
       ),
       Step::Https => {
         let hint = match self.public {
-          Some(url) => format!("公開オリジン  {}", display::label(url)),
-          None => "Content 単独の自動生成では、次に公開ホスト名を入力します。".into(),
+          true => "auth.public_origin を使用します。".to_owned(),
+          false => "Content 単独の自動生成では、次に公開ホスト名を入力します。".into(),
         };
         ("公開 HTTPS の証明書", hint)
       }
@@ -242,7 +238,7 @@ impl View for Wizard<'_> {
       Step::Host if self.request.public_https.is_none() => {
         "戻る"
       }
-      Step::Https if self.internal.is_some() => "戻る",
+      Step::Https if self.internal => "戻る",
       _ => "下書きを破棄して戻る",
     };
     tui::draw_controls(
@@ -259,6 +255,7 @@ mod tests {
   use Certificates::{Existing, Generate};
   use KeyCode::{Down, Enter, Esc, Up};
   use ratatui::crossterm::event::{KeyEvent, KeyModifiers};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   fn key(code: KeyCode) -> Event {
     Event::Key(KeyEvent::new(code, KeyModifiers::NONE))

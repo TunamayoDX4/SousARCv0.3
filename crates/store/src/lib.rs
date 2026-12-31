@@ -92,23 +92,23 @@ pub async fn verify_contract(store: SharedStore) -> Result<()> {
     store.commit(batch.clone()),
     store.commit(batch)
   );
-  assert_ne!(x?, y?);
-  assert_eq!(
-    store.scan(&prefix).await?,
-    vec![(a.clone(), vec![1]), (b.clone(), vec![2])]
+  assert!(x? != y?);
+  assert!(
+    store.scan(&prefix).await?
+      == vec![(a.clone(), vec![1]), (b.clone(), vec![2])]
   );
   assert!(store.scan_limited(&prefix, 0).await?.is_empty());
-  assert_eq!(
-    store.scan_limited(&prefix, 1).await?,
-    vec![(a.clone(), vec![1])]
+  assert!(
+    store.scan_limited(&prefix, 1).await?
+      == vec![(a.clone(), vec![1])]
   );
-  assert_eq!(
-    store.scan_before(&prefix, None, 1).await?,
-    vec![(b.clone(), vec![2])]
+  assert!(
+    store.scan_before(&prefix, None, 1).await?
+      == vec![(b.clone(), vec![2])]
   );
-  assert_eq!(
-    store.scan_before(&prefix, Some("B%"), 2).await?,
-    vec![(a.clone(), vec![1])]
+  assert!(
+    store.scan_before(&prefix, Some("B%"), 2).await?
+      == vec![(a.clone(), vec![1])]
   );
   assert!(
     store
@@ -124,11 +124,11 @@ pub async fn verify_contract(store: SharedStore) -> Result<()> {
     writes: vec![(a.clone(), None), (b.clone(), None)],
   };
   assert!(!store.commit(remove.clone()).await?);
-  assert_eq!(store.get(&b).await?, Some(vec![2]));
+  assert!(store.get(&b).await? == Some(vec![2]));
   remove.checks[0].1 = Some(vec![1]);
   assert!(!store.commit_before(remove.clone(), Some(0)).await?);
-  assert_eq!(store.get(&a).await?, Some(vec![1]));
-  assert_eq!(store.get(&b).await?, Some(vec![2]));
+  assert!(store.get(&a).await? == Some(vec![1]));
+  assert!(store.get(&b).await? == Some(vec![2]));
   assert!(store.commit_before(remove, Some(u64::MAX)).await?);
   assert!(store.scan(&prefix).await?.is_empty());
   Ok(())
@@ -157,11 +157,11 @@ pub async fn verify_queued_expiry(
     .duration_since(SystemTime::now())?;
   tokio::select! {
     biased;
-    result = &mut request => panic!("batch completed with writer held: {result:?}"),
+    _ = &mut request => panic!("batch completed with writer held"),
     () = tokio::time::sleep(remaining) => {}
   }
   release_writer.await?;
   assert!(!request.await?);
-  assert_eq!(store.get(&key).await?, None);
+  assert!(store.get(&key).await?.is_none());
   Ok(())
 }

@@ -456,6 +456,7 @@ pub(in crate::mutations) fn edit_body(
 mod tests {
   use super::*;
   use serde_json::json;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn table_identity_assignment_and_array_paths_skip_dummy_runs()

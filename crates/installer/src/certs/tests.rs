@@ -72,7 +72,7 @@ fn late_conflict_keeps_the_other_writers_file() -> Result<()> {
   );
   assert!(result.is_err());
   assert!(!private.exists());
-  assert_eq!(fs::read_to_string(public)?, "existing");
+  assert!(fs::read_to_string(public)? == "existing");
   assert_eq!(fs::read_dir(dir)?.count(), 1);
   Ok(())
 }
@@ -135,7 +135,7 @@ fn internal_issues_only_six_files_for_dns_ipv4_and_ipv6()
     assert_eq!(fs::read_dir(stage)?.count(), 1);
     let authority = Layout::new(stage, Role::Authority).tls();
     let content = Layout::new(stage, Role::Content).tls();
-    let check = Command::new("openssl")
+    let check = crate::child::command("openssl")
       .args([
         "verify",
         "-purpose",
@@ -210,8 +210,8 @@ fn internal_leaves_build_and_public_https_alone() -> Result<()>
   let web = tls.join("web.key");
   fs::write(&web, "existing")?;
   stage_internal(stage, "localhost")?;
-  assert_eq!(fs::read_to_string(artifact)?, "build");
-  assert_eq!(fs::read_to_string(web)?, "existing");
+  assert!(fs::read_to_string(artifact)? == "build");
+  assert!(fs::read_to_string(web)? == "existing");
   assert!(!tls.join("web.pem").exists());
   assert!(!tls.join("public-ca.pem").exists());
   assert!(stage_internal(stage, "localhost").is_err());

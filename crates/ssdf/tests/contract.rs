@@ -18,6 +18,7 @@ use sousarc_ssdf::{
   pack, pack_with_limit, search_fields, search_node_fields,
   unpack, visit_body_link_hrefs, visit_internal_links,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{collections::HashSet, fs, path::Path};
 
 const MOCK: &str = concat!(
@@ -109,7 +110,7 @@ fn node_keys(node: &mut Value, keys: &mut HashSet<String>) {
   .unwrap();
   let key = key.as_str().unwrap();
   assert_eq!(URL_SAFE_NO_PAD.decode(key).unwrap().len(), 8);
-  assert!(keys.insert(key.into()), "duplicate key: {key}");
+  assert!(keys.insert(key.into()));
   let children = match node["type"].as_str().unwrap() {
     "table" => node["body"].get_mut("rows"),
     "table_row" => node.get_mut("cols"),
@@ -137,18 +138,18 @@ fn all_seven_documents_match_their_mock_and_keep_every_key() {
     let again =
       from_mock(&entry.key.to_uppercase(), &source).unwrap();
     let raw = encode(&document).unwrap();
-    assert_eq!(encode(&again).unwrap(), raw, "{path}");
+    assert_eq!(encode(&again).unwrap(), raw);
     let stored = pack(&document).unwrap();
     assert_eq!(&stored[..4], &[0x28, 0xb5, 0x2f, 0xfd]);
     let restored = unpack(&stored, raw.len()).unwrap();
-    assert_eq!(encode(&restored).unwrap(), raw, "{path}");
-    assert!(unpack(&stored, raw.len() - 1).is_err(), "{path}");
+    assert_eq!(encode(&restored).unwrap(), raw);
+    assert!(unpack(&stored, raw.len() - 1).is_err());
 
     let mut actual: Value =
       rmp_serde::from_slice(&raw).unwrap();
     node_keys(&mut actual["doc-root"], &mut keys);
     let expected = expected_seed_render(&source);
-    assert_eq!(actual, expected, "{path}");
+    assert_eq!(actual, expected);
   }
 }
 
@@ -404,7 +405,7 @@ fn rejects_invalid_mock_nodes() {
   ] {
     let mut bad = baseline.clone();
     *bad.pointer_mut(pointer).unwrap() = invalid;
-    assert!(import(&bad).is_err(), "{bad}");
+    assert!(import(&bad).is_err());
   }
   let mut trailing = serde_json::to_vec(&baseline).unwrap();
   trailing.extend(b"{}");
@@ -490,15 +491,13 @@ fn v9_table_named_wire_requires_unique_keys_and_complete_shape()
   let reject = |invalid: Value| {
     assert!(
       serde_json::from_value::<Document>(invalid.clone())
-        .is_err(),
-      "{invalid}"
+        .is_err()
     );
     assert!(
       decode_named::<WriteDocument>(
         &rmp_serde::to_vec_named(&invalid).unwrap()
       )
-      .is_err(),
-      "{invalid}"
+      .is_err()
     );
   };
   for (path, field) in [
@@ -610,8 +609,7 @@ fn rejects_bad_ssdf_keys_and_messagepack() {
     bad["doc-root"]["children"][0]["key"] = key;
     assert!(
       unpack_raw(&rmp_serde::to_vec_named(&bad).unwrap())
-        .is_err(),
-      "{bad}"
+        .is_err()
     );
   }
   let mut missing = good;
@@ -755,7 +753,7 @@ fn styled_text_preserves_keys_search_and_copy_targets() {
     })]);
     for version in [1, 2] {
       old["schema_version"] = json!(version);
-      assert!(import(&old).is_err(), "{style} in v{version}");
+      assert!(import(&old).is_err());
     }
   }
 }
@@ -871,8 +869,7 @@ fn version_keys_and_link_targets_are_checked_before_writing() {
       decode_named::<Document>(
         &rmp_serde::to_vec_named(&bad).unwrap()
       )
-      .is_err(),
-      "{target}"
+      .is_err()
     );
   }
   for target in [
@@ -886,8 +883,7 @@ fn version_keys_and_link_targets_are_checked_before_writing() {
       decode_named::<Document>(
         &rmp_serde::to_vec_named(&good).unwrap()
       )
-      .is_ok(),
-      "{target}"
+      .is_ok()
     );
   }
   let mut nested = link_code_body();
@@ -1178,10 +1174,7 @@ fn move_entries_requires_named_fields_at_both_levels() {
   );
   let reject = |value: Value| {
     let bytes = rmp_serde::to_vec_named(&value).unwrap();
-    assert!(
-      decode_named::<MoveEntries>(&bytes).is_err(),
-      "{value}"
-    );
+    assert!(decode_named::<MoveEntries>(&bytes).is_err());
   };
   for field in fields.as_object().unwrap().keys() {
     let mut missing = fields.clone();

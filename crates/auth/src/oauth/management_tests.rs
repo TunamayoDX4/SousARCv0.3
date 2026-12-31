@@ -3,6 +3,7 @@ use axum::http::request::Builder;
 use grants::{
   GRANT_PREFIX, Grant, OWNER_PREFIX, expiry_key, grant_key,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const LIST: &str = "/oauth-grants";
 
@@ -22,9 +23,8 @@ pub(super) async fn manage(
     .oneshot(req.body(Body::empty()).unwrap())
     .await
     .unwrap();
-  assert_eq!(
-    response.headers()[header::CACHE_CONTROL],
-    "no-store"
+  assert!(
+    response.headers()[header::CACHE_CONTROL] == "no-store"
   );
   let status = response.status();
   let bytes =
@@ -119,7 +119,7 @@ async fn owner_disconnect_requires_a_live_session_origin_and_csrf()
   )
   .unwrap();
   assert!(f.auth.0.store.commit(batch).await.unwrap());
-  assert_eq!(list(&f, &other).await, json!([]));
+  assert!(list(&f, &other).await == json!([]));
   assert_eq!(
     manage(&f, disconnect(&path), Some(&other)).await.0,
     404
@@ -159,7 +159,7 @@ async fn owner_disconnect_requires_a_live_session_origin_and_csrf()
     manage(&f, disconnect(&path), Some(&f.cookie)).await.0,
     401
   );
-  assert_eq!(list(&f, &new_session).await, json!([]));
+  assert!(list(&f, &new_session).await == json!([]));
   assert_eq!(
     manage(&f, disconnect(&path), Some(&new_session))
       .await
@@ -172,7 +172,7 @@ async fn owner_disconnect_requires_a_live_session_origin_and_csrf()
 async fn owner_list_and_disconnect_follow_the_grant_family_through_rotation()
  {
   let f = BrowserTest::new().await;
-  assert_eq!(list(&f, &f.cookie).await, json!([]));
+  assert!(list(&f, &f.cookie).await == json!([]));
   let pair = f.issue().await;
   let grants = list(&f, &f.cookie).await;
   let summary = &grants[0];
@@ -182,12 +182,12 @@ async fn owner_list_and_disconnect_follow_the_grant_family_through_rotation()
     .await
     .unwrap()
     .unwrap();
-  assert_eq!(
-    summary,
-    &json!({
-      "id":id, "client_id":CLIENT, "target":{"kind":"book","key":BOOK}, "resource":RESOURCE,
-      "read":true, "write":true, "images":false, "batch_export":false, "expires_at":grant.expires,
-    })
+  assert!(
+    summary
+      == &json!({
+        "id":id, "client_id":CLIENT, "target":{"kind":"book","key":BOOK}, "resource":RESOURCE,
+        "read":true, "write":true, "images":false, "batch_export":false, "expires_at":grant.expires,
+      })
   );
   let mut scope =
     refresh(pair["refresh_token"].as_str().unwrap());
@@ -224,20 +224,19 @@ async fn owner_list_and_disconnect_follow_the_grant_family_through_rotation()
         .await
         .is_err()
     );
-    assert_eq!(
+    assert!(
       f.exchange(&refresh(
         rotated.1["refresh_token"].as_str().unwrap()
       ))
       .await
-      .1["error"],
-      "invalid_grant"
+      .1["error"]
+        == "invalid_grant"
     );
   } else {
-    assert_eq!(rotated.1["error"], "invalid_grant");
+    assert!(rotated.1["error"] == "invalid_grant");
   }
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_grant"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_grant"
   );
   assert!(
     !f.auth
@@ -274,7 +273,7 @@ async fn owner_list_and_disconnect_follow_the_grant_family_through_rotation()
   );
   let remaining = list(&f, &f.cookie).await;
   assert_eq!(remaining.as_array().unwrap().len(), 1);
-  assert_ne!(remaining[0]["id"], id);
+  assert!(remaining[0]["id"] != id);
 }
 
 #[tokio::test]
@@ -311,8 +310,8 @@ async fn existing_unindexed_grants_get_their_effective_expiry_and_are_pruned()
   assert!(store.commit(batch).await.unwrap());
   let grants = list(&f, &f.cookie).await;
   assert_eq!(grants.as_array().unwrap().len(), 1);
-  assert_eq!(grants[0]["id"], id);
-  assert_eq!(grants[0]["expires_at"], legacy.access_expires);
+  assert!(grants[0]["id"] == id);
+  assert!(grants[0]["expires_at"] == legacy.access_expires);
   tokens::prune(&f.auth).await.unwrap();
   assert!(store.get(&expired_key).await.unwrap().is_none());
   assert!(
@@ -373,7 +372,9 @@ async fn migrated_integration_revocation_wins_over_refresh_and_redeemed_code()
 #[ignore = "requires a disposable PostgreSQL schema in SOUSARC_TEST_POSTGRES_URL"]
 async fn postgres_migrated_oauth_family_revocation() {
   let url = std::env::var("SOUSARC_TEST_POSTGRES_URL").unwrap();
-  let store = sousarc_postgres::open(&url).await.unwrap();
+  let store = sousarc_postgres::open(&url)
+    .await
+    .unwrap_or_else(|_| panic!("test database unavailable"));
   check_migrated_family_revocation(
     BrowserTest::with_store(store, None).await,
   )
@@ -414,20 +415,20 @@ async fn check_migrated_family_revocation(f: BrowserTest) {
       Some(&f.second_cookie)
     )
   );
-  assert_eq!(one, two);
+  assert!(one == two);
   assert_eq!(one.1["total"], 1);
   let row = &one.1["items"][0];
-  assert_eq!(row["kind"], "oauth");
-  assert_eq!(row["client_id"], CLIENT);
-  assert_eq!(row["name"], CLIENT);
-  assert_eq!(row["resource"], RESOURCE);
+  assert!(row["kind"] == "oauth");
+  assert!(row["client_id"] == CLIENT);
+  assert!(row["name"] == CLIENT);
+  assert!(row["resource"] == RESOURCE);
   let path = format!(
     "/integrations/oauth/{}",
     row["id"].as_str().unwrap()
   );
-  assert_eq!(
-    manage(&f, Request::get(&path), Some(&f.cookie)).await.1,
-    *row
+  assert!(
+    manage(&f, Request::get(&path), Some(&f.cookie)).await.1
+      == *row
   );
   let guard = f.auth.oauth_access(&access, REST).await.unwrap();
   let rotate = refresh(pair["refresh_token"].as_str().unwrap());
@@ -438,7 +439,7 @@ async fn check_migrated_family_revocation(f: BrowserTest) {
     ),
     f.exchange(&rotate)
   );
-  assert_eq!(removed, (StatusCode::OK, json!({"revoked":1})));
+  assert!(removed == (StatusCode::OK, json!({"revoked":1})));
   assert!(f.auth.oauth_access(&access, REST).await.is_err());
   if rotated.0 == StatusCode::OK {
     assert!(
@@ -450,24 +451,23 @@ async fn check_migrated_family_revocation(f: BrowserTest) {
         .await
         .is_err()
     );
-    assert_eq!(
+    assert!(
       f.exchange(&refresh(
         rotated.1["refresh_token"].as_str().unwrap()
       ))
       .await
-      .1["error"],
-      "invalid_grant"
+      .1["error"]
+        == "invalid_grant"
     );
   } else {
-    assert_eq!(rotated.1["error"], "invalid_grant");
+    assert!(rotated.1["error"] == "invalid_grant");
   }
-  assert_eq!(
-    f.exchange(&rotate).await.1["error"],
-    "invalid_grant"
+  assert!(
+    f.exchange(&rotate).await.1["error"] == "invalid_grant"
   );
-  assert_eq!(
-    f.exchange(&exchange(&code)).await.1["error"],
-    "invalid_grant"
+  assert!(
+    f.exchange(&exchange(&code)).await.1["error"]
+      == "invalid_grant"
   );
   assert!(
     !store
@@ -489,5 +489,5 @@ async fn check_migrated_family_revocation(f: BrowserTest) {
       .unwrap()
       .is_empty()
   );
-  assert_eq!(list(&f, &f.cookie).await, json!([]));
+  assert!(list(&f, &f.cookie).await == json!([]));
 }

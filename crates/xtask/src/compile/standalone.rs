@@ -7,7 +7,7 @@ use super::{
 use crate::build::copy_tree;
 use anyhow::{Context, Result, ensure};
 use serde_json::Value;
-use sousarc_layout::Role;
+use sousarc_layout::{LogsPaths, Role};
 use std::{
   collections::BTreeMap,
   fs,
@@ -35,8 +35,13 @@ pub(crate) fn standalone(
   })
   .collect();
   let tests = args.selected(Resource::Tests);
+  let logs = args.selected(Resource::Logs);
+  ensure!(
+    !logs || cfg!(target_os = "linux"),
+    "ログ閲覧ツールは Linux 専用です。"
+  );
   let mut publish = Vec::new();
-  if !roles.is_empty() || tests {
+  if !roles.is_empty() || tests || logs {
     let rustc = rustc_info(&workspace)?;
     let target = host_target(&rustc)?;
     if !roles.is_empty() {
@@ -55,6 +60,18 @@ pub(crate) fn standalone(
         )?;
         publish.push(relative);
       }
+    }
+    if logs {
+      let relative = Path::new("bin").join(LogsPaths::BINARY);
+      build_binary(
+        compile_cargo(),
+        workspace.as_path(),
+        target,
+        release,
+        LogsPaths::BINARY,
+        &stage.path().join(&relative),
+      )?;
+      publish.push(relative);
     }
     if tests {
       let relative = PathBuf::from("tests");
@@ -77,7 +94,7 @@ pub(crate) fn standalone(
     publish.push(relative);
   }
   output.publish(stage, &publish)?;
-  println!("Compiled artifacts: {}", output.root.display());
+  sousarc_installer::diagnostic::Progress::Compiled.send()?;
   Ok(())
 }
 
@@ -94,33 +111,41 @@ pub(crate) fn build_installer(
   destination: &Path,
 ) -> Result<()> {
   let rustc = rustc_info(workspace)?;
-  let mut command = compile_cargo();
-  command.args([
-    "build",
-    "-p",
-    "sousarc-installer",
-    "--bin",
-    "sousarc-installer",
-  ]);
-  native_options(
-    &mut command,
+  build_binary(
+    compile_cargo(),
     workspace,
     host_target(&rustc)?,
     true,
-  )?;
+    "sousarc-installer",
+    destination,
+  )
+}
+
+pub(super) fn build_binary(
+  mut command: Command,
+  workspace: &Path,
+  target: &str,
+  release: bool,
+  name: &str,
+  destination: &Path,
+) -> Result<()> {
+  command.args(["build", "-p", name, "--bin", name]);
+  native_options(&mut command, workspace, target, release)?;
   let artifacts = run_artifacts(command)?;
-  let mut binaries = artifacts.iter().filter(|message| {
-    message["target"]["kind"][0] == "bin"
-      && message["target"]["name"] == "sousarc-installer"
-  });
-  let source = binaries
-    .next()
-    .and_then(|message| message["executable"].as_str())
-    .context("Cargo did not report sousarc-installer")?;
+  let [binary] = artifacts.as_slice() else {
+    anyhow::bail!(
+      "Cargo の実行ファイル報告が1件ではありません。"
+    );
+  };
   ensure!(
-    binaries.next().is_none(),
-    "Multiple executables reported for sousarc-installer"
+    binary["target"]["kind"][0] == "bin"
+      && binary["target"]["name"] == name
+      && binary["profile"]["test"] != true,
+    "Cargo が異なる実行ファイルを報告しました。"
   );
+  let source = binary["executable"]
+    .as_str()
+    .context("実行ファイルがありません。")?;
   copy_executable(Path::new(source), destination)
 }
 
@@ -148,22 +173,20 @@ fn copy_executable(
 fn workspace_packages(
   workspace: &Path,
 ) -> Result<BTreeMap<String, String>> {
-  let output = compile_cargo()
-    .current_dir(workspace)
-    .args([
+  use sousarc_installer::diagnostic::Cause;
+  let (status, bytes) = sousarc_installer::child::capture(
+    compile_cargo().current_dir(workspace).args([
       "metadata",
       "--locked",
       "--no-deps",
       "--format-version=1",
-    ])
-    .output()
-    .context("Read Cargo workspace metadata")?;
-  ensure!(
-    output.status.success(),
-    "Cargo metadata failed: {}",
-    String::from_utf8_lossy(&output.stderr)
-  );
-  let metadata: Value = serde_json::from_slice(&output.stdout)?;
+    ]),
+    16 * 1024 * 1024,
+  )
+  .context(Cause::InvalidOutput)?;
+  ensure!(status.success(), Cause::BuildProcess);
+  let metadata: Value = serde_json::from_slice(&bytes)
+    .context(Cause::InvalidOutput)?;
   let members = metadata["workspace_members"]
     .as_array()
     .context("Missing workspace_members")?;
@@ -178,6 +201,12 @@ fn workspace_packages(
       let name = package["name"]
         .as_str()
         .context("Missing package name")?;
+      ensure!(
+        !name.is_empty()
+          && name.bytes().all(|b| b.is_ascii_alphanumeric()
+            || matches!(b, b'-' | b'_')),
+        Cause::InvalidOutput
+      );
       names.insert(id.to_owned(), name.to_owned());
     }
   }
@@ -252,8 +281,8 @@ fn build_wasm(
     workspace,
     release,
     out,
-    Command::new("wasm-pack"),
-    Command::new(npm),
+    sousarc_installer::child::command("wasm-pack"),
+    sousarc_installer::child::command(npm),
   )
 }
 
@@ -399,15 +428,17 @@ touch "$out/lindera_wasm.js" "$out/lindera_wasm.d.ts" "$out/lindera_wasm_bg.wasm
       [(false, "--dev"), (true, "--release")]
     {
       let out = workspace.join(expected);
-      let mut wasm = Command::new("/bin/sh");
+      let mut wasm =
+        sousarc_installer::child::command("/bin/sh");
       wasm.args(["-ec", fake_wasm, "wasm-pack"]);
-      let mut npm = Command::new("/bin/sh");
+      let mut npm =
+        sousarc_installer::child::command("/bin/sh");
       npm.args(["-ec", fake_npm, "npm"]);
       build_wasm_with(workspace, release, &out, wasm, npm)
         .unwrap();
-      assert_eq!(
-        fs::read_to_string(out.join("ssdf/ssdf.js")).unwrap(),
-        expected
+      assert!(
+        fs::read_to_string(out.join("ssdf/ssdf.js")).unwrap()
+          == expected
       );
       assert!(out.join("lindera/LICENSE").is_file());
       assert!(out.join("lindera/opfs.js").is_file());

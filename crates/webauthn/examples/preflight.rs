@@ -20,7 +20,9 @@ use serde_json::{Value, json};
 use sousarc_webauthn as policy;
 use std::{
   collections::HashMap,
+  io::Write,
   path::Path,
+  process::ExitCode,
   sync::{Arc, Mutex},
   time::{Duration, Instant},
 };
@@ -82,12 +84,6 @@ type Reply = Result<Json<Value>, Failure>;
 
 impl IntoResponse for Failure {
   fn into_response(self) -> Response {
-    // Only log fixed categories. Never debug-print proofs or keys.
-    eprintln!(
-      "preflight rejected {} {}",
-      self.0.as_u16(),
-      self.1
-    );
     (self.0, Json(json!({"error": self.1}))).into_response()
   }
 }
@@ -237,7 +233,6 @@ async fn finish(
     }
   };
   tab.expires = now + LIFETIME;
-  println!("preflight {result} ES256 P-256 UV");
   Ok(Json(json!({"result":result})))
 }
 
@@ -307,8 +302,36 @@ fn router(lab: Arc<Lab>, dist: &Path) -> Router {
     .with_state(lab)
 }
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+// The parent reads precisely this readiness message from a pipe.
+// Only the bound loopback port is variable.
+struct LabAddress(u16);
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Fixed readiness message with the bound loopback port"
+)]
+fn ready(address: LabAddress) -> std::io::Result<()> {
+  let line = format!(
+    "SousARC FIDO2 事前検証  http://localhost:{}/\n",
+    address.0
+  );
+  std::io::stdout().write_all(line.as_bytes())
+}
+
+fn main() -> ExitCode {
+  sousarc_startup::install_panic_hook();
+  match tokio::runtime::Builder::new_multi_thread()
+    .enable_all()
+    .build()
+  {
+    Ok(runtime) if runtime.block_on(run()).is_ok() => {
+      ExitCode::SUCCESS
+    }
+    _ => ExitCode::FAILURE,
+  }
+}
+
+async fn run() -> Result<(), Box<dyn std::error::Error>> {
   let dist = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("../../web/fido2/dist");
   if !dist.join("index.html").is_file() {
@@ -322,8 +345,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     port,
   ))
   .await?;
-  let lab = laboratory(tcp.local_addr()?.port())?;
-  println!("SousARC FIDO2 事前検証  {}/", lab.origin);
+  let port = tcp.local_addr()?.port();
+  let lab = laboratory(port)?;
+  ready(LabAddress(port))?;
   let app = router(lab.clone(), &dist);
   tokio::spawn(async move {
     let mut tick =

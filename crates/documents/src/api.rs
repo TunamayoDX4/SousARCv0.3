@@ -71,10 +71,17 @@ pub fn router_with_dictionary(
     .route("/documents/{key}/collection", get(collection::read))
     .route("/document-header", get(document_header))
     .route("/tags/{key}/documents", get(tag_documents))
-    .merge(crate::external::batch::web_routes())
     .merge(reference_health::routes())
     .merge(reference_sources::routes())
     .merge(reference_usages::routes())
+    .layer(middleware::from_fn_with_state(
+      crate::observe::Read(
+        sousarc_logging::Operation::DocumentRead,
+        sousarc_logging::Stage::Read,
+      ),
+      crate::observe::read,
+    ))
+    .merge(crate::external::batch::web_routes())
     .merge(search::routes())
     .layer(middleware::map_response(no_store))
     .with_state(DocumentState {
@@ -129,8 +136,7 @@ impl ApiError {
 }
 
 impl From<anyhow::Error> for ApiError {
-  fn from(error: anyhow::Error) -> Self {
-    tracing::error!(%error, "document API request failed");
+  fn from(_: anyhow::Error) -> Self {
     Self(StatusCode::INTERNAL_SERVER_ERROR)
   }
 }
@@ -215,7 +221,7 @@ async fn document(
   let Some(body) = state.store.get(&body_key).await? else {
     return Ok(StatusCode::NO_CONTENT.into_response());
   };
-  let bytes = tokio::task::spawn_blocking(move || {
+  let bytes = crate::observe::spawn_blocking(move || {
     let document =
       sousarc_ssdf::unpack(&body, state.max_bytes)?;
     let bytes = sousarc_ssdf::encode(&document)?;

@@ -139,7 +139,14 @@ impl Service for Upstream {
       serde_json::from_value(Value::Object(params))
         .map_err(|_| RpcError::INVALID_PARAMS)?;
     schema::validate(&tool)?;
+    // The transport has already logged credential verification.
+    // A missing tool permission denies dispatch within the same RPC.
     if tool.name == "get_documents" && !grant.batch_export() {
+      crate::operations::access(
+        sousarc_logging::Stage::Dispatch,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Ok(tool_error(
         "Document API returned HTTP 403 (batch export permission required)."
       ).into());
@@ -159,6 +166,11 @@ impl Service for Upstream {
         "manage_session" | "move_cursor"
       ) || tool.arguments.contains_key("session_code"))
     {
+      crate::operations::access(
+        sousarc_logging::Stage::Dispatch,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Ok(tool_error(
         "Document API returned HTTP 403 (sessions permission required).",
       ).into());
@@ -180,9 +192,10 @@ impl Service for Upstream {
     let pending = response
       .extensions_mut()
       .remove::<external::PendingSessionRead>();
-    let mut call = PreparedCall::from(
-      output.render(&tool.name, response).await?,
-    );
+    let partial = response
+      .extensions_mut()
+      .remove::<crate::operations::Partial>();
+    let mut call = output.render(&tool.name, response).await?;
     call.overflow = Some(presentation::SIZE_ERROR);
     if call.result["isError"] != true
       && (pending.is_some()
@@ -196,7 +209,14 @@ impl Service for Upstream {
           grant.finish_read(read, pending).await
         };
         match result {
-          Ok(()) => Ok(()),
+          Ok(()) => {
+            if let Some(partial) = partial {
+              partial.record(
+                sousarc_logging::Operation::DocumentRead,
+              );
+            }
+            Ok(())
+          }
           Err(error) => {
             let response = error.into_response();
             if response.status()
@@ -205,7 +225,9 @@ impl Service for Upstream {
               Err(CompletionError::Http(Box::new(response)))
             } else {
               Err(CompletionError::Tool(
-                presentation::domain_error(response).await,
+                presentation::domain_error(response)
+                  .await
+                  .result,
               ))
             }
           }

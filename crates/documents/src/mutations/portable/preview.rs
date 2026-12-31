@@ -285,6 +285,17 @@ pub(super) async fn preview(
       image_bytes,
     )?);
   }
+  if resolved {
+    observe::success(Operation::DocumentPreview, Stage::Ready);
+  } else {
+    observe::resource(
+      Operation::DocumentPreview,
+      Stage::Incomplete,
+      Level::Info,
+      Outcome::Denied,
+      Some(Code::ResourceConflict),
+    );
+  }
   Ok(Json(Preview {
     plan_id: slot.plan.as_ref().map(|p| p.id),
     items,

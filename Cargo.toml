@@ -16,6 +16,10 @@ serde_json = "1"
 tokio = { version = "1", features = ["full"] }
 uuid = { version = "1", features = ["v7", "serde"] }
 rmp-serde = "1"
+sousarc-log-schema = { path = "crates/log-schema" }
+sousarc-logging = { path = "crates/logging" }
+sousarc-test-assertions = { path = "crates/test-assertions" }
+sousarc-log-reader = { path = "crates/log-reader" }
 sousarc-store = { path = "crates/store" }
 sousarc-model = { path = "crates/model" }
 sousarc-startup = { path = "crates/startup" }
@@ -23,7 +27,7 @@ sousarc-layout = { path = "crates/layout" }
 sousarc-config = { path = "crates/config" }
 clap = { version = "4", features = ["derive", "env"] }
 sha2 = "0.10"
-nix = { version = "0.32", features = ["fs", "user"] }
+nix = { version = "0.32", features = ["dir", "fs", "user"] }
 serde_path_to_error = "0.1"
 
 [profile.dev]

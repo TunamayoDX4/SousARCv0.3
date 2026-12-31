@@ -9,6 +9,7 @@ use crate::{
   router::only_header,
 };
 use axum::{Form, extract::rejection::FormRejection};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::{ExternalAccess, GrantTarget};
 use uuid::Uuid;
 
@@ -45,6 +46,14 @@ fn code_key(code: &str) -> String {
 // Both deadlines are absolute. Collect a bounded slice of expired records on
 // new approvals, including abandoned codes and families that were never used.
 pub(super) async fn prune(auth: &Auth) -> Result<()> {
+  crate::observation::job(
+    Operation::OauthPrune,
+    prune_batch(auth),
+  )
+  .await
+}
+
+async fn prune_batch(auth: &Auth) -> Result<Stage> {
   let cutoff = format!("{EXPIRY_INDEX}{:020}/", now() + 1);
   let rows =
     auth.0.store.scan_limited(EXPIRY_INDEX, 16).await?;
@@ -91,10 +100,14 @@ pub(super) async fn prune(auth: &Auth) -> Result<()> {
     }
     batch.writes.push((index, None));
   }
-  if !batch.writes.is_empty() {
-    auth.0.store.commit(batch).await?;
+  if batch.writes.is_empty() {
+    return Ok(Stage::Unchanged);
   }
-  Ok(())
+  Ok(if auth.0.store.commit(batch).await? {
+    Stage::Deleted
+  } else {
+    Stage::Retry
+  })
 }
 
 pub(super) fn stage_code(
@@ -155,12 +168,15 @@ fn check_auth_params(
 }
 
 pub(super) async fn exchange(
-  State(s): State<OAuth>,
+  RequestOAuth(s): RequestOAuth,
   headers: HeaderMap,
   form: std::result::Result<Form<TokenForm>, FormRejection>,
 ) -> Result<Json<Value>> {
   public_client(&headers)?;
   let Form(q) = form.map_err(|_| Error::Request)?;
+  if q.grant_type == "refresh_token" {
+    s.auth.classify(Operation::OauthRefresh);
+  }
   check_auth_params(&q.extra)?;
   resource_path(&s.auth, &q.resource)?;
   match q.grant_type.as_str() {
@@ -212,8 +228,11 @@ async fn exchange_code(
   let code: Stored<Code> =
     read(&s.auth, code_key(raw), Error::Grant).await?;
   let auth = &code.auth;
-  if code.expires <= now()
-    || q.client_id != auth.client_id
+  if code.expires <= now() {
+    s.auth.stage(Stage::Expired);
+    return Err(Error::Grant);
+  }
+  if q.client_id != auth.client_id
     || q.resource != auth.resource
     || q
       .redirect_uri
@@ -279,19 +298,12 @@ async fn exchange_code(
   insert(&mut batch, key, &grant)?;
   if s
     .auth
-    .0
-    .store
-    .commit_before(batch, Some(code.expires))
+    .token_change(batch, code.expires, Operation::OauthExchange)
     .await?
   {
-    audit(
-      "issue",
-      &grant.user_key,
-      Some(id),
-      Some(&grant.target),
-    );
     return Ok(response);
   }
+  s.auth.retry();
   // Another redemption may have won after both requests verified the PKCE.
   let current: Stored<Code> =
     read(&s.auth, code_key(raw), Error::Grant).await?;
@@ -305,6 +317,7 @@ async fn reject_code_replay(
   auth: &Auth,
   code: &Stored<Code>,
 ) -> Result<Json<Value>> {
+  auth.replay();
   for _ in 0..CAS_RETRIES {
     let Some(grant) =
       load::<Grant>(&auth.0.store, grant_key(&code.grant_id))
@@ -319,19 +332,18 @@ async fn reject_code_replay(
       return Err(Error::Grant);
     }
     if auth
-      .0
-      .store
-      .commit_before(batch, Some(code.expires))
+      .revoke(
+        batch,
+        Some(code.expires),
+        Operation::OauthReuse,
+        None,
+        None,
+      )
       .await?
     {
-      audit(
-        "code_replay_revoke",
-        &grant.user_key,
-        Some(&code.grant_id),
-        Some(&grant.target),
-      );
       return Err(Error::Grant);
     }
+    auth.retry();
   }
   Err(Error::Service)
 }
@@ -395,8 +407,11 @@ async fn rotate(
   for _ in 0..CAS_RETRIES {
     let old: Stored<Grant> =
       read(&s.auth, grant_key(id), Error::Grant).await?;
-    if old.expires <= now()
-      || old.client_id != q.client_id
+    if old.expires <= now() {
+      s.auth.stage(Stage::Expired);
+      return Err(Error::Grant);
+    }
+    if old.client_id != q.client_id
       || old.resource != q.resource
       || !old
         .family_hash
@@ -414,15 +429,15 @@ async fn rotate(
       // A spent credential from this family has returned. Race the current
       // generation under CAS so a simultaneous rotation cannot escape revocation.
       remove_grant(&mut batch, id, &old);
-      if s.auth.0.store.commit(batch).await? {
-        audit(
-          "refresh_replay_revoke",
-          &old.user_key,
-          Some(id),
-          Some(&old.target),
-        );
+      s.auth.replay();
+      if s
+        .auth
+        .revoke(batch, None, Operation::OauthReuse, None, None)
+        .await?
+      {
         return Err(Error::Grant);
       }
+      s.auth.retry();
       continue;
     }
     let client = s.clients.get(&q.client_id).await?;
@@ -456,19 +471,16 @@ async fn rotate(
     index_grant(&mut batch, id, &next)?;
     if s
       .auth
-      .0
-      .store
-      .commit_before(batch, Some(next.expires))
+      .token_change(
+        batch,
+        next.expires,
+        Operation::OauthRefresh,
+      )
       .await?
     {
-      audit(
-        "refresh",
-        &next.user_key,
-        Some(id),
-        Some(&next.target),
-      );
       return Ok(response);
     }
+    s.auth.retry();
   }
   Err(Error::Service)
 }
@@ -481,7 +493,7 @@ pub(super) struct Revocation {
   extra: std::collections::BTreeMap<String, String>,
 }
 pub(super) async fn revoke(
-  State(s): State<OAuth>,
+  RequestOAuth(s): RequestOAuth,
   headers: HeaderMap,
   form: std::result::Result<Form<Revocation>, FormRejection>,
 ) -> Result<StatusCode> {
@@ -492,12 +504,14 @@ pub(super) async fn revoke(
   let Some(id) =
     access_id(&q.token).or_else(|| refresh.map(|(id, _)| id))
   else {
+    s.auth.stage(Stage::Unchanged);
     return Ok(StatusCode::OK);
   };
   for _ in 0..CAS_RETRIES {
     let Some(grant) =
       load::<Grant>(&s.auth.0.store, grant_key(id)).await?
     else {
+      s.auth.stage(Stage::Unchanged);
       return Ok(StatusCode::OK);
     };
     if grant.client_id != q.client_id
@@ -509,19 +523,19 @@ pub(super) async fn revoke(
             .is_some_and(|h| matches_hash(h, family))
         }))
     {
+      s.auth.stage(Stage::Unchanged);
       return Ok(StatusCode::OK);
     }
     let mut batch = Batch::default();
     remove_grant(&mut batch, id, &grant);
-    if s.auth.0.store.commit(batch).await? {
-      audit(
-        "revoke",
-        &grant.user_key,
-        Some(id),
-        Some(&grant.target),
-      );
+    if s
+      .auth
+      .revoke(batch, None, Operation::OauthRevoke, None, None)
+      .await?
+    {
       return Ok(StatusCode::OK);
     }
+    s.auth.retry();
   }
   Err(Error::Service)
 }
@@ -530,6 +544,18 @@ impl Auth {
   /// Resolve an opaque OAuth access token against the canonical resource and
   /// return both live store guards for a subsequent atomic document mutation.
   pub async fn oauth_access(
+    &self,
+    headers: &HeaderMap,
+    path: &str,
+  ) -> std::result::Result<ExternalAccess, StatusCode> {
+    self
+      .access(Operation::AccessCheck, async move |auth| {
+        auth.check_oauth_access(headers, path).await
+      })
+      .await
+  }
+
+  async fn check_oauth_access(
     &self,
     headers: &HeaderMap,
     path: &str,
@@ -562,7 +588,7 @@ impl Auth {
     )
     .await
     .map_err(|e| match e {
-      Error::Service => e.status(),
+      Error::Service | Error::Unknown => e.status(),
       _ => unauthorized,
     })?;
     if expires <= now() {

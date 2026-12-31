@@ -6,6 +6,7 @@ use sousarc_ssdf::{
   resolution::Resolver,
   searchable_nodes, unpack,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 fn fixture() -> Value {
@@ -49,8 +50,7 @@ fn definitions_survive_reorder_rename_edit_and_reopen() {
     ] {
       assert_eq!(
         values[key],
-        json!({"kind":"number","text":value.to_string()}),
-        "{key}"
+        json!({"kind":"number","text":value.to_string()})
       );
     }
     assert_eq!(values["output0002A"]["kind"], "blocks");
@@ -146,7 +146,7 @@ fn function_is_one_leaf_and_a_real_node_in_source_search_and_export()
   let resolved = resolver.finish().unwrap();
   assert!(resolved.diagnostics.is_empty());
   let markdown = resolved.markdown(&json!({})).unwrap();
-  assert!(markdown.contains("合計は72です。"), "{markdown}");
+  assert!(markdown.contains("合計は72です。"));
   assert!(
     !markdown.contains("list_of")
       && !markdown.contains("result(")
@@ -158,12 +158,9 @@ fn function_is_one_leaf_and_a_real_node_in_source_search_and_export()
     ("region0001A", "Beryllium"),
     ("totalCell0A", "73"),
   ] {
-    assert!(
-      nodes.iter().any(|n| n.key == handle
-        && n.text == term
-        && !n.is_reference),
-      "{handle} {term}"
-    );
+    assert!(nodes.iter().any(|n| n.key == handle
+      && n.text == term
+      && !n.is_reference));
   }
 }
 
@@ -217,10 +214,7 @@ fn body_function_wire_rejects_invalid_locations_and_durable_keys()
   ] {
     let mut data = original.clone();
     *data.pointer_mut(pointer).unwrap() = value;
-    assert!(
-      serde_json::from_value::<Document>(data).is_err(),
-      "{pointer}"
-    );
+    assert!(serde_json::from_value::<Document>(data).is_err());
   }
   for field in ["value", "result", "diagnostic"] {
     let mut data = original.clone();
@@ -302,19 +296,15 @@ fn explicit_exports_materialize_only_one_typed_result() {
         .reverse();
     }
     let resolved = imported(block, Some(data.clone()));
-    assert!(
-      resolved.diagnostics.is_empty(),
-      "{:?}",
-      resolved.diagnostics
-    );
+    assert!(resolved.diagnostics.is_empty());
     assert!(resolved.formula_failures.is_empty());
     let display = resolved.markdown(&json!({})).unwrap();
-    assert!(display.contains(expected), "{display}");
+    assert!(display.contains(expected));
     for other in
       ["合計は", "72", "74", "Beryllium", "list_of", "result("]
     {
       if other != expected {
-        assert!(!display.contains(other), "{display}");
+        assert!(!display.contains(other));
       }
     }
     let mismatch = imported(!block, Some(data));
@@ -429,7 +419,7 @@ fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
       assert_eq!(md.matches("# 人物の統計\n").count(), 1);
       for excluded in ["概要", "key-field", "Revision", "説明"]
       {
-        assert!(!md.contains(excluded), "{md}");
+        assert!(!md.contains(excluded));
       }
     }
     for format in ["html", "text"] {
@@ -442,7 +432,7 @@ fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
           "Revision",
           "説明",
         ] {
-          assert!(output.contains(expected), "{output}");
+          assert!(output.contains(expected));
         }
       }
     }
@@ -451,8 +441,7 @@ fn whole_reading_formats_keep_the_title_and_deduplicate_only_an_equal_h1()
       let output = resolved(format);
       assert!(
         output.contains("合計は72です。")
-          && !output.contains("sum("),
-        "{output}"
+          && !output.contains("sum(")
       );
     }
     assert!(view.render(&metadata, "json").is_err());
@@ -498,7 +487,7 @@ fn selected_regions_and_function_cells_keep_their_complete_formula_environment()
       [markdown, view.render(&metadata, "html").unwrap()]
     {
       for term in expected.split("\n\n") {
-        assert!(output.contains(term), "{output}");
+        assert!(output.contains(term));
       }
       for excluded in [
         "題名",
@@ -509,7 +498,7 @@ fn selected_regions_and_function_cells_keep_their_complete_formula_environment()
         "list_of",
         "sum(",
       ] {
-        assert!(!output.contains(excluded), "{output}");
+        assert!(!output.contains(excluded));
       }
     }
   }

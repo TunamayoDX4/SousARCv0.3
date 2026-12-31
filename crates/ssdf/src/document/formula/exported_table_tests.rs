@@ -4,6 +4,7 @@ use crate::document::{
   reference::Target, target::locate_target,
 };
 use serde_json::json;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const EXPORT: &str = "01900123-4567-7000-8000-000000000003";

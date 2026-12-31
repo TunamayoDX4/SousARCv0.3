@@ -65,8 +65,8 @@ function date(value: unknown, path: string) {
 function identifier(value: unknown, path: string, ids: Set<string>, prefix?: string) {
   text(value, path)
   if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(value)) invalid(path, '固定アンカーに使える英小文字・数字・ハイフンのIDが必要です。')
-  if (prefix && !value.startsWith(`${prefix}-`)) invalid(path, `IDは${prefix}-で始めてください。`)
-  if (ids.has(value)) invalid(path, `ID「${value}」が重複しています。`)
+  if (prefix && !value.startsWith(`${prefix}-`)) invalid(path, 'IDは機能IDとハイフンで始めてください。')
+  if (ids.has(value)) invalid(path, 'IDが重複しています。')
   ids.add(value)
 }
 
@@ -123,7 +123,7 @@ export function parseReviewCorpus(input: unknown): FeatureReview[] {
         list(finding[key], `${findingPath}.${key}`)
         for (const value of finding[key]) {
           text(value, `${findingPath}.${key}`)
-          if (key === 'sourceIds' && !sourceIds.has(value)) invalid(`${findingPath}.sourceIds`, `同じファイルに出典「${value}」がありません。`)
+          if (key === 'sourceIds' && !sourceIds.has(value)) invalid(`${findingPath}.sourceIds`, '同じファイルに指定の出典がありません。')
         }
       }
       list(finding.aiResearch, `${findingPath}.aiResearch`)

@@ -1,5 +1,6 @@
 mod archive;
 mod build;
+mod check_log_output;
 mod compile;
 mod delivery;
 #[cfg(target_os = "linux")]
@@ -8,9 +9,12 @@ mod verify_external_api;
 
 use anyhow::{Context, Result, ensure};
 use clap::{CommandFactory, Parser, Subcommand};
+#[cfg(target_os = "linux")]
+use sousarc_installer::display;
 use sousarc_installer::{
   FileLock, RollbackFailed, Submission, Task as Shared,
-  check_absent, display,
+  check_absent,
+  diagnostic::{self, Diagnostic, Stage},
   distribution::{self, Component, Target},
   lock, menu, parent, sensitive_path, tui,
 };
@@ -18,7 +22,6 @@ use sousarc_installer::{
 use sousarc_startup::{StartupError, io_cause};
 use std::{
   env,
-  io::{self, IsTerminal},
   path::{Path, PathBuf},
   process::{Command, ExitCode},
 };
@@ -77,6 +80,8 @@ enum Task {
   },
   /// Run the Rust, WASM and Node SSDF round-trip checks.
   TestWasm,
+  /// Reject unreviewed Rust diagnostic and logging output.
+  CheckLogOutput,
   /// Verify the deployed public document API over HTTPS.
   VerifyExternalApi(verify_external_api::Options),
 }
@@ -98,38 +103,58 @@ enum PreviewAction {
   Deploy,
 }
 
-fn main() -> Result<ExitCode> {
-  let interactive = env::args_os().nth(1).is_none()
-    && io::stdin().is_terminal()
-    && io::stdout().is_terminal();
-  if interactive && !tui::available() {
-    eprintln!(
-      "この端末では対話メニューと設定エディタを利用できません。TUI 対応端末で cargo xtask を実行するか、引数を指定してください。"
-    );
-    Cli::command().print_long_help()?;
-    return Ok(ExitCode::FAILURE);
+fn main() -> ExitCode {
+  sousarc_startup::install_panic_hook();
+  let mut stage = Stage::Tool;
+  let result = sousarc_startup::catch_startup_panic(
+    std::panic::AssertUnwindSafe(|| run_cli(&mut stage)),
+  );
+  match result {
+    Ok(Ok(code)) => code,
+    Ok(Err(error)) => {
+      if let Some(report) =
+        error.downcast_ref::<check_log_output::Report>()
+      {
+        return report_violations(report);
+      }
+      Diagnostic::new(stage, &error).report()
+    }
+    Err(error) => error.report("cargo xtask"),
   }
-  // Let Clap handle help and argument errors even outside the workspace.
+}
+
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only file locations and fixed output rule names"
+)]
+fn report_violations(
+  report: &check_log_output::Report,
+) -> ExitCode {
+  use std::io::Write;
+  let _ = write!(std::io::stderr().lock(), "{report}");
+  ExitCode::FAILURE
+}
+
+fn run_cli(stage: &mut Stage) -> Result<ExitCode> {
+  let interactive =
+    env::args_os().nth(1).is_none() && tui::has_terminal();
   let task = if interactive {
+    *stage = Stage::Menu;
+    ensure!(tui::available(), "対話端末が必要です。");
     None
   } else {
-    let cli = Cli::try_parse().unwrap_or_else(|error| {
-      if env::args_os().nth(1).as_deref()
-        == Some(std::ffi::OsStr::new("verify-external-api"))
-      {
-        verify_external_api::safe_argument_error(error).exit();
-      }
-      // Unexpected values are included in clap diagnostics. Test the
-      // original OS arguments before quoting, escaping or normalizing them.
-      if error.use_stderr()
-        && env::args_os().skip(1).any(|arg| display::path(Path::new(&arg)) == display::HIDDEN)
-      {
-        clap::Error::raw(error.kind(),
-          "引数が不正です。入力値は非表示です。cargo xtask help で引数を確認してください。\n"
-        ).exit();
-      }
-      error.exit()
-    });
+    let cli: Cli = match diagnostic::parse(Cli::command()) {
+      Ok(cli) => cli,
+      Err(code) => return Ok(code),
+    };
+    *stage = match &cli.task {
+      Task::Common(task) => task.stage(),
+      Task::Preview { .. } => Stage::Preview,
+      Task::GenConfig { .. } => Stage::Settings,
+      Task::VerifyExternalApi(_) => Stage::ExternalApi,
+      Task::CheckLogOutput => Stage::Check,
+      _ => Stage::Build,
+    };
     Some(cli.task)
   };
   let result = (|| -> Result<()> {
@@ -144,6 +169,8 @@ fn main() -> Result<ExitCode> {
   #[cfg(target_os = "linux")]
   if task.as_ref().is_some_and(is_preview_startup)
     && let Err(error) = &result
+    && !error.is::<RollbackFailed>()
+    && !error.is::<sousarc_installer::checks::Report>()
     && let Some(diagnostic) =
       error.downcast_ref::<StartupError>()
   {
@@ -234,7 +261,7 @@ fn execute_shared(
       archive::create(root, args)?;
     }
     Shared::Deploy { options, .. }
-    | Shared::Update(options) => {
+    | Shared::Update { options, .. } => {
       ensure!(
         !options.interactive || tui::available(),
         "設定の編集には対話端末が必要です。"
@@ -272,7 +299,8 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
     );
   }
   let _lock = match task {
-    Task::GenConfig { .. }
+    Task::CheckLogOutput
+    | Task::GenConfig { .. }
     | Task::VerifyExternalApi(_)
     | Task::Preview {
       action: PreviewAction::Status,
@@ -327,6 +355,7 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
       delivery::prepare(root, out, *target, *release)
     }
     Task::TestWasm => build::test_wasm(root),
+    Task::CheckLogOutput => check_log_output::check(root),
     Task::VerifyExternalApi(options) => {
       verify_external_api::run(options)
     }
@@ -349,16 +378,20 @@ fn run_preview(_: &Path, _: PreviewAction) -> Result<()> {
 }
 
 fn cargo() -> Command {
-  Command::new(
+  sousarc_installer::child::command(
     env::var_os("CARGO").unwrap_or_else(|| "cargo".into()),
   )
 }
 
-fn run(command: &mut Command, step: &str) -> Result<()> {
-  let status = command.status().with_context(|| {
-    format!("{step}: could not run {:?}", command.get_program())
-  })?;
-  ensure!(status.success(), "{step}: {status}");
+fn run(command: &mut Command, _step: &str) -> Result<()> {
+  use sousarc_installer::diagnostic::Cause;
+  let status = command
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .status()
+    .context(Cause::BuildProcess)?;
+  ensure!(status.success(), Cause::BuildProcess);
   Ok(())
 }
 
@@ -398,8 +431,8 @@ mod tests {
       panic!("expected a standalone build");
     };
     assert!(args.debug);
-    assert_eq!(args.resources, [Content, Tests]);
-    assert_eq!(args.out.unwrap(), Path::new("out dir"));
+    assert!(args.resources == [Content, Tests]);
+    assert!(args.out.unwrap() == Path::new("out dir"));
   }
 
   #[test]
@@ -432,17 +465,17 @@ mod tests {
    {
     for command in ["deploy", "update"] {
       let task = common(&[command, "--dest", "production"]);
-      assert_eq!(
-        matches!(task, Shared::Update(_)),
-        command == "update"
+      assert!(
+        matches!(task, Shared::Update { .. })
+          == (command == "update")
       );
       assert!(task.requires_source());
       assert!(
-        matches!(task, Shared::Deploy { options, .. } | Shared::Update(options) if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
+        matches!(task, Shared::Deploy { options, .. } | Shared::Update { options, .. } if options.target.is_none() && !options.release && options.from.is_none() && options.sha256.is_none() && options.dest == Path::new("production"))
       );
       for &target in Target::value_variants() {
         assert!(
-          matches!(common(&[command, target.label(), "--dest", "production", "--release"]), Shared::Deploy { options, .. } | Shared::Update(options) if options.target == Some(target) && options.release)
+          matches!(common(&[command, target.label(), "--dest", "production", "--release"]), Shared::Deploy { options, .. } | Shared::Update { options, .. } if options.target == Some(target) && options.release)
         );
       }
     }
@@ -496,11 +529,14 @@ mod tests {
     ));
     assert!(matches!(
       common(&["update", "--dest", "dir", "--interactive"]),
-      Shared::Update(Options {
-        interactive: true,
-        target: None,
-        ..
-      })
+      Shared::Update {
+        with_logs: false,
+        options: Options {
+          interactive: true,
+          target: None,
+          ..
+        }
+      }
     ));
   }
 
@@ -533,6 +569,7 @@ mod tests {
       &["deploy", "--debug", "--dest", "/", "--from", "dir"],
       &["update", "--debug", "--dest", "dir"],
       &["update", "servers", "--dest", "dir"],
+      &["deploy", "--with-logs", "--dest", "dir"],
       &["prepare", "servers", "--out", "dir"],
       &["deploy", "--dest", "dir", "--sha256", "hex"],
       &[
@@ -552,8 +589,7 @@ mod tests {
         Cli::try_parse_from(
           std::iter::once("xtask").chain(args.iter().copied())
         )
-        .is_err(),
-        "accepted {args:?}"
+        .is_err()
       );
     }
   }
@@ -570,7 +606,7 @@ mod tests {
       assert!(task.without_workspace());
       assert!(workspace(Some(&task))?.as_os_str().is_empty());
       assert!(
-        matches!(task, Task::Common(Shared::Deploy { options, .. } | Shared::Update(options)) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
+        matches!(task, Task::Common(Shared::Deploy { options, .. } | Shared::Update { options, .. }) if options.target.is_none() && !options.release && options.from.as_deref() == Some(Path::new("bundle")) && options.sha256.as_deref() == Some(digest.as_str()))
       );
       #[cfg(unix)]
       assert!(
@@ -593,7 +629,7 @@ mod tests {
       assert!(parse(args).without_workspace());
     }
     assert!(
-      matches!(task, Task::Common(Shared::Verify { ref dest }) if dest == Path::new("production"))
+      matches!(task, Task::Common(Shared::Verify { ref dest, with_logs: false }) if dest == Path::new("production"))
     );
     assert!(workspace(Some(&task))?.as_os_str().is_empty());
     Ok(())
@@ -628,8 +664,7 @@ mod tests {
     assert!(
       error
         .to_string()
-        .contains("配備済みのサーバーがありません"),
-      "{error:#}"
+        .contains("配備済みのサーバーがありません")
     );
     for command in ["deploy", "update"] {
       let error = execute(
@@ -640,16 +675,12 @@ mod tests {
       )
       .unwrap_err();
       assert!(
-        error.to_string().contains("sousarc-bundle.json"),
-        "{error:#}"
+        error.to_string().contains("sousarc-bundle.json")
       );
       let error =
         execute(root, &parse(&[command, "--dest", dest_arg]))
           .unwrap_err();
-      assert!(
-        error.to_string().contains("already using"),
-        "{error:#}"
-      );
+      assert!(error.to_string().contains("already using"));
     }
     for task in [
       parse(&["build"]),
@@ -658,10 +689,7 @@ mod tests {
       parse(&["installer", "--out", dest_arg]),
     ] {
       let error = execute(root, &task).unwrap_err();
-      assert!(
-        error.to_string().contains("already using"),
-        "{error:#}"
-      );
+      assert!(error.to_string().contains("already using"));
     }
     assert!(!dest.exists());
     Ok(())

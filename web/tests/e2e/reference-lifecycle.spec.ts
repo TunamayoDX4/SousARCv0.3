@@ -29,7 +29,7 @@ let server: ViteDevServer
 
 test.beforeAll(async () => {
   server = await createServer({
-    root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+    root: fileURLToPath(new URL('../../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
     server: { host: '127.0.0.1', port: 0, ws: false },
     plugins: [{
       name: 'reference-lifecycle',

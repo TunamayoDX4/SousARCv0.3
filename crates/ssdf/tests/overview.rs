@@ -3,6 +3,7 @@ use sousarc_ssdf::{
   legacy_overview, remap_overview_links, summary_units,
   try_analyze_overview, visit_overview_link_hrefs,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::collections::BTreeMap;
 use uuid::Uuid;
 
@@ -69,7 +70,7 @@ fn v2_display_width_and_budget_boundaries() {
     ("\t　\r\n \u{2028}\u{2029}", 4),
     ("\u{17d8}“\u{fe01}", 3),
   ] {
-    assert_eq!(summary_units(s), width, "{s:?}");
+    assert_eq!(summary_units(s), width);
   }
   assert_eq!(summary_units(&"あ".repeat(40)), 80);
   assert_eq!(summary_units(&("あ".repeat(40) + "a")), 81);
@@ -93,7 +94,7 @@ fn markdown_counts_displayed_text_and_keeps_search_blocks() {
     ("A\u{2028}  B", 2),
     ("A `　  x   y \t` B", 15),
   ] {
-    assert_eq!(analyze_overview(md).units, width, "{md:?}");
+    assert_eq!(analyze_overview(md).units, width);
   }
   let overview = analyze_overview(
     "## **森**の精霊\n\n> - [x] 地図\n> - ~~旧道~~\n\n|地名|記録|\n|-|-|\n|森|[精霊][ref]|\n\n[ref]: https://example.org 'title'",
@@ -110,11 +111,7 @@ fn markdown_counts_displayed_text_and_keeps_search_blocks() {
     "<td>",
     "href=\"https://example.org\"",
   ] {
-    assert!(
-      overview.html.contains(tag),
-      "{tag} in {}",
-      overview.html
-    );
+    assert!(overview.html.contains(tag));
   }
   assert_eq!(
     overview.blocks,
@@ -163,7 +160,7 @@ fn safe_links_raw_html_and_alt_only_images() {
   ] {
     let o = analyze_overview(&format!("[リンク]({url})"));
     assert_eq!(o.text, "リンク");
-    assert!(!o.html.contains("<a "), "{url}: {}", o.html);
+    assert!(!o.html.contains("<a "));
   }
   let md = "![a **<b>森</b>** [地図](https://hidden.example)](hidden.png)\n\n<script>alert(0)</script>";
   let o = analyze_overview(md);
@@ -196,9 +193,7 @@ fn legacy_text_is_readable_and_remains_literal() {
       !o.html.contains("<a ")
         && !o.html.contains("<h1>")
         && !o.html.contains("<code>")
-        && !o.html.contains("<strong>"),
-      "{}",
-      o.html
+        && !o.html.contains("<strong>")
     );
   }
 }

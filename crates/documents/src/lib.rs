@@ -7,6 +7,7 @@ mod external;
 pub mod hooks;
 mod index;
 mod mutations;
+mod observe;
 mod search;
 mod seed;
 

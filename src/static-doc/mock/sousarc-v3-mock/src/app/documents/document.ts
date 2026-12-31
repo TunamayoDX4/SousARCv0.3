@@ -1,4 +1,4 @@
-import { fetchJson, readArray, readObject, readString, readText } from './json.ts'
+import { DocumentSourceError, fetchJson, readArray, readObject, readString, readText } from './json.ts'
 import type {
   BlockNode, DocumentBody, HeadingLevel, InlineNode, ListItemNode, SectionNode,
   TableCellNode, TableRowNode,
@@ -13,12 +13,12 @@ function children<T>(node: Record<string, unknown>, location: string, parse: Nod
 }
 
 function readBoolean(value: unknown, location: string): boolean {
-  if (typeof value !== 'boolean') throw new Error(`「${location}」には真偽値が必要です。`)
+  if (typeof value !== 'boolean') throw new DocumentSourceError(`「${location}」には真偽値が必要です。`)
   return value
 }
 
-function unsupported(type: unknown, location: string): never {
-  throw new Error(`「${location}.type」の種類「${String(type)}」には対応していません。`)
+function unsupported(location: string): never {
+  throw new DocumentSourceError(`「${location}.type」の種類には対応していません。`)
 }
 
 function parseInline(value: unknown, location: string): InlineNode {
@@ -31,17 +31,17 @@ function parseInline(value: unknown, location: string): InlineNode {
     case 'emphasis':
       return { type: node.type, children: children(node, location, parseInline) }
     default:
-      return unsupported(node.type, location)
+      return unsupported(location)
   }
 }
 
 function parseSection(value: unknown, location: string): SectionNode {
   const node = readObject(value, location)
-  if (node.type !== 'section') return unsupported(node.type, location)
+  if (node.type !== 'section') return unsupported(location)
   const heading = readObject(node.heading, `${location}.heading`)
   const level = heading.level
   if (typeof level !== 'number' || !Number.isInteger(level) || level < 1 || level > 6) {
-    throw new Error(`「${location}.heading.level」には1〜6の整数が必要です。`)
+    throw new DocumentSourceError(`「${location}.heading.level」には1〜6の整数が必要です。`)
   }
   return {
     type: 'section',
@@ -55,13 +55,13 @@ function parseSection(value: unknown, location: string): SectionNode {
 
 function parseItem(value: unknown, location: string): ListItemNode {
   const node = readObject(value, location)
-  if (node.type !== 'list_item') return unsupported(node.type, location)
+  if (node.type !== 'list_item') return unsupported(location)
   return { type: 'list_item', children: children(node, location, parseBlock) }
 }
 
 function parseCell(value: unknown, location: string): TableCellNode {
   const node = readObject(value, location)
-  if (node.type !== 'table_cell') return unsupported(node.type, location)
+  if (node.type !== 'table_cell') return unsupported(location)
   return {
     type: 'table_cell',
     header: node.header === undefined ? false : readBoolean(node.header, `${location}.header`),
@@ -71,7 +71,7 @@ function parseCell(value: unknown, location: string): TableCellNode {
 
 function parseRow(value: unknown, location: string): TableRowNode {
   const node = readObject(value, location)
-  if (node.type !== 'table_row') return unsupported(node.type, location)
+  if (node.type !== 'table_row') return unsupported(location)
   return { type: 'table_row', children: children(node, location, parseCell) }
 }
 
@@ -97,19 +97,20 @@ function parseBlock(value: unknown, location: string): BlockNode {
         children: children(node, location, parseRow),
       }
     default:
-      return unsupported(node.type, location)
+      return unsupported(location)
   }
 }
 
 // Format admission is separate from transport so a future MsgPack decoder can use it too.
-export function parseDocument(value: unknown, location = 'document'): DocumentBody {
+export function parseDocument(value: unknown): DocumentBody {
+  const location = 'document'
   const body = readObject(value, location)
   if (body.schema_version !== 1) {
-    throw new Error(`「${location}.schema_version」のバージョン「${String(body.schema_version)}」には対応していません。`)
+    throw new DocumentSourceError(`「${location}.schema_version」のバージョンには対応していません。`)
   }
   const root = parseSection(body['doc-root'], `${location}.doc-root`)
   if (root.heading.level !== 1) {
-    throw new Error(`「${location}.doc-root.heading.level」には1が必要です。`)
+    throw new DocumentSourceError(`「${location}.doc-root.heading.level」には1が必要です。`)
   }
   return { schema_version: 1, 'doc-root': root }
 }
@@ -119,5 +120,5 @@ export async function loadDocument(
   path: string,
   signal?: AbortSignal,
 ): Promise<DocumentBody> {
-  return parseDocument(await fetchJson(assetUrls, path, signal), path)
+  return parseDocument(await fetchJson(assetUrls, path, 'document', signal))
 }

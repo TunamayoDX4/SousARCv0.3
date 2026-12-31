@@ -50,11 +50,19 @@ const downloads = '/document-downloads'
 const uploads = '/document-uploads'
 const uploadPath = (id: string) => uploads + '/' + encodeURIComponent(id)
 
+const reasons = new Map([
+  ['stale_plan', 'プレビュー後に文書や画像が更新されました。'],
+  ['invalid_image', '同梱された画像を読み込めません。元の画像を確認してください。'],
+  ['quota_exceeded', '画像の保存容量が不足しています。'],
+  ['missing_image', '文書が参照する画像の原本が見つかりません。画像を確認してからダウンロードしてください。'],
+  ['invalid_target', 'このファイルを追加できる場所を選んでください。'],
+])
+
 class TransferError extends ReaderHttpError {
-  readonly detail: string
-  constructor(status: number, detail: string) {
+  readonly guidance: string | undefined
+  constructor(status: number, detail: unknown) {
     super(status)
-    this.detail = detail
+    this.guidance = typeof detail === 'string' ? reasons.get(detail) : undefined
   }
 }
 
@@ -70,19 +78,8 @@ export function transferProblem(error: unknown) {
     415: '未対応の形式です。旧形式の ZIP や .sarcdoc は使用できません。',
     429: '文書の転送が混み合っています。少し待ってから再試行してください。',
   }
-  const message = messages[error.status] ?? '文書の転送に失敗しました。'
-  if (!(error instanceof TransferError) || !error.detail) return message
-  const reasons = new Map([
-    ['stale_plan', 'プレビュー後に文書や画像が更新されました。'],
-    ['invalid_image', '同梱された画像を読み込めません。元の画像を確認してください。'],
-    ['quota_exceeded', '画像の保存容量が不足しています。'],
-    ['missing_image', '文書が参照する画像の原本が見つかりません。画像を確認してからダウンロードしてください。'],
-    ['invalid_target', 'このファイルを追加できる場所を選んでください。'],
-  ])
-  if (reasons.has(error.detail)) return reasons.get(error.detail)!
-  if (['not_found', 'invalid_document', 'legacy_archive', 'too_large', 'transfer_busy', 'transfer_failed',
-    'expected_binary'].includes(error.detail)) return message
-  return message + ' ' + error.detail
+  if (error instanceof TransferError && error.guidance) return error.guidance
+  return messages[error.status] ?? '文書の転送に失敗しました。時間をおいて再試行してください。'
 }
 
 async function request(path: string, signal?: AbortSignal, input?: object) {
@@ -101,7 +98,7 @@ async function request(path: string, signal?: AbortSignal, input?: object) {
   if (response.status === 401 && typeof window !== 'undefined') window.dispatchEvent(new Event('sousarc-session-expired'))
   if (!response.ok) {
     const data = await response.json().catch(() => null)
-    throw new TransferError(response.status, typeof data?.error === 'string' ? data.error : '')
+    throw new TransferError(response.status, data?.error)
   }
   return response
 }

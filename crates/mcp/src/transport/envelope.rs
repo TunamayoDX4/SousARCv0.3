@@ -1,4 +1,5 @@
 //! Compatibility checks for the existing, bounded SousARC MCP endpoint.
+use super::{Code, Logged, Outcome, Stage, rejected, rpc};
 use crate::{
   Completion, CompletionError, MAX_SEARCH_RESPONSE_BYTES,
   SUPPORTED_VERSIONS, VERSION_HEADER,
@@ -202,6 +203,7 @@ fn rpc_error(
 
 pub(super) enum Overflow {
   Tool(&'static str),
+  Exceeded(&'static str),
   Rpc(&'static str),
 }
 
@@ -247,18 +249,27 @@ fn tool_failure(id: Option<Value>, error: Value) -> Response {
 
 pub(super) async fn bounded_response(
   response: Response,
+  operation: Logged,
   id: Option<Value>,
   completion: Option<Completion>,
   overflow: Overflow,
 ) -> Response {
   let (mut parts, body) = response.into_parts();
-  let too_large = || match overflow {
-    Overflow::Tool(message) => {
-      tool_failure(id.clone(), crate::tool_error(message))
-    }
-    Overflow::Rpc(message) => {
-      rpc_error(StatusCode::OK, id.clone(), -32603, message)
-        .into_response()
+  let too_large = || {
+    rpc(
+      operation,
+      Stage::Body,
+      Outcome::Failure,
+      Some(Code::LimitExceeded),
+    );
+    match overflow {
+      Overflow::Tool(message) | Overflow::Exceeded(message) => {
+        tool_failure(id.clone(), crate::tool_error(message))
+      }
+      Overflow::Rpc(message) => {
+        rpc_error(StatusCode::OK, id.clone(), -32603, message)
+          .into_response()
+      }
     }
   };
   let Ok(mut bytes) =
@@ -283,20 +294,149 @@ pub(super) async fn bounded_response(
   }
   // A service result can still be rejected by rmcp. Check the actual
   // envelope without allocating another copy of the document.
+  if !parts.status.is_success() {
+    rejected(operation, Stage::Dispatch, parts.status).await;
+    return Response::from_parts(parts, Body::from(bytes));
+  }
   #[derive(Deserialize)]
-  struct Success {
-    #[serde(rename = "result")]
-    _result: serde::de::IgnoredAny,
+  struct ResultFields {
+    #[serde(default, rename = "isError")]
+    is_error: bool,
+  }
+  #[derive(Deserialize)]
+  struct ErrorFields {
+    code: i32,
+  }
+  #[derive(Deserialize)]
+  struct Reply {
+    result: Option<ResultFields>,
+    error: Option<ErrorFields>,
+  }
+  // A 200 can carry a tool failure or a JSON-RPC error. Only an actual
+  // successful result may trigger the deferred session update.
+  if id.is_some() {
+    match serde_json::from_slice::<Reply>(&bytes) {
+      Ok(Reply {
+        result: Some(result),
+        error: None,
+      }) if !result.is_error => {}
+      Ok(Reply {
+        result: Some(_),
+        error: None,
+      }) => {
+        let (stage, code) = match overflow {
+          Overflow::Exceeded(_) => {
+            (Stage::Body, Code::LimitExceeded)
+          }
+          _ => (Stage::Dispatch, Code::RpcFailed),
+        };
+        rpc(operation, stage, Outcome::Failure, Some(code));
+        return Response::from_parts(parts, Body::from(bytes));
+      }
+      Ok(Reply {
+        result: None,
+        error: Some(error),
+      }) => {
+        let outcome = match error.code {
+          -32602..=-32600 => Outcome::Denied,
+          _ => Outcome::Failure,
+        };
+        rpc(
+          operation,
+          Stage::Verify,
+          outcome,
+          Some(Code::RpcFailed),
+        );
+        return Response::from_parts(parts, Body::from(bytes));
+      }
+      _ => {
+        rpc(
+          operation,
+          Stage::Decode,
+          Outcome::Failure,
+          Some(Code::InvalidResponse),
+        );
+        return Response::from_parts(parts, Body::from(bytes));
+      }
+    }
   }
   if let Some(finish) = completion
-    && parts.status.is_success()
-    && serde_json::from_slice::<Success>(&bytes).is_ok()
     && let Err(error) = finish.await
   {
     return match error {
-      CompletionError::Tool(value) => tool_failure(id, value),
-      CompletionError::Http(response) => *response,
+      CompletionError::Tool(value) => {
+        rpc(
+          operation,
+          Stage::Commit,
+          Outcome::Failure,
+          Some(Code::RpcFailed),
+        );
+        tool_failure(id, value)
+      }
+      CompletionError::Http(response) => {
+        rejected(operation, Stage::Commit, response.status())
+          .await;
+        *response
+      }
     };
+  } else {
+    rpc(operation, Stage::Confirmed, Outcome::Success, None);
   }
   Response::from_parts(parts, Body::from(bytes))
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
+  use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+  };
+
+  #[tokio::test]
+  async fn only_successful_tool_results_run_deferred_completion()
+   {
+    let calls = Arc::new(AtomicUsize::new(0));
+    for result in [
+      crate::tool_error("K09_PRIVATE_result"),
+      json!({"content":[]}),
+    ] {
+      let called = calls.clone();
+      let completion: Completion = Box::pin(async move {
+        called.fetch_add(1, Ordering::SeqCst);
+        Err(CompletionError::Tool(crate::tool_error(
+          "K09_PRIVATE_completion",
+        )))
+      });
+      let input =
+        json!({"jsonrpc":"2.0","id":1,"result":result});
+      let reply = bounded_response(
+        Json(input).into_response(),
+        Logged::McpCall,
+        Some(json!(1)),
+        Some(completion),
+        Overflow::Rpc("overflow"),
+      )
+      .await;
+      assert_eq!(reply.status(), StatusCode::OK);
+      let bytes =
+        to_bytes(reply.into_body(), MAX_SEARCH_RESPONSE_BYTES)
+          .await
+          .unwrap();
+      let reply: Value =
+        serde_json::from_slice(&bytes).unwrap();
+      assert_eq!(reply["result"]["isError"], true);
+      if result["isError"] == true {
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(reply["result"], result);
+      } else {
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(
+          reply["result"],
+          crate::tool_error("K09_PRIVATE_completion")
+        );
+      }
+    }
+  }
 }

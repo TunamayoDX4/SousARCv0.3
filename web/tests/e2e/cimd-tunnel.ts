@@ -19,7 +19,7 @@ function startTunnel(port: number) {
     const url = line.match(/https:\/\/[a-z0-9-]+\.trycloudflare\.com(?=\s|$)/)?.[0]
     if (url) resolve(url)
   })
-  child.once('error', reject)
+  child.once('error', () => reject(Error('Quick Tunnel を開始できませんでした')))
   const closed = new Promise<void>(done => child.once('close', () => {
     reject(Error('Quick Tunnel を開始できませんでした'))
     done()
@@ -52,8 +52,8 @@ async function waitForMetadata(clientId: string, expected: string, running: () =
         reason = 'HTTP ' + response.status
         await response.body?.cancel()
       }
-    } catch (error) {
-      reason = error instanceof Error && error.cause instanceof Error ? error.cause.message : String(error)
+    } catch {
+      reason = '通信失敗'
     }
     await delay(1000)
   }
@@ -100,8 +100,8 @@ export default async function setup() {
     await waitForMetadata(clientId, metadata, tunnel.running)
     process.env.SOUSARC_TEST_CIMD_URL = clientId
     return close
-  } catch (error) {
+  } catch {
     await close()
-    throw error
+    throw new Error('test.cimd.startup_failure')
   }
 }

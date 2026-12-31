@@ -1,5 +1,6 @@
 use super::*;
 use sousarc_ssdf::resolution::MAX_BYTES as BUDGET;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 async fn path(
   app: &Router,
@@ -79,9 +80,8 @@ async fn dependency_charges_json_and_expansion_before_sending_any_body()
     );
     let error =
       to_bytes(response.into_body(), 128).await.unwrap();
-    assert_eq!(
-      error.as_ref(),
-      br#"{"error":"payload_too_large"}"#
+    assert!(
+      error.as_ref() == br#"{"error":"payload_too_large"}"#
     );
   }
   assert_eq!(gate.reads.load(Ordering::SeqCst), 3);

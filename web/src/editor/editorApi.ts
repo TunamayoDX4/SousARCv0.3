@@ -1,6 +1,6 @@
 import { apiPath } from '../publicPath.ts'
 import { createReaderApi, readerRoutes, ReaderHttpError } from '../reader/api.ts'
-import type { DescriptionInput } from '../descriptions.ts'
+import { DescriptionInputError, type DescriptionInput } from '../descriptions.ts'
 import type { EditableBody, EditSnapshot, SaveReceipt } from '../reader/types.ts'
 
 export type EditorWrite =
@@ -79,7 +79,7 @@ export function createEditorApi(decode: Decode, encode: Encode, fetcher = fetch)
       try {
         bytes = await encode(command.mode, command.payload)
       } catch (error) {
-        throw new EditorInputError(error instanceof Error ? error.message : String(error))
+        throw new EditorInputError(error instanceof DescriptionInputError ? error.message : 'タイトル、本文、文書情報を確認して再試行してください。')
       }
       const path = command.mode === 'create' ? '/pages' : editPath(command.key)
       const receipt = await request(path, 'saveReceipt', signal, bytes) as SaveReceipt

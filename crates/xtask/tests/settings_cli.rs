@@ -12,11 +12,7 @@ fn run(cwd: &Path, args: &[&str], success: bool) -> Output {
     .args(args)
     .output()
     .unwrap();
-  assert_eq!(
-    output.status.success(),
-    success,
-    "{args:?} {output:?}"
-  );
+  assert_eq!(output.status.success(), success);
   output
 }
 
@@ -48,7 +44,7 @@ fn config_cli_respects_layout_roles_and_noninteractive_use() {
     &["config", "edit", "flat/content-server.toml"],
     false,
   );
-  assert_eq!(fs::read(&path).unwrap(), original);
+  assert!(fs::read(&path).unwrap() == original);
   run(
     cwd,
     &[
@@ -91,8 +87,8 @@ fn open_both_creation_layouts_without_combining_unrelated_files()
   );
   let result = run(cwd, &["check", "config", "drafts"], true);
   let report = String::from_utf8_lossy(&result.stdout);
-  assert!(report.contains("authority-server.toml"));
-  assert!(report.contains("content-server.toml"));
+  assert!(report.contains("authority の設定ファイル"));
+  assert!(report.contains("content の設定ファイル"));
   run(
     cwd,
     &[
@@ -158,14 +154,14 @@ fn diagnostics_use_original_text_and_never_print_invalid_values()
       String::from_utf8_lossy(&failure.stdout),
       String::from_utf8_lossy(&failure.stderr)
     );
-    assert!(output.contains("authority"), "{output}");
-    assert!(!output.contains("PRIVATE_VALUE"), "{output}");
+    assert!(output.contains("authority"));
+    assert!(!output.contains("PRIVATE_VALUE"));
     run(
       cwd,
       &["check", "config", "root", "--role", "content"],
       true,
     );
-    assert_eq!(fs::read_to_string(&path).unwrap(), broken);
+    assert!(fs::read_to_string(&path).unwrap() == broken);
   }
 }
 
@@ -216,7 +212,7 @@ fn sensitive_arguments_are_redacted_on_parse_and_file_errors() {
         .args(command)
         .output()
         .unwrap();
-    assert_eq!(result.status.code(), Some(expected));
+    assert!(result.status.code() == Some(expected));
     for bytes in [result.stdout, result.stderr] {
       assert!(
         !String::from_utf8_lossy(&bytes)
@@ -224,4 +220,68 @@ fn sensitive_arguments_are_redacted_on_parse_and_file_errors() {
       );
     }
   }
+}
+
+#[cfg(unix)]
+#[test]
+fn cli_help_and_bad_arguments_have_fixed_output_and_exit_codes()
+{
+  use std::ffi::OsString;
+  use std::os::unix::{ffi::OsStringExt, process::CommandExt};
+  let tmp = tempfile::tempdir().unwrap();
+  for arg in [
+    OsString::from("PrivateValue"),
+    OsString::from("PrivateValue\n\x1b[31m"),
+    OsString::from("PrivateValue".repeat(2048)),
+    OsString::from_vec(b"PrivateValue\xff".to_vec()),
+  ] {
+    let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+      .current_dir(tmp.path())
+      .arg0("PrivateProgram")
+      .arg(&arg)
+      .env("RUST_LOG", "trace")
+      .env("RUST_BACKTRACE", "full")
+      .env("RUST_LIB_BACKTRACE", "1")
+      .output()
+      .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(output.stdout.is_empty());
+    let text = String::from_utf8_lossy(&output.stderr);
+    assert!(text.contains("cargo xtask --help"));
+    assert_eq!(text.lines().count(), 1);
+    assert!(
+      !text.contains("Private") && !text.contains('\x1b')
+    );
+  }
+  let help = Command::new(env!("CARGO_BIN_EXE_xtask"))
+    .arg0("PrivateProgram")
+    .args(["verify-external-api", "--help"])
+    .env("SOUSARC_EXTERNAL_API_TOKEN", "PrivateToken")
+    .output()
+    .unwrap();
+  assert!(help.status.success() && help.stderr.is_empty());
+  let text = String::from_utf8_lossy(&help.stdout);
+  assert!(
+    text.contains("--token-stdin") && !text.contains("Private")
+  );
+}
+
+#[test]
+fn external_api_argument_failure_omits_token_and_endpoint() {
+  let output = Command::new(env!("CARGO_BIN_EXE_xtask"))
+    .args([
+      "verify-external-api",
+      "--origin",
+      "https://PrivateHost.invalid",
+      "--token=PrivateToken",
+    ])
+    .env("RUST_LOG", "trace")
+    .output()
+    .unwrap();
+  assert_eq!(output.status.code(), Some(2));
+  assert!(output.stdout.is_empty());
+  assert!(
+    !String::from_utf8_lossy(&output.stderr)
+      .contains("Private")
+  );
 }

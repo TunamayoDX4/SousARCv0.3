@@ -6,7 +6,8 @@ use axum::{
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use sousarc_mcp::{
-  MAX_SEARCH_RESPONSE_BYTES, RpcError, ToolCall, tool_error,
+  MAX_SEARCH_RESPONSE_BYTES, PreparedCall, RpcError, ToolCall,
+  tool_error,
 };
 use sousarc_model::external::batch::Resolution;
 use std::io::{self, Write};
@@ -131,7 +132,7 @@ impl Output {
     mut self,
     name: &str,
     response: Response,
-  ) -> Result<Value, RpcError> {
+  ) -> Result<PreparedCall, RpcError> {
     if !response.status().is_success() {
       if self.format == Format::Annotated
         && response.status() == StatusCode::BAD_REQUEST
@@ -192,7 +193,7 @@ impl Output {
     bytes: axum::body::Bytes,
     closed: bool,
     no_content: bool,
-  ) -> Result<Value, RpcError> {
+  ) -> Result<PreparedCall, RpcError> {
     if name == "get_documents" {
       let mut data: Value = serde_json::from_slice(&bytes)
         .map_err(|_| invalid_response())?;
@@ -354,7 +355,7 @@ fn annotated(
   Ok(result)
 }
 
-fn bounded(result: Value) -> Value {
+fn bounded(result: Value) -> PreparedCall {
   // The wire representation can be much larger than the upstream body:
   // escaped text and the structured payload both count toward the limit.
   if serde_json::to_writer(
@@ -365,7 +366,7 @@ fn bounded(result: Value) -> Value {
   {
     return oversized();
   }
-  result
+  result.into()
 }
 
 struct Budget(usize);
@@ -388,11 +389,16 @@ pub(super) fn invalid_response() -> RpcError {
 
 pub(super) const SIZE_ERROR: &str = "Tool response exceeded the size limit. Request a smaller section, a narrower search, or a shorter listing.";
 
-fn oversized() -> Value {
-  tool_error(SIZE_ERROR)
+fn oversized() -> PreparedCall {
+  PreparedCall {
+    limit_exceeded: true,
+    ..tool_error(SIZE_ERROR).into()
+  }
 }
 
-pub(super) async fn domain_error(response: Response) -> Value {
+pub(super) async fn domain_error(
+  response: Response,
+) -> PreparedCall {
   let status = response.status().as_u16();
   let body = to_bytes(response.into_body(), 4096)
     .await
@@ -412,14 +418,14 @@ pub(super) async fn domain_error(response: Response) -> Value {
             || c == b'_'
         })
     });
-  match code {
+  let message = match code {
     Some("unresolved") if status == 422 => {
       let locations = &body.as_ref().unwrap()["diagnostics"];
       tool_error(&format!(
         "Unresolved document insertions: {locations}"
       ))
     }
-    Some("response_too_large") => oversized(),
+    Some("response_too_large") => return oversized(),
     Some("revision_conflict") => tool_error(&format!(
       "Document API returned HTTP {status} (revision_conflict). Reload the document and retry with the current revision."
     )),
@@ -432,5 +438,6 @@ pub(super) async fn domain_error(response: Response) -> Value {
     None => tool_error(&format!(
       "Document API returned HTTP {status}."
     )),
-  }
+  };
+  message.into()
 }

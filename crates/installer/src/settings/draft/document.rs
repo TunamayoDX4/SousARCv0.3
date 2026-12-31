@@ -17,6 +17,37 @@ impl Path {
     path
   }
 
+  pub(super) fn rejected_group(&self) -> &'static str {
+    match self.0.as_slice() {
+      [group, field, ..]
+        if group == "auth" && field == "api_verifier" =>
+      {
+        "auth.api_verifier"
+      }
+      [group, field, ..]
+        if group == "images" && field == "storages" =>
+      {
+        "images.storages"
+      }
+      [group, field, ..]
+        if group == "logging" && field == "authority" =>
+      {
+        "logging.authority"
+      }
+      [group, field, ..]
+        if group == "logging" && field == "rolling" =>
+      {
+        "logging.rolling"
+      }
+      [group, ..] if group == "logging" => "logging",
+      _ => "images",
+    }
+  }
+
+  pub(super) fn is_logging(&self) -> bool {
+    self.0.first().is_some_and(|name| name == "logging")
+  }
+
   pub(super) fn is_active_storage(&self) -> bool {
     matches!(&self.0[..], [group, key] if group == "images" && key == "active_storage")
   }

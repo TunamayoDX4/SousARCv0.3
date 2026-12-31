@@ -306,8 +306,8 @@ mod tests {
     }
     let first = fingerprint(path).unwrap();
     fs::write(path.join("NOTICE.txt"), b"notice").unwrap();
-    assert_eq!(fingerprint(path).unwrap(), first);
+    assert!(fingerprint(path).unwrap() == first);
     fs::write(path.join("dict.words"), b"b").unwrap();
-    assert_ne!(fingerprint(path).unwrap(), first);
+    assert!(fingerprint(path).unwrap() != first);
   }
 }

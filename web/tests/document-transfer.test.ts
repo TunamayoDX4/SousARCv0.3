@@ -111,13 +111,14 @@ test('expiry and errors are handled on attachment GET as well as POST, stale res
   Object.defineProperty(globalThis, 'window', { value: target, configurable: true })
   t.after(() => { Reflect.deleteProperty(globalThis, 'window') })
   let status = 401
-  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'detail' }, { status }))
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'private detail\n\u001b[31m' }, { status }))
   await assert.rejects(downloadFile('d', controller.signal), { status })
   await assert.rejects(prepareDownload('d', false, controller.signal), { status })
   assert.equal(expired.mock.callCount(), 2)
   for (status of [400, 403, 404, 409, 413, 415]) {
     await assert.rejects(downloadFile('d', controller.signal), error => {
-      assert.match(transferProblem(error), /detail/)
+      assert.equal(transferProblem(error).includes('private detail'), false)
+      assert.equal(JSON.stringify(error).includes('private detail'), false)
       return true
     })
   }

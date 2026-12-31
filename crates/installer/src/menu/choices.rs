@@ -250,7 +250,13 @@ impl Choices {
       ),
       resources: Selection::new(
         Resource::Authority,
-        Resource::INDIVIDUAL.map(|r| (r, r.label())),
+        Resource::INDIVIDUAL
+          .into_iter()
+          .filter(|r| {
+            *r != Resource::Logs || cfg!(target_os = "linux")
+          })
+          .map(|r| (r, r.label()))
+          .collect::<Vec<_>>(),
       ),
       checked: Resource::INDIVIDUAL
         .into_iter()
@@ -395,7 +401,7 @@ impl Choices {
 fn removed_choice_returns_to_the_explicit_default() {
   let mut choices = Choices::new(false);
   choices.move_cursor(Page::Home, KeyCode::End);
-  assert_eq!(choices.link(Page::Home), Link::Exit);
+  assert!(choices.link(Page::Home) == Link::Exit);
   choices.reverse_rows();
   choices
     .links
@@ -403,10 +409,9 @@ fn removed_choice_returns_to_the_explicit_default() {
     .unwrap()
     .rows_mut()
     .retain(|(choice, _)| *choice != Link::Exit);
-  assert_eq!(
-    choices.link(Page::Home),
-    Link::Open(Page::Delivery)
+  assert!(
+    choices.link(Page::Home) == Link::Open(Page::Delivery)
   );
   let (labels, cursor) = choices.labels(Page::Home);
-  assert_eq!(labels[cursor], Page::Delivery.title(false));
+  assert!(labels[cursor] == Page::Delivery.title(false));
 }

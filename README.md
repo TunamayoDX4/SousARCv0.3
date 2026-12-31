@@ -16,6 +16,8 @@ SousARC v0.3 は非公開の創作資料をWorkShop・Book・Page・Tagで管理
 
 外部アプリから文書を検索・取得・編集する手順と、MCPクライアントの接続方法を用意しています。[外部API](doc/implement/external-api.md)・[指定色と折りたたみの読み取り・画像の個別取得](doc/implement/document-api-contract.md)・[公開HTTPS入口の検証](doc/implement/verify-external-api.md)
 
+サーバー別の記録先、保存期間、Linux の閲覧ツール `sousarc-logs` の使い方は [JSONL ログの設定と運用](doc/implement/logging.md) を参照してください。障害の調査と本人からの問い合わせで、使える記録と必要な権限が異なります。
+
 既存の[GUIモック](src/static-doc/mock/sousarc-v3-mock/)の操作と調査画面は[フロントエンド資料](doc/README.md)から確認できます。
 
 ## Graphifyを準備する

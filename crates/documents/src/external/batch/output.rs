@@ -135,15 +135,22 @@ impl Output {
       return Err(ReadError::TOO_LARGE);
     }
     let Some(mut files) = self.files else {
-      return Ok(
-        (
-          [(header::CONTENT_TYPE, "application/json")],
-          self.index.bytes,
-        )
-          .into_response(),
-      );
+      let mut response = (
+        [(header::CONTENT_TYPE, "application/json")],
+        self.index.bytes,
+      )
+        .into_response();
+      if self.diagnostics > 0 {
+        response
+          .extensions_mut()
+          .insert(crate::observe::Partial);
+      }
+      return Ok(response);
     };
     files.push(("manifest.json".into(), self.index.bytes));
+    // zip 4.6.1 writes a finalization error to stderr from Drop. Keep
+    // the writer on an infallible in-memory cursor with stored entries,
+    // unique generated names and bounded data even on early return.
     let mut archive = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default()
       .compression_method(CompressionMethod::Stored);
@@ -161,23 +168,27 @@ impl Output {
     if bytes.len() > MAX_BYTES {
       return Err(ReadError::TOO_LARGE);
     }
-    Ok(
-      (
-        [
-          (header::CONTENT_TYPE.as_str(), "application/zip"),
-          (
-            header::CONTENT_DISPOSITION.as_str(),
-            "attachment; filename=\"documents.zip\"",
-          ),
-          (
-            "x-sousarc-diagnostics",
-            &self.diagnostics.to_string(),
-          ),
-        ],
-        bytes,
-      )
-        .into_response(),
+    let mut response = (
+      [
+        (header::CONTENT_TYPE.as_str(), "application/zip"),
+        (
+          header::CONTENT_DISPOSITION.as_str(),
+          "attachment; filename=\"documents.zip\"",
+        ),
+        (
+          "x-sousarc-diagnostics",
+          &self.diagnostics.to_string(),
+        ),
+      ],
+      bytes,
     )
+      .into_response();
+    if self.diagnostics > 0 {
+      response
+        .extensions_mut()
+        .insert(crate::observe::Partial);
+    }
+    Ok(response)
   }
 }
 
@@ -219,9 +230,9 @@ mod tests {
       append(&mut output).unwrap();
       // Allow the first document and just eight more bytes.
       output.index.limit = output.index.bytes.len() + 8;
-      assert_eq!(
-        append(&mut output).unwrap_err().0,
-        axum::http::StatusCode::PAYLOAD_TOO_LARGE
+      assert!(
+        append(&mut output).unwrap_err().0
+          == axum::http::StatusCode::PAYLOAD_TOO_LARGE
       );
     }
   }

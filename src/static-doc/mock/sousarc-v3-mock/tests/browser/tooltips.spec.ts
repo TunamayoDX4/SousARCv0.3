@@ -1,9 +1,9 @@
 import { expect, test } from '@playwright/test'
 import { ready } from './helpers.ts'
 
-test('main tabs share the navigation height and show document names only in the common tooltip', async ({ page }, testInfo) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+test('main tabs share the navigation height and show document names only in the common tooltip', async ({ page }) => {
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   await ready(page)
   const nav = await page.locator('#doc-nav-tabs').boundingBox()
   const bar = await page.locator('.main-tab-bar').boundingBox()
@@ -15,7 +15,6 @@ test('main tabs share the navigation height and show document names only in the 
   await expect(tooltip).toHaveText('スプライト設定')
   await expect(tab).toHaveAttribute('aria-describedby', await tooltip.getAttribute('id') ?? '')
   expect(await tooltip.evaluate((element) => element.parentElement === document.body)).toBe(true)
-  await page.screenshot({ path: testInfo.outputPath('compact-tabs-tooltip.png') })
   await page.mouse.move(0, 0)
   await expect(tooltip).toBeHidden()
   await expect(tab).not.toHaveAttribute('aria-describedby')
@@ -23,7 +22,7 @@ test('main tabs share the navigation height and show document names only in the 
   await tab.hover()
   await expect(tooltip).toHaveText('スプライトの生態')
   await expect(page.locator('[data-tooltip][title]')).toHaveCount(0)
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('keyboard focus, Escape and tab arrows work while preserving existing descriptions', async ({ page }) => {

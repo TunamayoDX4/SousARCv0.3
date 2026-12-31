@@ -5,6 +5,7 @@ use axum::{
 use serde_json::json;
 use sousarc_mcp::MAX_SEARCH_RESPONSE_BYTES;
 use sousarc_model::external::default_max_relation_hops;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn tool(name: &str, arguments: Value) -> ToolCall {
   serde_json::from_value(
@@ -111,7 +112,7 @@ fn public_dispatch_receives_only_the_underlying_format() {
     ))
     .err()
     .unwrap();
-    assert_eq!(err.0, -32602);
+    assert!(err.0 == -32602);
   }
 }
 
@@ -143,9 +144,9 @@ fn invalid_argument_combinations_are_rpc_errors() {
       json!({"handle":"AAAAAAAAAAA","heading":null}),
     ),
   ] {
-    assert_eq!(
-      schema::validate(&tool(name, args)).err().unwrap().0,
-      -32602
+    assert!(
+      schema::validate(&tool(name, args)).err().unwrap().0
+        == -32602
     );
   }
   assert!(
@@ -168,7 +169,8 @@ async fn mixed_listings_keep_machine_json_and_escape_authored_text()
     )
     .await
     .ok()
-    .unwrap();
+    .unwrap()
+    .result;
   assert_eq!(result["structuredContent"], v);
   let text = result["content"][0]["text"].as_str().unwrap();
   assert!(text.contains(r"\[unsafe\]\(url\) \# hi"));
@@ -183,7 +185,8 @@ async fn mixed_listings_keep_machine_json_and_escape_authored_text()
       )
       .await
       .ok()
-      .unwrap();
+      .unwrap()
+      .result;
   assert!(plain.get("structuredContent").is_none());
   assert!(
     plain["content"][0]["text"]
@@ -198,7 +201,7 @@ async fn mixed_prose_has_the_requested_identifiers_and_markdown()
  {
   let text = "## Heading\n\nA paragraph.";
   let result = output("get_section",json!({"session_code":"desk:abc","heading_id":"heading","format":"json_markdown"}))
-    .render("get_section",text.into_response()).await.ok().unwrap();
+    .render("get_section",text.into_response()).await.ok().unwrap().result;
   assert_eq!(result["content"][0]["text"], text);
   assert_eq!(
     result["structuredContent"],
@@ -208,7 +211,8 @@ async fn mixed_prose_has_the_requested_identifiers_and_markdown()
     .render("get_document", text.into_response())
     .await
     .ok()
-    .unwrap();
+    .unwrap()
+    .result;
   assert!(result.get("structuredContent").is_none());
   assert_eq!(result["content"][0]["text"], text);
 }
@@ -221,7 +225,8 @@ async fn search_and_history_render_usable_handles_and_status() {
     .render("search", Json(search.clone()).into_response())
     .await
     .ok()
-    .unwrap();
+    .unwrap()
+    .result;
   let text = result["content"][0]["text"].as_str().unwrap();
   for s in [
     "Page",
@@ -240,7 +245,8 @@ async fn search_and_history_render_usable_handles_and_status() {
     .render("move_cursor", Json(cursor.clone()).into_response())
     .await
     .ok()
-    .unwrap();
+    .unwrap()
+    .result;
   let text = result["content"][0]["text"].as_str().unwrap();
   for s in [
     "desk:abc",
@@ -265,7 +271,8 @@ async fn search_and_history_render_usable_handles_and_status() {
   )
   .await
   .ok()
-  .unwrap();
+  .unwrap()
+  .result;
   assert_eq!(
     closed["structuredContent"],
     json!({"session_code":"desk:abc","closed":true})
@@ -286,8 +293,9 @@ async fn domain_failures_and_encoded_output_limit_are_tool_errors()
     )
     .await
     .ok()
-    .unwrap();
-  assert_eq!(error["isError"], true);
+    .unwrap()
+    .result;
+  assert!(error["isError"] == true);
   assert!(
     error["content"][0]["text"]
       .as_str()
@@ -301,6 +309,8 @@ async fn domain_failures_and_encoded_output_limit_are_tool_errors()
     .await
     .ok()
     .unwrap();
+  assert!(result.limit_exceeded);
+  let result = result.result;
   assert_eq!(result["isError"], true);
   assert!(result.get("structuredContent").is_none());
 }
@@ -399,7 +409,8 @@ async fn index_contains_navigable_markdown_and_the_full_machine_page()
     .render("get_index", Json(index.clone()).into_response())
     .await
     .ok()
-    .unwrap();
+    .unwrap()
+    .result;
   let text = result["content"][0]["text"].as_str().unwrap();
   assert!(text.contains("1 of 51 headings"));
   assert!(text.contains(r"One \[Page\]"));
@@ -483,9 +494,9 @@ fn annotated_inputs_are_exclusive_to_body_reads() {
       json!({"format":"annotated","images":"all"}),
     ),
   ] {
-    assert_eq!(
-      schema::validate(&tool(name, args)).err().unwrap().0,
-      -32602
+    assert!(
+      schema::validate(&tool(name, args)).err().unwrap().0
+        == -32602
     );
   }
 }
@@ -516,7 +527,8 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
   .render("get_document", Json(&data).into_response())
   .await
   .ok()
-  .unwrap();
+  .unwrap()
+  .result;
   data.as_object_mut().unwrap().remove("markdown");
   assert_eq!(result["structuredContent"], data);
   let content = result["content"].as_array().unwrap();
@@ -553,8 +565,9 @@ async fn annotated_result_preserves_metadata_and_links_each_available_insertion_
       )
       .await
       .ok()
-      .unwrap();
-  assert_eq!(error["isError"], true);
+      .unwrap()
+      .result;
+  assert!(error["isError"] == true);
   assert!(
     error["content"][0]["text"]
       .as_str()

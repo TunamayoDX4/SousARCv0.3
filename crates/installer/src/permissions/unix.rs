@@ -158,6 +158,66 @@ impl<'a> Entry<'a> {
     Ok(Self { path, fd })
   }
 
+  pub(super) fn create_directory(
+    &self,
+    path: &Path,
+    rule: Rule,
+    owner: Account,
+  ) -> Result<()> {
+    self.check(rule, owner)?;
+    let name = path
+      .file_name()
+      .context("ログ領域の名前がありません。")?;
+    nix::sys::stat::mkdirat(
+      &self.fd,
+      name,
+      Mode::from_bits_truncate(0o700),
+    )?;
+    let child = Entry {
+      path,
+      fd: open_last(&self.fd, name)?,
+    };
+    // Only the newly created directory may be assigned to the service.
+    let stat = fstat(&child.fd)?;
+    ensure!(
+      stat.st_uid == geteuid().as_raw()
+        && stat.st_mode & 0o777 == 0o700,
+      crate::diagnostic::Cause::InvalidPermissions
+    );
+    child.apply(rule, owner)
+  }
+
+  pub(super) fn check_tree(
+    &self,
+    rule: Rule,
+    owner: Account,
+  ) -> Result<()> {
+    let is_dir =
+      SFlag::from_bits_truncate(fstat(&self.fd)?.st_mode)
+        == SFlag::S_IFDIR;
+
+    self.check(rule, owner)?;
+    if is_dir {
+      #[cfg(target_os = "linux")]
+      let directory = {
+        use std::os::fd::AsRawFd;
+        std::path::PathBuf::from(format!(
+          "/proc/self/fd/{}",
+          self.fd.as_raw_fd()
+        ))
+      };
+      #[cfg(not(target_os = "linux"))]
+      let directory = self.path.to_path_buf();
+      for item in std::fs::read_dir(directory)? {
+        let name = item?.file_name();
+        let path = self.path.join(&name);
+        let fd = open_last(&self.fd, &name)?;
+        Entry { path: &path, fd }.check_tree(rule, owner)?;
+      }
+    }
+    Ok(())
+  }
+
   fn stat(&self, rule: Rule) -> Result<(FileStat, u32)> {
     let stat = fstat(&self.fd)?;
     let kind = SFlag::from_bits_truncate(stat.st_mode);
@@ -320,6 +380,7 @@ fn set_mode(fd: &OwnedFd, mode: Mode) -> nix::Result<()> {
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   #[test]
   fn system_ownership() {

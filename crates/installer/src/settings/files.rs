@@ -167,8 +167,7 @@ pub(crate) fn existing(
       if !batch.is_empty() {
         ensure!(
           files.is_empty(),
-          "配備用とディレクトリ直下の両方に設定があります。TOML ファイルを指定してください {}",
-          display::path(&path)
+          crate::diagnostic::Cause::AmbiguousSettings
         );
         files = batch;
       }
@@ -208,6 +207,7 @@ impl<'a> Staged<'a> {
     let dest = &change.source.path;
     config::create_dirs(parent(dest), created)?;
     let dir = staging::stage_in(parent(dest))?;
+    staging::recovery_record(dir.path(), dest)?;
     let mut temp = NamedTempFile::new_in(dir.path())?;
     temp.write_all(change.text.as_bytes())?;
     if change.source.original.is_some() {
@@ -306,40 +306,27 @@ fn commit(
     check()
   })();
   let Err(error) = result else { return Ok(()) };
-  let mut failures = Vec::new();
+  let mut failed = false;
   for file in staged[..installed].iter_mut().rev() {
-    if let Err(e) = file.restore() {
-      failures.push(format!(
-        "{} の復元に失敗しました ({e})。退避先 {}",
-        display::path(&file.change.source.path),
-        display::path(file.dir.path())
-      ));
+    if file.restore().is_err() {
+      failed = true;
       file.dir.disable_cleanup(true);
     }
   }
   drop(staged);
   for path in dirs.iter().rev() {
-    if let Err(e) = fs::remove_dir(path) {
-      failures.push(format!(
-        "新規ディレクトリ {} の復元に失敗しました ({e})",
-        display::path(path)
-      ));
-    }
+    failed |= fs::remove_dir(path).is_err();
   }
-  if failures.is_empty() {
-    Err(error)
-  } else {
-    Err(
-      error
-        .context(failures.join("\n"))
-        .context(RollbackFailed),
-    )
+  if failed {
+    return Err(error.context(RollbackFailed));
   }
+  Err(error)
 }
 
 #[cfg(test)]
 mod tests {
   use super::*;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   fn changes(
     sources: Vec<Source>,
@@ -422,9 +409,8 @@ mod tests {
       bail!("simulated publication failure")
     })
     .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "simulated publication failure"
+    assert!(
+      error.to_string() == "simulated publication failure"
     );
     for file in &initial.files {
       assert_eq!(

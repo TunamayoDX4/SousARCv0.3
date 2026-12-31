@@ -19,9 +19,6 @@ fn output_kind_requires_a_string_in_json_and_messagepack() {
     let packed = rmp_serde::to_vec_named(&wire).unwrap();
     let msgpack_ok =
       decode_named::<WriteDocument>(&packed).is_ok();
-    assert!(
-      !json_ok && !msgpack_ok,
-      "accepted {kind}: JSON={json_ok}, MessagePack={msgpack_ok}"
-    );
+    assert!(!json_ok && !msgpack_ok);
   }
 }

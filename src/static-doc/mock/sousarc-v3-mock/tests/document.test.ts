@@ -18,7 +18,7 @@ test('all seven book/page references resolve to independent valid documents', as
   for (const row of targets) {
     assert.ok(row.bodyPath)
     const value = JSON.parse(await readFile(new URL(row.bodyPath, assets), 'utf8'))
-    const body = parseDocument(value, row.bodyPath)
+    const body = parseDocument(value)
     assert.equal(body['doc-root'].heading.level, 1)
     assert.equal(body['doc-root'].heading.title, row.key === documentKey('book', book.book_uuid) ? 'スプライトの設定' : row.title)
     assert.ok(body['doc-root'].children.length > 0)
@@ -43,22 +43,22 @@ test('plain text is preserved, including punctuation that resembles markup', () 
 })
 
 test('unsupported schema and invalid root/heading levels identify their source', () => {
-  assert.throws(() => parseDocument({ ...fixture, schema_version: 2 }, path), /sprite-settings.json.schema_version/)
+  assert.throws(() => parseDocument({ ...fixture, schema_version: 2 }), /document.schema_version/)
   const body = structuredClone(fixture)
   body['doc-root'].heading.level = 7
-  assert.throws(() => parseDocument(body, path), /heading.level.*1〜6/)
+  assert.throws(() => parseDocument(body), /heading.level.*1〜6/)
   body['doc-root'].heading.level = 2
-  assert.throws(() => parseDocument(body, path), /doc-root.heading.level.*1が必要/)
+  assert.throws(() => parseDocument(body), /doc-root.heading.level.*1が必要/)
   body['doc-root'].type = 'paragraph'
-  assert.throws(() => parseDocument(body, path), /doc-root.type.*paragraph/)
+  assert.throws(() => parseDocument(body), /doc-root.type.*対応していません/)
 })
 
 test('unsupported nested nodes and wrong child categories are rejected rather than omitted', () => {
   const body = structuredClone(fixture)
   body['doc-root'].children = [{ type: 'section', heading: { level: 2, title: '節' }, children: [{ type: 'image' }] }]
-  assert.throws(() => parseDocument(body, path), /children\[0\].children\[0\].type.*image/)
+  assert.throws(() => parseDocument(body), /children\[0\].children\[0\].type.*対応していません/)
   body['doc-root'].children = [{ type: 'paragraph', children: [{ type: 'section' }] }]
-  assert.throws(() => parseDocument(body, path), /children\[0\].children\[0\].type.*section/)
+  assert.throws(() => parseDocument(body), /children\[0\].children\[0\].type.*対応していません/)
 })
 
 test('invalid list, table and inline payloads report the precise field', () => {
@@ -82,11 +82,11 @@ test('loading uses an explicit asset URL with no-store and the caller abort sign
 
 test('missing assets, HTTP failures and invalid JSON report the body source', async (t) => {
   const fetchMock = t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 404 }))
-  await assert.rejects(loadDocument({}, path), /参照先.*sprite-settings.json/)
+  await assert.rejects(loadDocument({}, path), /参照先.*document/)
   assert.equal(fetchMock.mock.callCount(), 0)
-  await assert.rejects(loadDocument(urls, path), /sprite-settings.json.*HTTP 404/)
+  await assert.rejects(loadDocument(urls, path), /document.*HTTP 404/)
   fetchMock.mock.mockImplementation(async () => new Response('{'))
-  await assert.rejects(loadDocument(urls, path), /sprite-settings.json.*JSON形式/)
+  await assert.rejects(loadDocument(urls, path), /document.*JSON形式/)
 })
 
 test('a retry fetches updated content after an earlier failure', async (t) => {
@@ -98,6 +98,16 @@ test('a retry fetches updated content after an earlier failure', async (t) => {
   response = Response.json(updated)
   assert.equal((await loadDocument(urls, path))['doc-root'].heading.title, '更新した設定')
   assert.equal(fetchMock.mock.callCount(), 2)
+})
+
+test('load failures identify the field without exposing paths, types or exception details', async (t) => {
+  const secret = 'private-source'
+  const files = { [secret]: '/mock/' + secret }
+  t.mock.method(globalThis, 'fetch', async () => { throw new Error(secret, { cause: new Error(secret) }) })
+  await assert.rejects(loadDocument(files, secret), error => error instanceof Error &&
+    error.message.includes('document') && !error.message.includes(secret) && !error.cause)
+  assert.throws(() => parseDocument({ schema_version: 1, 'doc-root': { type: secret } }), error =>
+    error instanceof Error && error.message.includes('doc-root.type') && !error.message.includes(secret))
 })
 
 test('an aborted body request retains the abort error for the viewer cleanup', async (t) => {

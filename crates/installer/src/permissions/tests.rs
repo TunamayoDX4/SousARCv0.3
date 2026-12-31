@@ -1,5 +1,6 @@
 use super::*;
 use nix::unistd::{Gid, Uid, getegid, geteuid};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   fs,
   os::unix::fs::{MetadataExt, PermissionsExt, symlink},
@@ -41,6 +42,10 @@ fn applies_and_checks_every_permission_class() {
     ("var/cache/sousarc", true, 0o755),
     ("usr/bin/sousarc-authority-server", false, 0o755),
     ("usr/bin/sousarc-content-server", false, 0o755),
+    (LogsPaths::EXECUTABLE, false, 0o755),
+    (LogsPaths::BUILD_INFO, false, 0o644),
+    (LogsPaths::MANIFEST, false, 0o644),
+    (LogsPaths::SIGNATURE, false, 0o644),
     (
       "usr/share/sousarc/info/build-info-authority.json",
       false,
@@ -129,12 +134,12 @@ fn applies_and_checks_every_permission_class() {
   for (relative, directory, expected) in fixtures {
     let path = root.join(relative);
     chmod(&path, if directory { 0o777 } else { 0o666 });
-    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    assert!(policy.check(&root, &path).is_err());
     policy.apply(&root, &path).unwrap();
     policy.check(&root, &path).unwrap();
     policy.apply(&root, &path).unwrap();
     let meta = path.metadata().unwrap();
-    assert_eq!(meta.mode() & 0o7777, expected, "{relative}");
+    assert_eq!(meta.mode() & 0o7777, expected);
     assert_eq!(meta.uid(), geteuid().as_raw());
     assert_eq!(meta.gid(), getegid().as_raw());
   }
@@ -213,8 +218,8 @@ fn rejects_paths_outside_the_selected_layout() {
   for relative in paths {
     let path = create(&root, relative, false);
     chmod(&path, 0o666);
-    assert!(policy.apply(&root, &path).is_err(), "{relative}");
-    assert!(policy.check(&root, &path).is_err(), "{relative}");
+    assert!(policy.apply(&root, &path).is_err());
+    assert!(policy.check(&root, &path).is_err());
     assert_eq!(path.metadata().unwrap().mode() & 0o7777, 0o666);
   }
   let (_other_dir, other_root) = temp_root();
@@ -337,4 +342,42 @@ fn permission_change_uses_the_opened_inode() {
   assert_eq!(moved.metadata().unwrap().mode() & 0o7777, 0o755);
   assert_eq!(target.metadata().unwrap().mode() & 0o7777, 0o600);
   assert!(policy.apply(&root, &executable).is_err());
+}
+
+#[test]
+fn logging_rejects_wrong_owner_mode_and_special_files_without_repair()
+ {
+  let (_dir, root) = temp_root();
+  let policy = Policy::new(false, &Role::ALL).unwrap();
+  for role in Role::ALL {
+    let layout = Layout::new(&root, role);
+    for dir in [layout.data(), layout.log()] {
+      fs::create_dir_all(&dir).unwrap();
+      policy.apply(&root, &dir).unwrap();
+    }
+    policy.prepare_logging(&layout).unwrap();
+    let state = layout.log_state();
+    let dir = layout.log_maintenance();
+    chmod(&dir, 0o750);
+    assert!(policy.prepare_logging(&layout).is_err());
+    assert_eq!(dir.metadata().unwrap().mode() & 0o777, 0o750);
+    chmod(&dir, 0o700);
+    let pipe = state.join("pending");
+    nix::unistd::mkfifo(&pipe, nix::sys::stat::Mode::S_IRUSR)
+      .unwrap();
+    assert!(policy.check_logging(&layout, false).is_err());
+    fs::remove_file(pipe).unwrap();
+    if geteuid().is_root() {
+      nix::unistd::chown(
+        &dir,
+        Some(Uid::from_raw(10001)),
+        None,
+      )
+      .unwrap();
+      assert!(policy.prepare_logging(&layout).is_err());
+      assert_eq!(dir.metadata().unwrap().uid(), 10001);
+      nix::unistd::chown(&dir, Some(geteuid()), None).unwrap();
+    }
+    policy.check_logging(&layout, false).unwrap();
+  }
 }

@@ -1,3 +1,4 @@
+import { apiMessages, upstreamMessages } from './reasons.ts'
 import { apiPath } from '../publicPath.ts'
 
 export type User = { key: string; id: string; display_name: string }
@@ -76,12 +77,16 @@ export class AuthError extends Error {
   readonly upstreamError: string | null
 
   constructor(code: string | undefined, response: Response) {
-    super(code ?? 'unavailable')
-    this.code = code ?? 'unavailable'
+    const known = code !== undefined && (Object.hasOwn(apiMessages, code)
+      || code === 'unavailable' || code === 'stale_cursor' || code === 'not_found')
+    const reason = known ? code : code === undefined ? 'unavailable' : 'unknown'
+    super(reason)
+    this.code = reason
     this.status = response.status
-    this.hasErrorCode = code !== undefined
-    this.upstreamError = this.status === 502 && code === 'unavailable'
+    this.hasErrorCode = known
+    const upstream = this.status === 502 && code === 'unavailable'
       ? response.headers.get('X-SousARC-Upstream-Error') : null
+    this.upstreamError = upstream && Object.hasOwn(upstreamMessages, upstream) ? upstream : null
   }
 }
 

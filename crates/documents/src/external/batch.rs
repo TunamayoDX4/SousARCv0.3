@@ -9,6 +9,7 @@ use crate::api::Owner;
 use anyhow::Context;
 use axum::response::IntoResponse;
 use sha2::{Digest, Sha256};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::batch::{
   Check, ExportRequest, MAX_DOCUMENTS, Object, Resolution,
 };
@@ -34,14 +35,40 @@ const MAX_TIME: Duration = Duration::from_secs(60);
 pub(crate) fn web_routes() -> Router<DocumentState> {
   Router::new().route(
     "/document-exports",
-    json_query(web).layer(DefaultBodyLimit::max(32 * 1024)),
+    json_query(web)
+      .layer(DefaultBodyLimit::max(32 * 1024))
+      .layer(axum::middleware::from_fn_with_state(
+        crate::observe::Read(
+          Operation::DocumentExport,
+          Stage::Confirmed,
+        ),
+        crate::observe::read,
+      )),
   )
 }
 
 pub(super) fn internal_routes() -> Router<DocumentState> {
   Router::new()
     .route("/document-exports", json_query(internal))
-    .route("/document-exports/check", json_query(check))
+    .layer(axum::middleware::from_fn_with_state(
+      crate::observe::Read(
+        Operation::DocumentExport,
+        Stage::Confirmed,
+      ),
+      crate::observe::read,
+    ))
+    .route(
+      "/document-exports/check",
+      json_query(check).layer(
+        axum::middleware::from_fn_with_state(
+          crate::observe::Read(
+            Operation::DocumentRead,
+            Stage::Verify,
+          ),
+          crate::observe::read,
+        ),
+      ),
+    )
     .layer(DefaultBodyLimit::max(32 * 1024))
 }
 
@@ -185,7 +212,7 @@ impl Slot {
     work: impl FnOnce() -> Result<T, ReadError> + Send + 'static,
   ) -> Result<T, ReadError> {
     let slot = self.clone();
-    tokio::task::spawn_blocking(move || {
+    crate::observe::spawn_blocking(move || {
       if Instant::now() >= slot.deadline
         || Arc::strong_count(&slot) == 1
       {
@@ -227,6 +254,13 @@ async fn export(
     verify(&state, &access, generations).await?;
     if Instant::now() >= slot.deadline {
       return Err(TIMEOUT);
+    }
+    if result
+      .as_ref()
+      .is_ok_and(|response| response.status().is_success())
+    {
+      crate::observe::access(sousarc_logging::Outcome::Success)
+        .await;
     }
     result
   })

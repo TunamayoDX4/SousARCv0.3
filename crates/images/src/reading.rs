@@ -2,12 +2,13 @@
 use super::{ImageService, catalog, vision};
 use anyhow::Context;
 use axum::body::Bytes;
+use sousarc_logging::{Level, Operation, Stage};
 use sousarc_model::external::images::ImageVariant;
 use sousarc_store::Batch;
 use tokio::sync::OwnedSemaphorePermit;
 use uuid::Uuid;
 
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum ImageReadError {
   #[error("not_found")]
   NotFound,
@@ -17,6 +18,20 @@ pub enum ImageReadError {
   Conversion,
   #[error("unavailable")]
   Unavailable(#[from] anyhow::Error),
+}
+
+impl std::fmt::Debug for ImageReadError {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::NotFound => "NotFound",
+      Self::TooLarge => "TooLarge",
+      Self::Conversion => "Conversion",
+      Self::Unavailable(_) => "Unavailable",
+    })
+  }
 }
 
 pub struct ImageData {
@@ -30,7 +45,6 @@ impl std::fmt::Debug for ImageData {
     f: &mut std::fmt::Formatter<'_>,
   ) -> std::fmt::Result {
     f.debug_struct("ImageData")
-      .field("mime_type", &self.mime_type)
       .field("size_bytes", &self.bytes.len())
       .finish()
   }
@@ -117,13 +131,26 @@ impl ImageService {
         (ImageData { mime_type, bytes }, permit)
       }
       ImageVariant::Vision => {
-        tokio::task::spawn_blocking(move || {
+        crate::observe::spawn_blocking(move || {
           // Hold the permit even if the async caller disconnects.
           let image = vision::convert(&bytes, &mime_type)?;
           Ok::<_, ImageReadError>((image, permit))
         })
         .await
-        .context("image conversion task failed")??
+        .context("image conversion task failed")
+        .map_err(ImageReadError::from)
+        .and_then(|result| result)
+        .inspect_err(|error| {
+          let (outcome, code) =
+            crate::observe::read_error(error);
+          crate::observe::resource(
+            Operation::ImageFetch,
+            Stage::Decode,
+            Level::Warn,
+            outcome,
+            Some(code),
+          );
+        })?
       }
     };
     Ok(ImageData {

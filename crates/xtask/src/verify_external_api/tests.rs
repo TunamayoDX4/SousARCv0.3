@@ -1,6 +1,7 @@
 use super::*;
 use crate::Cli;
 use clap::Parser;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const SECRET: &str = "synthetic-token-for-redaction-test";
 const DOCUMENT_KEY: &str =
@@ -73,19 +74,7 @@ fn accepts_parent_handles_beginning_with_a_hyphen() {
 }
 
 #[test]
-fn cli_and_remote_errors_omit_untrusted_values() {
-  let token_argument = format!("--token={SECRET}");
-  let parsed = Cli::try_parse_from([
-    "xtask",
-    "verify-external-api",
-    "--origin",
-    "https://localhost",
-    &token_argument,
-  ]);
-  let rendered =
-    safe_argument_error(parsed.err().unwrap()).to_string();
-  assert!(!rendered.contains(SECRET));
-
+fn remote_errors_omit_untrusted_values() {
   let malicious = json!({ "entry": { "kind": SECRET } });
   let invalid = json_response::<Metadata>(
     &serde_json::to_vec(&malicious).unwrap(),
@@ -186,12 +175,12 @@ fn endpoints_accept_only_an_https_origin_and_safe_path_segments()
     "https://@localhost",
     "https:///localhost",
   ] {
-    assert!(public_base(invalid).is_err(), "{invalid}");
+    assert!(public_base(invalid).is_err());
   }
   for invalid in
     ["", "..", "%2f", "a/b", "a?b", "https://attacker.test"]
   {
-    assert!(!safe_segment(invalid), "{invalid}");
+    assert!(!safe_segment(invalid));
   }
 }
 

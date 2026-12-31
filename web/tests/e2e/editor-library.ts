@@ -152,14 +152,21 @@ export async function seedTags(page: Page, library: Harness, mode?: 'tree-order'
 
 export function watchMoveFeedback(page: Page) {
   const diagnostics: string[] = []
-  const dialogs: string[] = []
+  let dialogs = 0
   page.on('console', message => {
     // Chromium's own "Failed to load resource" has no console API arguments.
-    if (message.args().length) diagnostics.push(message.text())
+    if (!message.args().length) return
+    const code = message.text()
+    if (message.type() === 'info' && code.includes('React DevTools')) return
+    if (message.args().length === 1 && ['tree.move.denied', 'tree.move.unknown', 'tree.refresh.failure'].includes(code)) {
+      diagnostics.push(code)
+    } else {
+      diagnostics.push('unexpected')
+    }
   })
   page.on('dialog', async dialog => {
-    dialogs.push(dialog.message())
+    dialogs++
     await dialog.dismiss()
   })
-  return { diagnostics, dialogs }
+  return { diagnostics, dialogs: () => dialogs }
 }

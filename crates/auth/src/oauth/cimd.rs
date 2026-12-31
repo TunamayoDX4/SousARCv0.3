@@ -1,11 +1,13 @@
 //! Fetch a public client's metadata through public PKI. DNS is consulted
 //! once, before building a transport restricted to the approved addresses.
 use super::{Error, Result, Scopes};
+use crate::observation::Work;
 use reqwest::{
   dns::{Addrs, Name, Resolve, Resolving},
   header,
 };
 use serde::{Deserialize, Deserializer};
+use sousarc_logging::{Code, Operation, Stage};
 use std::{
   collections::HashMap,
   net::{IpAddr, SocketAddr},
@@ -361,6 +363,23 @@ impl Clients {
     &self,
     id: &str,
   ) -> Result<Arc<Client>> {
+    let mut work =
+      Work::start(Operation::ExternalDiscovery, Stage::Lookup);
+    let result = self.resolve(id, &mut work).await;
+    match &result {
+      Ok(_) => work.success(),
+      Err(Error::Busy) => work.denied(Code::RateLimited),
+      Err(Error::Client) => work.denied(Code::InvalidResponse),
+      Err(_) => work.failed(Code::AuthUnavailable),
+    }
+    result
+  }
+
+  async fn resolve(
+    &self,
+    id: &str,
+    work: &mut Work,
+  ) -> Result<Arc<Client>> {
     let url = identifier(id)?;
     if let Some((_, client)) = self
       .cache
@@ -369,16 +388,27 @@ impl Clients {
       .get(id)
       .filter(|(until, _)| *until > Instant::now())
     {
+      work.stage(Stage::Matched);
       return Ok(client.clone());
     }
+    work.stage(Stage::Acquire);
     let _permit = self
       .fetch_slots
       .try_acquire()
       .map_err(|_| Error::Busy)?;
-    let (client, ttl) =
-      tokio::time::timeout(DEADLINE, fetch(url, id))
-        .await
-        .map_err(|_| Error::Service)??;
+    let (client, ttl) = match tokio::time::timeout(
+      DEADLINE,
+      fetch(url, id, work),
+    )
+    .await
+    {
+      Ok(result) => result?,
+      Err(_) => {
+        work.code(Code::ClientTimeout);
+        return Err(Error::Service);
+      }
+    };
+    work.stage(Stage::Verify);
     self.remember(id, client, ttl)
   }
 
@@ -414,7 +444,12 @@ impl Clients {
     Ok(client)
   }
 }
-async fn fetch(url: Url, id: &str) -> Result<(Client, u64)> {
+async fn fetch(
+  url: Url,
+  id: &str,
+  work: &mut Work,
+) -> Result<(Client, u64)> {
+  work.stage(Stage::Dns);
   let port =
     url.port_or_known_default().ok_or(Error::Client)?;
   let addrs: Vec<_> = match url.host().ok_or(Error::Client)? {
@@ -423,18 +458,23 @@ async fn fetch(url: Url, id: &str) -> Result<(Client, u64)> {
       port,
     ))
     .await
-    .map_err(|_| Error::Service)?
+    .map_err(|_| {
+      work.code(Code::DnsFailure);
+      Error::Service
+    })?
     .take(33)
     .collect(),
     Host::Ipv4(ip) => vec![SocketAddr::new(ip.into(), port)],
     Host::Ipv6(ip) => vec![SocketAddr::new(ip.into(), port)],
   };
+  work.stage(Stage::Verify);
   if addrs.is_empty()
     || addrs.len() > 32
     || addrs.iter().any(|a| !public(a.ip()))
   {
     return Err(Error::Client);
   }
+  work.stage(Stage::Prepare);
   let client = reqwest::Client::builder()
     .use_rustls_tls()
     .tls_built_in_root_certs(false)
@@ -450,21 +490,33 @@ async fn fetch(url: Url, id: &str) -> Result<(Client, u64)> {
     .no_zstd()
     .build()
     .map_err(|_| Error::Service)?;
+  work.stage(Stage::Send);
   let request_started = Instant::now();
   let response = client
     .get(url)
     .header(header::ACCEPT, "application/json")
     .send()
     .await
-    .map_err(|_| Error::Service)?;
-  decode_response(response, id, request_started).await
+    .map_err(|err| {
+      work.code(if err.is_timeout() {
+        Code::ClientTimeout
+      } else if err.is_connect() {
+        Code::ConnectFailed
+      } else {
+        Code::UpstreamTransport
+      });
+      Error::Service
+    })?;
+  decode_response(response, id, request_started, work).await
 }
 
 async fn decode_response(
   mut response: reqwest::Response,
   id: &str,
   request_started: Instant,
+  work: &mut Work,
 ) -> Result<(Client, u64)> {
+  work.stage(Stage::Headers);
   if response.status() != reqwest::StatusCode::OK
     || !response
       .headers()
@@ -483,17 +535,23 @@ async fn decode_response(
   {
     return Err(Error::Client);
   }
+  work.stage(Stage::Body);
   let mut bytes = Vec::new();
   while let Some(chunk) =
-    response.chunk().await.map_err(|_| Error::Service)?
+    response.chunk().await.map_err(|_| {
+      work.code(Code::UpstreamBody);
+      Error::Service
+    })?
   {
     if chunk.len() > MAX_BYTES - bytes.len() {
       return Err(Error::Client);
     }
     bytes.extend_from_slice(&chunk);
   }
+  work.stage(Stage::Decode);
   let metadata: Client = serde_json::from_slice(&bytes)
     .map_err(|_| Error::Client)?;
+  work.stage(Stage::Verify);
   if metadata.client_id != id {
     return Err(Error::Client);
   }
@@ -509,6 +567,7 @@ async fn decode_response(
 mod tests {
   use super::*;
   use serde_json::{Value, json};
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   const ID: &str = "https://apps.example.org/clients/tools";
   const CALLBACK: &str = "http://127.0.0.1:1234/cb";
@@ -544,7 +603,7 @@ mod tests {
       "2001::1",
       "3fff::1",
     ] {
-      assert!(!public(addr.parse().unwrap()), "{addr}");
+      assert!(!public(addr.parse().unwrap()));
     }
     for addr in ["1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"] {
       assert!(public(addr.parse().unwrap()))
@@ -561,7 +620,7 @@ mod tests {
       "https://app.localhost/client",
       "https://example.org/c#fragment",
     ] {
-      assert!(identifier(id).is_err(), "{id}")
+      assert!(identifier(id).is_err())
     }
     let c: Client = serde_json::from_value(metadata()).unwrap();
     assert!(c.validate(ID).is_ok());
@@ -639,11 +698,7 @@ mod tests {
       m["redirect_uris"] = json!([registered]);
       let client: Client = serde_json::from_value(m).unwrap();
       client.validate(ID).unwrap();
-      assert_eq!(
-        client.permits(requested),
-        expected,
-        "{requested}"
-      );
+      assert_eq!(client.permits(requested), expected);
     }
   }
 
@@ -691,13 +746,13 @@ mod tests {
     let resolver = Pinned(vec![addr]);
     for host in ["apps.example.org", "localhost"] {
       let name = host.parse().unwrap();
-      assert_eq!(
+      assert!(
         resolver
           .resolve(name)
           .await
           .unwrap()
-          .collect::<Vec<_>>(),
-        [addr]
+          .collect::<Vec<_>>()
+          == [addr]
       );
     }
   }
@@ -757,6 +812,8 @@ mod tests {
         )
       };
     let json = metadata().to_string().into_bytes();
+    let mut work =
+      Work::start(Operation::ExternalDiscovery, Stage::Receive);
     for bad in [
       response(302, "application/json", json.clone()),
       response(200, "text/html", json.clone()),
@@ -767,7 +824,9 @@ mod tests {
       ),
     ] {
       assert!(
-        decode_response(bad, ID, Instant::now()).await.is_err()
+        decode_response(bad, ID, Instant::now(), &mut work)
+          .await
+          .is_err()
       );
     }
     let mut expired = response(
@@ -779,9 +838,10 @@ mod tests {
       header::EXPIRES,
       "Thu, 01 Jan 1970 00:00:00 GMT".parse().unwrap(),
     );
-    let (c, ttl) = decode_response(expired, ID, Instant::now())
-      .await
-      .unwrap();
+    let (c, ttl) =
+      decode_response(expired, ID, Instant::now(), &mut work)
+        .await
+        .unwrap();
     assert_eq!(ttl, 0);
     clients.remember(ID, c, ttl).unwrap();
     assert!(clients.cache.lock().unwrap().is_empty());
@@ -789,6 +849,7 @@ mod tests {
       response(200, "application/json", json),
       ID,
       Instant::now(),
+      &mut work,
     )
     .await
     .unwrap();

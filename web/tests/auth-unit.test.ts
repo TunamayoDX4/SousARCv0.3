@@ -177,6 +177,18 @@ test('auth failures show only known upstream reasons and distinguish a 503 from 
   }
 })
 
+test('unknown authentication codes and upstream headers are discarded at the response boundary', async t => {
+  const secret = 'private-code'
+  let code = ''
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ error: code, detail: secret }, {
+    status: 502, headers: { 'X-SousARC-Upstream-Error': secret },
+  }))
+  for (code of [secret, 'unavailable', 'constructor']) {
+    await assert.rejects(currentUser(), error => error instanceof AuthError &&
+      error.upstreamError === null && !JSON.stringify(error).includes(secret) && !errorMessage(error).includes(secret))
+  }
+})
+
 test('a malformed proxy response does not expose HTML or imply an upstream cause', async t => {
   t.mock.method(globalThis, 'fetch', async () => new Response('<p>secret</p>', {
     status: 502, headers: { 'X-SousARC-Upstream-Error': 'dns' },

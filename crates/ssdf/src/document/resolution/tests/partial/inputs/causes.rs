@@ -1,4 +1,5 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn number(n: usize, source: &str) -> Value {
   json!({"key":key(n),"name":format!("値{n}"),"kind":"number",
@@ -72,11 +73,7 @@ fn ordinary_and_computed_reads_follow_the_same_authored_error()
     assert_eq!(failures.len(), 5);
     for (f, site) in failures.iter().zip([21, 5, 13, 7, 8]) {
       assert_eq!(f.node_handle, key(site));
-      assert_eq!(
-        (f.document, &f.cell),
-        (id(doc), &key(cell)),
-        "{f:?}"
-      );
+      assert_eq!((f.document, &f.cell), (id(doc), &key(cell)));
       assert_eq!(f.message, "0 で割れません");
     }
   }
@@ -127,11 +124,7 @@ fn scans_and_cached_ordinary_cells_keep_external_causes() {
       if ordinary { 6 } else { 5 }
     );
     for f in view.formula_failures {
-      assert_eq!(
-        (f.document, &f.cell),
-        (id(2), &key(7)),
-        "{f:?}"
-      );
+      assert_eq!((f.document, &f.cell), (id(2), &key(7)));
     }
   }
 }
@@ -197,15 +190,12 @@ fn selected_blocks_retain_each_failure_in_both_orders() {
           end == 0
         );
         for cell in [7, 8] {
-          assert!(
-            view.formula_failures.iter().any(|f| f.document
-              == id(2)
+          assert!(view.formula_failures.iter().any(|f| {
+            f.document == id(2)
               && f.cell == key(cell)
               && f.node_handle == key(7)
-              && f.message == "0 で割れません"),
-            "{:?}",
-            view.formula_failures
-          );
+              && f.message == "0 で割れません"
+          }));
         }
         assert!(
           view

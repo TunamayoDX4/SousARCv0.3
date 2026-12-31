@@ -6,6 +6,7 @@ use super::{
   STABLE_READ_ATTEMPTS, permits,
 };
 use crate::catalog::{decode, encode};
+use crate::observe;
 use axum::{
   Json, Router,
   extract::{
@@ -13,9 +14,10 @@ use axum::{
   },
   http::{StatusCode, header},
   response::{IntoResponse, Response},
-  routing::{get, patch},
+  routing::{get, patch, post},
 };
 use serde::{Deserialize, Serialize};
+use sousarc_logging::{Operation as Logged, Outcome, Stage};
 use sousarc_model::external::browsing::{
   BrowseSession, CursorAction, MoveCursor, StartSession,
 };
@@ -103,11 +105,59 @@ pub(super) fn routes(
   limits: BrowseSessionLimits,
 ) -> Router {
   Router::new()
-    .route("/sessions", get(list).post(create))
-    .route("/sessions/{code}", get(status).delete(close))
-    .route("/sessions/{code}/position", get(position))
-    .route("/sessions/{code}/touch", patch(touch))
-    .route("/sessions/{code}/cursor", patch(move_cursor))
+    .route(
+      "/sessions",
+      get(list)
+        .layer(axum::middleware::from_fn_with_state(
+          observe::Read(Logged::BrowseList, Stage::Read),
+          observe::read,
+        ))
+        .merge(post(create).layer(
+          axum::middleware::from_fn_with_state(
+            Logged::BrowseOpen,
+            observe::mutation,
+          ),
+        )),
+    )
+    .route(
+      "/sessions/{code}",
+      get(status)
+        .layer(axum::middleware::from_fn_with_state(
+          Logged::BrowseExtend,
+          observe::mutation,
+        ))
+        .merge(axum::routing::delete(close).layer(
+          axum::middleware::from_fn_with_state(
+            Logged::BrowseClose,
+            observe::mutation,
+          ),
+        )),
+    )
+    .route(
+      "/sessions/{code}/position",
+      get(position).layer(
+        axum::middleware::from_fn_with_state(
+          observe::Read(Logged::Browse, Stage::Read),
+          observe::read,
+        ),
+      ),
+    )
+    .route(
+      "/sessions/{code}/touch",
+      patch(touch).layer(axum::middleware::from_fn_with_state(
+        Logged::BrowseExtend,
+        observe::mutation,
+      )),
+    )
+    .route(
+      "/sessions/{code}/cursor",
+      patch(move_cursor).layer(
+        axum::middleware::from_fn_with_state(
+          Logged::BrowseMove,
+          observe::mutation,
+        ),
+      ),
+    )
     .layer(DefaultBodyLimit::max(LOCATOR_BYTES))
     .with_state(SessionState {
       store,
@@ -258,6 +308,8 @@ async fn create(
       .commit_before(batch, Some(session.expires_at))
       .await?
     {
+      observe::success(Logged::BrowseOpen, Stage::Commit);
+      observe::access(Outcome::Success).await;
       return Ok(
         (StatusCode::CREATED, Json(empty_view(&session)))
           .into_response(),
@@ -332,6 +384,7 @@ async fn list(
     }
     let response = json_response(&SessionList { sessions })?;
     if state.store.commit_before(batch, Some(deadline)).await? {
+      observe::access(Outcome::Success).await;
       return Ok(response);
     }
     credential(&state, &access).await?;
@@ -449,6 +502,22 @@ async fn operate(
     // holding the writer. A status/read renewal cannot resurrect a closed,
     // expired or replaced session and never increments the cursor revision.
     if state.store.commit_before(batch, Some(deadline)).await? {
+      match op {
+        Operation::Position => {}
+        Operation::Close => {
+          observe::success(Logged::BrowseClose, Stage::Commit)
+        }
+        Operation::Move(_) => {
+          observe::success(Logged::BrowseMove, Stage::Commit)
+        }
+        Operation::Touch(_) => {
+          observe::success(Logged::BrowseExtend, Stage::Commit)
+        }
+        Operation::Status => {
+          observe::success(Logged::BrowseExtend, Stage::Read)
+        }
+      }
+      observe::access(Outcome::Success).await;
       return Ok(response);
     }
     credential(&state, &access).await?;

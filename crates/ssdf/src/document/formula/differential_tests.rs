@@ -1,6 +1,7 @@
 //! Compare full typed outputs and diagnostics with direct coordinate scans.
 use super::*;
 use serde_json::{Value as Json, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn cell(value: &str, height: usize, width: usize) -> Json {
   let children = if value.is_empty() {
@@ -193,8 +194,7 @@ fn reentering_an_aggregate_checks_the_prefix_before_the_cycle()
         .unwrap();
     assert_eq!(
       result[cols[0]["key"].as_str().unwrap()]["message"],
-      DEPTH,
-      "direct={direct}"
+      DEPTH
     );
     assert_eq!(
       result[cols[2]["key"].as_str().unwrap()]["message"],

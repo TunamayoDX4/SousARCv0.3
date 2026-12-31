@@ -87,7 +87,6 @@ async function upload(page: Page, png: Buffer): Promise<AccountImage> {
   await pending.getByLabel('画像 ID', { exact: true }).fill('moon-sample')
   await pending.getByLabel(/^画像名/).fill(displayName)
   await pending.getByLabel(/^説明/).fill(description)
-  await manager.screenshot({ path: test.info().outputPath('upload.png') })
   const response = await postFrom(button(pending, 'アップロード'), imagesPath)
   expect(response.ok(), `画像の登録 HTTP ${response.status()}`).toBe(true)
   const image: AccountImage = await response.json()
@@ -116,7 +115,6 @@ async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
   const picker = await openPicker(page)
   const catalog = picker.getByRole('list', { name: '登録済み画像', exact: true })
   await catalog.getByRole('button', { name: displayName }).click()
-  await picker.screenshot({ path: test.info().outputPath('picker.png') })
   await button(picker, '選択').click()
   const settings = dialog(page, '画像の設定')
   await expect(settings.getByRole('radio', { name: 'インライン画像', exact: true })).toBeChecked()
@@ -128,7 +126,6 @@ async function insert(page: Page, image: AccountImage): Promise<ImageSettings> {
   await expect(settings.getByRole('checkbox', { name: 'ビューワを利用' })).toBeChecked()
   await settings.getByRole('checkbox', { name: 'サムネイルを利用' }).check()
   await settings.getByLabel('幅', { exact: true }).fill('120px')
-  await settings.screenshot({ path: test.info().outputPath('settings.png') })
   await button(settings, '挿入').click()
   await expect(settings).toBeHidden()
   return { image_key: image.key, viewer_enabled: true, alt, element_description: caption, thumbnail: { width: '120px' } }
@@ -181,7 +178,6 @@ async function exerciseViewer(page: Page, thumbnail: Locator) {
   await expect(percentage).toHaveText(/^\d+(?:\.\d+)?%$/)
   await expect.poll(zoom).toBeLessThan(100)
   const fit = await zoom()
-  await viewer.screenshot({ path: test.info().outputPath('viewer.png') })
   const fitPosition = (await original.boundingBox())!
 
   await button(viewer, '原寸').click()
@@ -283,7 +279,6 @@ for (const storage of ['local', 's3'] as const) {
           await expect(thumbnail).toHaveCSS('width', '120px')
           await expect(thumbnail).toHaveCSS('height', '90px')
           await expect(reader.getByText(caption, { exact: true })).toBeVisible()
-          await reader.screenshot({ path: test.info().outputPath('reader.png') })
           return created
         })
 

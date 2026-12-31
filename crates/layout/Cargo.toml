@@ -12,9 +12,12 @@ serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 sousarc-startup.workspace = true
+sousarc-log-schema.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing"] }
 
 [target.'cfg(unix)'.dependencies]
 nix.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"

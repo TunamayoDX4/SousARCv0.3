@@ -11,11 +11,14 @@
 ├── usr/
 │   ├── bin/
 │   │   ├── sousarc-authority-server
-│   │   └── sousarc-content-server
+│   │   ├── sousarc-content-server
+│   │   └── sousarc-logs                         Linux の閲覧ツール
 │   └── share/sousarc/
 │       ├── info/
 │       │   ├── build-info-<role>.json
 │       │   ├── build-info-web.json
+│       │   ├── build-info-logs.json             閲覧ツールがある場合
+│       │   ├── manifest-logs.json{,.sig}        同上
 │       │   ├── manifest-<role>.json
 │       │   └── manifest-<role>.json.sig
 │       ├── keys/
@@ -31,8 +34,11 @@
     ├── lib/sousarc/<role>/
     │   ├── db/
     │   ├── connect-keys/{private,public}/
+    │   ├── log-state/maintenance/             区画管理と保守ログの引渡し
+    │   ├── log-keys/                          Authority のみ
+    │   ├── log-admin/used/                    Authority のみ
     │   └── images/                            Authority のみ
-    ├── log/sousarc/<role>/
+    ├── log/sousarc/<role>/                    JSONL 原本とエラー抜粋
     └── cache/sousarc/<role>/
 ```
 
@@ -46,12 +52,13 @@
 | --- | --- |
 | `schema_version`・`component`・`version` | 形式の版（現行は 2）、対象サービス、SousARC の版 |
 | `ssdf_schema_version` | 各サービスと Web が扱う文書スキーマの版。形式 v1 はこの項目を持たず、署名を検証できても文書の対応版は不明 |
-| `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。ブランチから離れた状態では `branch` は `null` |
+| `log_schema_version` | 新しい両サーバーでは 1。旧配備で省略された場合はログの対応版が不明。Web のビルド情報には含めない |
+| `git` | `commit`、`branch`、作業ツリーに変更があるかを表す `dirty`。新規生成時はブランチ名を取得せず `branch` を `null` に固定 |
 | `environment`・`built_at` | OS、CPU、rustc、Cargo、ターゲットトリプルと、ビルド開始時の UTC 日時（RFC 3339） |
 | `build` | `command`、`mode`（`development`・`deployment`・`system`）、`target`、`release`、論理ルート `destination`（通常は `.`、システム用は `/`。旧配備では作成時のパス） |
 | `paths` | 実行ファイル、設定、鍵、データ、ログ、キャッシュなどの論理絶対パス。例えば Authority の `db` は `/var/lib/sousarc/authority/db` |
 
-環境変数の一覧や接続 URL、鍵の内容は記録しない。配布時には、ブランチ名や作成時のパスが公開可能か確認する。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
+環境変数の一覧や接続 URL、鍵の内容は記録しない。`--build-info` で出力できるのは、ホストのビルド対象・OS・CPU と一致し、版・時刻・配置先を検証した正規の JSON に限る。コンパイラーと Cargo の版は製品名と版番号、配置先は `.` または `/`。旧版の署名済みファイルは更新用に読み込める。JSON は 64 KiB まで、署名対象の一覧は 16 MiB まで。実行ファイルと Web のファイルは分割して SHA-256 を計算する。
 
 ## 実装の分担
 
@@ -69,6 +76,8 @@
 - 共通鍵は `usr/share/sousarc/keys/{private/signature-priv.pem,public/signature.pem}`。同ディレクトリ直下の `authority` と `content` にそれぞれ `private/as_product-priv.pem`・`public/as_product.pem` と `private/cs_product-priv.pem`・`public/cs_product.pem` を置く。公開鍵と役割の組に共通鍵で署名し、公開鍵の隣の `.pem.sig` に格納する。初版は Ed25519。信頼の起点は管理者が保護する配備先の共通公開鍵。配布元そのものの身元を証明する仕組みではない。
 - 既存鍵は再利用する。鍵の欠損や不一致、旧形式のディレクトリへの誤更新は変更前に失敗させる。鍵、DB、原本、運用者の辞書・共通アセット、ログとキャッシュは更新で置換しない。設定の変更はエディタで確認した場合だけ適用する。
 
+Linux の閲覧ツールは `sousarc-logs` パッケージ。実行ファイルと専用のビルド情報 v1 を `manifest-logs.json` で束ね、共通署名鍵で独立して署名する。`verify` は4点がすべて欠けた場合にツールなしを許容する。`verify --with-logs` は4点を必須にして対応版を検査する。部分欠落はどちらでも失敗する。[配置と署名の定義](../../crates/layout/src/logs.rs)
+
 ## データと設定の分担
 
 [公開 URL の設定](public-url.md)で配置パスを指定しても、ファイルの配置は同じ。配信側は `usr/share/sousarc/frontend/` を公開入口に対応させる。たとえば `/apps/arc/assets/` の配信元は `usr/share/sousarc/frontend/assets/` になる。
@@ -77,7 +86,7 @@
 
 TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Authority は authority.pem・authority.key・client-ca.pem、Content は web.pem・web.key・authority-ca.pem・client.pem・client.key と、公開 HTTPS を自動生成した場合の public-ca.pem を使う。実展開では[相互 TLS と公開 HTTPS](deploy.md#鍵と証明書を生成する) の持ち込みと自動生成を別々に選べる。相互 TLS の6ファイルと公開 HTTPS の3ファイルのうち、選択したグループを展開処理でまとめて配置する。公開 HTTPS、内部サーバー、内部クライアントはそれぞれ専用の CA を使う。辞書を使う場合は `search_dictionary` に `usr/share/sousarc/dictionaries` 内の版別ディレクトリ名を指定する。
 
-実行ユーザー用の `var/lib/sousarc/<role>` に db と connect-keys/{private,public} を作成する。Authority の画像原本もこの領域に保存する。配信用ハンドルの DB は Content の db を直接使用する。ログ・キャッシュ用ディレクトリを作成し、既存の標準エラー出力、journald、メモリキャッシュを維持する。
+実行ユーザー用の `var/lib/sousarc/<role>` に db と connect-keys/{private,public} を作成する。Authority の画像原本もこの領域に保存する。配信用ハンドルの DB は Content の db を直接使用する。JSONL は `var/log/sousarc/<role>/` に出力する。`log-state` と `log-keys`、保守・本人照会用の `log-admin` は DB と同じ役割別データ領域に置き、更新による差し替えから除く。承認台帳は管理者が独立して用意する。[原本・閲覧・照会の分離](logging.md)
 
 ## 権限と適用
 
@@ -89,17 +98,17 @@ TLS は各 TOML に対して相対指定する。既定は `tls/` 配下で、Au
 
 | cargo xtask の引数 | 対象 |
 | --- | --- |
-| `build [authority\|content\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。all はテストも含む。 |
+| `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM の Release。`all` はテストと Linux の閲覧ツールも含む。 |
 | `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は両サーバーのみ。 |
 | `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive] [--internal-tls existing\|generate] [--public-https existing\|generate] [--public-host NAME]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
 | `keys mtls --dest DIR` | 両サーバーの配備先で、未作成の内部 TLS 一式を生成する。 |
 | `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
 | `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
-| `update [all\|authority\|content] --dest DIR [--release] [--interactive]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
+| `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 既定は配置済みサービスとそのプロファイルを引き継ぐ。稼働中サービスは再起動しない。 |
 | `installer [all\|authority\|content] --out FILE [--debug\|--system]` | [単体ツールと配布物](installer.md)を tar.gz にまとめる。 |
 | `prepare [all\|authority\|content] --out DIR [--release]` | 一般ユーザーが OS 直下への配置に使う成果物を準備する。 |
-| `deploy` または `update` に `--dest DIR --from PAYLOAD [--sha256 HEX]` | ビルドせずに適用する。Linux の `/` にはシステム用が必要。v2 は配布物の一部のサービスも選べる。 |
-| `verify --dest DIR` | 配備された全サービスの鍵、署名、配置、権限を検証する。 |
+| `deploy` または `update` に `--dest DIR --from PAYLOAD [--sha256 HEX]` | ビルドせずに適用する。Linux の `/` にはシステム用が必要。v2・v3 は配布物の一部のサービスも選べる。閲覧ツールを含む Linux 配布物は v3。 |
+| `verify --dest DIR [--with-logs]` | 配備された全サービスの鍵、署名、配置、権限を検証する。`--with-logs` は閲覧ツールを必須にする。 |
 
 メニューの新規展開・アップデートと `--interactive` は、承認した設定変更を成果物と同じ手順で適用・復元する。設定は署名対象から除く。対話なしの更新では設定の原文を保持する。[設定だけを作成・編集する](config.md) ・ [起動前に検査する](deploy.md#起動前に検査する)
 

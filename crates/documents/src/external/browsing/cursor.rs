@@ -193,7 +193,7 @@ pub(super) async fn position(
   if let Some(bytes) = body {
     let limit = state.max_bytes;
     (snippet, handle) =
-      tokio::task::spawn_blocking(move || {
+      crate::observe::spawn_blocking(move || {
         snapshot_position(
           &bytes,
           limit,

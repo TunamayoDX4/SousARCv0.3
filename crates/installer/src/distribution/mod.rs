@@ -21,7 +21,8 @@ use inspect::managed;
 pub use plan::Selection;
 use plan::stage_installation;
 use sousarc_layout::{
-  BuildInfo, Layout, Mode, Role, absolute_root, signature,
+  BuildInfo, Layout, LogsBuildInfo, Mode, Role, absolute_root,
+  signature,
 };
 use std::{
   fs::{self, File},
@@ -84,7 +85,7 @@ impl Component {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Operation<'a> {
   Install { tls: &'a TlsOptions },
-  Update,
+  Update { with_logs: bool },
 }
 
 #[derive(Debug, Args)]
@@ -109,19 +110,25 @@ pub struct Options {
   pub sha256: Option<String>,
 }
 
-pub(crate) fn verify(dest: &Path) -> Result<()> {
-  verified(dest, |root, found| {
+pub(crate) fn verify(
+  dest: &Path,
+  with_logs: bool,
+) -> Result<()> {
+  verified(dest, |_, found| {
+    ensure!(
+      !with_logs || found.logs.is_some(),
+      crate::diagnostic::Cause::LogsMissing
+    );
     for (&role, info) in &found.roles {
-      report(role.binary(), info);
+      report(Some(role), info)?;
     }
     if let Some(web) = &found.web {
-      report("web", web);
+      report(None, web)?;
     }
-    println!(
-      "配備の検証に成功しました  {}",
-      crate::display::path(root)
-    );
-    Ok(())
+    if found.logs.is_some() {
+      crate::diagnostic::Progress::LogsVerified.send()?;
+    }
+    crate::diagnostic::Progress::Verified.send()
   })
 }
 
@@ -140,16 +147,40 @@ pub(crate) fn verified<T>(
     root.display()
   );
   let roles: Vec<_> = found.roles.keys().copied().collect();
+  let policy = crate::permissions::Policy::new(
+    root.parent().is_none(),
+    &roles,
+  )?;
+  for &role in &roles {
+    policy.check_logging(&Layout::new(&root, role), false)?;
+  }
   let scratch = scratch(root.parent().is_none())?;
   // Also validate private/public key pair consistency as the installer.
   signature::stage_keys(&root, scratch.path(), &roles)?;
   inspect(&root, &found)
 }
 
-fn report(component: &str, info: &BuildInfo) {
-  println!(
-    "{component}  {}  {}{}  {}  {}  command={} target={}",
-    info.version,
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Validated public build metadata and fixed version label only"
+)]
+fn report(
+  server: Option<Role>,
+  info: &BuildInfo,
+) -> Result<()> {
+  use std::io::Write;
+  // Legacy signed metadata can contain arbitrary version strings.
+  // The commit, command and target have closed validation in BuildInfo.
+  info.validate(server.unwrap_or(Role::Content))?;
+  let component = server.map_or("web", Role::binary);
+  let version = if info.version == env!("CARGO_PKG_VERSION") {
+    env!("CARGO_PKG_VERSION")
+  } else {
+    "旧版"
+  };
+  writeln!(
+    std::io::stdout().lock(),
+    "{component}  {version}  {}{}  {}  command={} target={}",
     info.git.commit,
     if info.git.dirty { "+dirty" } else { "" },
     if info.build.release {
@@ -157,10 +188,10 @@ fn report(component: &str, info: &BuildInfo) {
     } else {
       "debug"
     },
-    info.built_at,
     info.build.command,
     info.build.target,
-  );
+  )?;
+  Ok(())
 }
 
 fn scratch(system: bool) -> Result<Scratch> {
@@ -273,6 +304,8 @@ pub struct Pending {
   complete: bool,
   revisions: Vec<Revision>,
   tls: Vec<tls::Issuance>,
+  logs: Option<LogsBuildInfo>,
+  logs_changed: bool,
 }
 
 impl Pending {
@@ -292,6 +325,14 @@ impl Pending {
     check: impl FnOnce() -> Result<()>,
   ) -> Result<()> {
     let root = &self.dest.root;
+    // An upgrade adds private directories outside the artifact transaction.
+    // A running writer may already have populated them when rollback starts.
+    for &role in &self.roles {
+      let layout = Layout::new(root, role);
+      if layout.data().is_dir() {
+        self.policy.prepare_logging(&layout)?;
+      }
+    }
     transaction::publish(
       root,
       self.stage.path(),
@@ -303,6 +344,9 @@ impl Pending {
           issuance.check_published(root)?;
         }
         for &role in &self.roles {
+          self
+            .policy
+            .check_logging(&Layout::new(root, role), false)?;
           inspect::check_role(
             root,
             role,
@@ -310,35 +354,22 @@ impl Pending {
             self.complete,
           )?;
         }
+        ensure!(
+          inspect::check_logs(root, &self.policy)? == self.logs,
+          crate::diagnostic::Cause::InvalidSignature
+        );
         check()
       },
     )?;
     for issuance in &self.tls {
-      issuance.report();
+      issuance.report()?;
     }
-    settings::report_single_service(&self.revisions);
+    settings::report_single_service(&self.revisions)?;
     for &role in &self.roles {
-      let layout = Layout::new(root, role);
-      println!(
-        "{}  {}",
-        role.name(),
-        crate::display::path(root)
-      );
-      for path in [
-        layout.executable(),
-        layout.build_info(),
-        layout.config(),
-      ] {
-        if path.is_file() {
-          println!("  {}", crate::display::path(&path));
-        }
-      }
-      if role == Role::Content && layout.frontend().is_dir() {
-        println!(
-          "  {}",
-          crate::display::path(&layout.frontend())
-        );
-      }
+      crate::diagnostic::Progress::Installed(role).send()?;
+    }
+    if self.logs_changed {
+      crate::diagnostic::Progress::LogsInstalled.send()?;
     }
     Ok(())
   }
@@ -470,20 +501,21 @@ pub fn stage_local(
   ensure!(
     contents.mode == Mode::Development
       && contents.servers == selection.servers
-      && contents.web == selection.web,
+      && contents.web == selection.web
+      && contents.logs.is_some()
+        == (cfg!(target_os = "linux")
+          && !selection.servers.is_empty()),
     "開発用成果物が一致しません。"
   );
   let preview = payload.plan.previous.is_some();
   let dest = Destination::open(root, !preview)?;
   let found = installed(&dest.root, preview)?;
   payload.plan.recheck(&found)?;
-  stage_installation(
-    dest,
-    found,
-    payload.plan.selection,
-    stage,
-    None,
-  )
+  let mut selection = payload.plan.selection;
+  if !found.has_server() {
+    selection.logs = contents.logs;
+  }
+  stage_installation(dest, found, selection, stage, None)
 }
 
 pub(crate) fn deploy(
@@ -492,7 +524,7 @@ pub(crate) fn deploy(
   operation: Operation<'_>,
   submission: &mut crate::Submission,
 ) -> Result<Flow> {
-  let update = operation == Operation::Update;
+  let update = matches!(operation, Operation::Update { .. });
   let root = absolute_root(&options.dest)?;
   let system = root.parent().is_none();
   let input = absolute_root(source)?;
@@ -536,8 +568,9 @@ pub(crate) fn deploy(
   if let Some(local) = &submission.local {
     local.plan.recheck(&found)?;
   }
-  let mut selection =
-    Selection::deployment(options, update, &found, &supplied)?;
+  let mut selection = Selection::deployment(
+    options, operation, &found, &supplied,
+  )?;
   ensure!(
     found
       .roles
@@ -564,6 +597,9 @@ pub(crate) fn deploy(
       role.name(),
       if release { "Release" } else { "Debug" }
     ));
+  }
+  if selection.logs.is_some() {
+    title.push_str("  sousarc-logs (Release)");
   }
   if !system
     && let Some(web) = selection.web
@@ -632,13 +668,9 @@ pub(crate) fn deploy(
   )?;
   pending.install(|| Ok(()))?;
   if update {
-    println!(
-      "更新が完了しました。稼働中のサーバーには再起動後に反映されます。"
-    );
+    crate::diagnostic::Progress::Updated.send()?;
   } else if !issued {
-    println!(
-      "TLS 証明書、接続先と認証設定を確認してから起動してください。"
-    );
+    crate::diagnostic::Progress::TlsRequired.send()?;
   }
   Ok(Flow::Done)
 }

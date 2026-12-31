@@ -21,6 +21,7 @@ struct FileDraft {
   initial: Option<DocumentMut>,
   document: DocumentMut,
   labels: StorageLabels,
+  logging: Vec<Spec>,
 }
 
 pub(crate) struct Draft {
@@ -45,6 +46,20 @@ impl FileDraft {
       "{} / {}",
       self.source.role.name(),
       path.display_with(&self.labels)
+    )
+  }
+
+  // Rejected keys are untrusted, even when their spelling looks ordinary.
+  fn deletion_label(
+    &self,
+    path: &Path,
+    index: usize,
+  ) -> String {
+    let group = path.rejected_group();
+    format!(
+      "{} / {group} / 非表示の項目 {}",
+      self.source.role.name(),
+      index + 1
     )
   }
 
@@ -107,6 +122,9 @@ fn check_sections(role: Role, doc: &DocumentMut) -> Result<()> {
   };
   let sections: &[&str] = match role {
     Role::Authority => &[
+      "logging",
+      "logging.authority",
+      "logging.rolling",
       "authority",
       "storage",
       "auth",
@@ -114,7 +132,13 @@ fn check_sections(role: Role, doc: &DocumentMut) -> Result<()> {
       "images",
       "images.storages",
     ],
-    Role::Content => &["content", "authority", "images"],
+    Role::Content => &[
+      "content",
+      "authority",
+      "images",
+      "logging",
+      "logging.rolling",
+    ],
   };
   for key in sections {
     if let Ok(Some(item)) = Path::new(key).get(doc) {
@@ -177,17 +201,14 @@ impl Draft {
           Ok(doc)
         })
         .transpose()?;
-      let document = match &initial {
-        Some(doc) => doc.clone(),
-        None => {
-          let template = match role {
-            Role::Authority => &authority,
-            Role::Content => &content,
-          };
-          toml::to_string_pretty(template)?
-            .parse::<DocumentMut>()?
-        }
+      let template = match role {
+        Role::Authority => &authority,
+        Role::Content => &content,
       };
+      let defaults = toml::to_string_pretty(template)?
+        .parse::<DocumentMut>()?;
+      let logging = specs::logging(role, &defaults);
+      let document = initial.clone().unwrap_or(defaults);
       files.insert(
         role,
         FileDraft {
@@ -199,6 +220,7 @@ impl Draft {
           },
           initial,
           document,
+          logging,
         },
       );
     }
@@ -306,6 +328,9 @@ impl Draft {
     let doc = &self.files[&role].document;
     let mut entries =
       self.settings(tab, specs::connection(role));
+    entries.extend(
+      self.settings(tab, self.files[&role].logging.clone()),
+    );
     if self.files.len() == 1 {
       entries.extend(self.settings(tab, specs::limits()));
     }
@@ -428,10 +453,12 @@ impl Form for Draft {
           file.qualified(&path)
         ));
       }
-      for path in warnings.confirm {
+      for (index, path) in
+        warnings.confirm.into_iter().enumerate()
+      {
         notices.push(format!(
           "{} はサーバーが受け付けないため、保存前に削除の確認が必要です。",
-          file.qualified(&path)
+          file.deletion_label(&path, index)
         ));
       }
     }
@@ -521,10 +548,11 @@ impl Form for Draft {
         if let Action::Setting { spec, tab } = entry.action {
           for role in tab.roles() {
             let doc = docs.get_mut(&role).expect("active role");
-            if spec
-              .path
-              .get(doc)
-              .is_ok_and(|item| item.is_none())
+            if !spec.path.is_logging()
+              && spec
+                .path
+                .get(doc)
+                .is_ok_and(|item| item.is_none())
               && let Some(value) = spec.default()
             {
               spec.path.set(doc, Some(value));
@@ -569,10 +597,9 @@ impl Form for Draft {
           .map(|path| file.change_label(path, &doc)),
       );
       review.deletions.extend(
-        warnings
-          .confirm
-          .iter()
-          .map(|path| file.qualified(path)),
+        warnings.confirm.iter().enumerate().map(
+          |(index, path)| file.deletion_label(path, index),
+        ),
       );
       review.files.push(Revision {
         source: file.source.clone(),

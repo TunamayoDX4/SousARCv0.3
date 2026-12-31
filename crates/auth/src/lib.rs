@@ -6,6 +6,7 @@ mod external;
 mod flows;
 mod integrations;
 mod oauth;
+mod observation;
 mod records;
 mod router;
 
@@ -22,13 +23,14 @@ use config::Mailer;
 use records::{
   Account, Session, account_key, load, session_key,
 };
+use sousarc_logging::{Operation, Stage};
 use sousarc_store::SharedStore;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
 use webauthn_rs::Webauthn;
 
 #[derive(Clone)]
-pub struct Auth(Arc<Inner>);
+pub struct Auth(Arc<Inner>, Option<observation::Attempt>);
 
 /// Validated authentication settings, ready to attach to a store.
 pub struct PreparedAuth {
@@ -66,6 +68,7 @@ impl AuthConfig {
 
 struct Inner {
   store: SharedStore,
+  audit: observation::Audit,
   public_url: sousarc_config::PublicUrl,
   webauthn: Webauthn,
   mailer: Option<Mailer>,
@@ -77,7 +80,22 @@ struct Inner {
 }
 
 impl Auth {
+  /// Compatibility constructor for configuration and reads.
+  /// Authority writes that grant privileges require the audited constructor.
   pub fn new(
+    store: SharedStore,
+    config: AuthConfig,
+  ) -> Result<Self> {
+    Ok(Self::attach(
+      store,
+      config.prepare()?,
+      delegations::Issuer::new(None),
+      observation::Audit::Unavailable,
+    ))
+  }
+
+  #[cfg(test)]
+  fn unmeasured_for_test(
     store: SharedStore,
     config: AuthConfig,
   ) -> Result<Self> {
@@ -88,22 +106,41 @@ impl Auth {
     ))
   }
 
+  #[cfg(test)]
   fn with_issuer(
     store: SharedStore,
     config: PreparedAuth,
     delegation_issuer: delegations::Issuer,
   ) -> Self {
-    Self(Arc::new(Inner {
+    Self::attach(
       store,
-      public_url: config.public_url,
-      webauthn: config.webauthn,
-      mailer: config.mailer,
-      verifier_protocols: config.verifier_protocols,
-      batch_export_enabled: config.batch_export_enabled,
-      secret_work: Arc::new(Semaphore::new(2)),
+      config,
       delegation_issuer,
-      issue_delegation: Default::default(),
-    }))
+      observation::Audit::UnmeasuredTest,
+    )
+  }
+
+  fn attach(
+    store: SharedStore,
+    config: PreparedAuth,
+    delegation_issuer: delegations::Issuer,
+    audit: observation::Audit,
+  ) -> Self {
+    Self(
+      Arc::new(Inner {
+        store,
+        audit,
+        public_url: config.public_url,
+        webauthn: config.webauthn,
+        mailer: config.mailer,
+        verifier_protocols: config.verifier_protocols,
+        batch_export_enabled: config.batch_export_enabled,
+        secret_work: Arc::new(Semaphore::new(2)),
+        delegation_issuer,
+        issue_delegation: Default::default(),
+      }),
+      None,
+    )
   }
 
   pub fn router(&self) -> Router {
@@ -127,6 +164,26 @@ impl Auth {
     &self,
     headers: &HeaderMap,
   ) -> Result<User, StatusCode> {
+    // The public /me route already owns its session observation.
+    if self.1.is_some() {
+      return self.check_user(headers).await;
+    }
+    self
+      .access(Operation::AuthMe, async |auth| {
+        let result = auth.check_user(headers).await;
+        if result.is_err() {
+          auth.classify(Operation::AccessCheck);
+          auth.stage(Stage::Verify);
+        }
+        result
+      })
+      .await
+  }
+
+  async fn check_user(
+    &self,
+    headers: &HeaderMap,
+  ) -> Result<User, StatusCode> {
     let hash =
       router::cookie_hash(headers, router::SESSION_COOKIE)
         .ok_or(StatusCode::UNAUTHORIZED)?;
@@ -137,17 +194,21 @@ impl Auth {
     &self,
     hash: &str,
   ) -> Result<(User, u64), StatusCode> {
-    let session =
-      load::<Session>(&self.0.store, session_key(hash))
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .filter(|session| session.expires > records::now())
-        .ok_or(StatusCode::UNAUTHORIZED)?;
-    let account =
-      load::<Account>(&self.0.store, account_key(&session.id))
-        .await
-        .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
-        .ok_or(StatusCode::UNAUTHORIZED)?;
+    let session = observation::quiet(load::<Session>(
+      &self.0.store,
+      session_key(hash),
+    ))
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .filter(|session| session.expires > records::now())
+    .ok_or(StatusCode::UNAUTHORIZED)?;
+    let account = observation::quiet(load::<Account>(
+      &self.0.store,
+      account_key(&session.id),
+    ))
+    .await
+    .map_err(|_| StatusCode::SERVICE_UNAVAILABLE)?
+    .ok_or(StatusCode::UNAUTHORIZED)?;
     if session.expires <= records::now()
       || session.generation != account.generation
       || session.id != account.user.id
@@ -163,9 +224,13 @@ impl Auth {
   ) -> Result<T> {
     let permit =
       self.0.secret_work.clone().acquire_owned().await?;
+    let ctx = sousarc_logging::LogContext::current();
     tokio::task::spawn_blocking(move || {
       let _permit = permit;
-      work()
+      match ctx {
+        Some(ctx) => ctx.sync_scope(work),
+        None => work(),
+      }
     })
     .await?
   }
@@ -179,11 +244,13 @@ pub async fn lookup_user(
     return Ok(None);
   }
   Ok(
-    load::<Account>(store, account_key(id))
+    observation::quiet(load::<Account>(store, account_key(id)))
       .await?
       .map(|account| account.value.user),
   )
 }
 
+#[cfg(all(test, unix))]
+mod observation_tests;
 #[cfg(test)]
 mod tests;

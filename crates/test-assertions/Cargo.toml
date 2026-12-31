@@ -1,0 +1,5 @@
+[package]
+name = "sousarc-test-assertions"
+version.workspace = true
+edition.workspace = true
+publish = false

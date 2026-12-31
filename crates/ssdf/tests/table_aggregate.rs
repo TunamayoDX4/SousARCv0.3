@@ -1,5 +1,6 @@
 use serde_json::{Value, json};
 use sousarc_ssdf::{Document, from_mock};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const STATS: [&str; 6] =
   ["sum", "average", "min", "max", "count", "counta"];
@@ -325,8 +326,8 @@ fn cached_failure_keeps_the_failing_cells_depth() {
     ]);
     let results = evaluate(vec![cells]);
     assert_eq!(
-      results[1]["message"], "セル参照は 16 段までです",
-      "warm={warm}"
+      results[1]["message"],
+      "セル参照は 16 段までです"
     );
     assert_eq!(results[2]["message"], "0 で割れません");
   }
@@ -352,7 +353,7 @@ fn repeated_stack_errors_leave_budget_for_unrelated_cells() {
     reports.push(formula("1+2"));
     let results = evaluate(vec![data, reports]);
     let reports = &results[results.len() - 400..];
-    assert_eq!(reports[399]["text"], "3", "{}", reports[399]);
+    assert_eq!(reports[399]["text"], "3");
     for v in &reports[..399] {
       assert_eq!(v["message"], message);
     }

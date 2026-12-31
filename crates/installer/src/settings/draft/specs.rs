@@ -255,6 +255,100 @@ const MAX_UPLOAD: i64 = if usize::BITS >= 64 {
   (usize::MAX - sousarc_config::IMAGE_REQUEST_OVERHEAD) as i64
 };
 
+// Logging is role-local. Missing fields stay implicit in old or partial
+// configurations. New files receive the shared defaults in config::tables.
+pub(super) fn logging(
+  role: Role,
+  defaults: &DocumentMut,
+) -> Vec<Spec> {
+  let mut fields = Vec::new();
+  let mut field = |key: &str, label: &str, rule: Rule| {
+    let path = Path::new(key);
+    let item = path
+      .get(defaults)
+      .ok()
+      .flatten()
+      .expect("logging default");
+    let value = rule.decode(item).expect("logging field type");
+    let hint = sousarc_startup::setting_hint(key)
+      .expect("logging hint")
+      .1;
+    fields.push(Spec::new(
+      "ログ",
+      label,
+      key,
+      rule,
+      Default(value),
+      hint,
+    ));
+  };
+  for (key, label) in [
+    ("logging.level", "アプリケーション"),
+    ("logging.db_level", "DB"),
+    ("logging.connection_level", "内部接続"),
+  ] {
+    field(
+      key,
+      label,
+      Rule::choice(&[
+        "ERROR", "WARN", "INFO", "DEBUG", "TRACE",
+      ]),
+    );
+  }
+  field(
+    "logging.slow_db_ms",
+    "低速 DB 操作",
+    Number("ms", 1..=600_000),
+  );
+  field(
+    "logging.segment_mib",
+    "区画サイズ",
+    Number("MiB", 1..=1024),
+  );
+  field(
+    "logging.operational_cap_mib",
+    "運用上限",
+    Number("MiB", 4..=1_048_576),
+  );
+  field(
+    "logging.audit_cap_mib",
+    "監査上限",
+    Number("MiB", 2..=1_048_576),
+  );
+  for (key, label) in [
+    ("logging.application_days", "アプリケーション保持"),
+    ("logging.db_days", "DB 保持"),
+    ("logging.connection_days", "内部接続保持"),
+    ("logging.error_days", "エラー保持"),
+    ("logging.audit_days", "監査保持"),
+  ] {
+    field(key, label, Number("日", 1..=3650));
+  }
+  field(
+    "logging.rolling.interval_seconds",
+    "ローリング間隔",
+    Number("秒", 1..=i64::from(u32::MAX)),
+  );
+  field(
+    "logging.rolling.max_files",
+    "運用ログの保持数",
+    Number("本", 0..=i64::from(u32::MAX)),
+  );
+  if role == Role::Authority {
+    for (key, label) in [
+      ("logging.authority.key_rotation_days", "鍵の交代"),
+      ("logging.authority.deleted_lookup_days", "削除後の照会"),
+      (
+        "logging.authority.pre_delete_history_days",
+        "削除前の履歴",
+      ),
+    ] {
+      field(key, label, Number("日", 1..=3650));
+    }
+  }
+  fields
+}
+
 pub(super) fn limits() -> Vec<Spec> {
   let limits = Limits::default();
   vec![
@@ -545,10 +639,10 @@ mod tests {
         let field = spec.field(&DocumentMut::new());
         assert!(matches!(field.state, State::Required));
         let (section, key) = field.key.split_once('.').unwrap();
-        assert_eq!(section, role.name());
-        assert_eq!(
-          table[section][key].as_str(),
-          Some(field.value.as_str())
+        assert!(section == role.name());
+        assert!(
+          table[section][key].as_str()
+            == Some(field.value.as_str())
         );
         assert!(keys.insert(field.key));
       }

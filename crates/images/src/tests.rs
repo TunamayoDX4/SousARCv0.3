@@ -6,7 +6,184 @@ use axum::{
 };
 use serde_json::{Value, json};
 use sousarc_model::{User, external::images::ImageVariant};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use tower::ServiceExt;
+
+#[derive(Default)]
+struct Capture(std::sync::Mutex<Vec<sousarc_logging::Record>>);
+
+impl sousarc_logging::Sink for Capture {
+  fn try_submit(
+    &self,
+    item: sousarc_logging::Prepared,
+  ) -> Result<(), sousarc_logging::EmitFailure> {
+    let mut records = self.0.lock().unwrap();
+    for bytes in [Some(item.full()), item.summary()]
+      .into_iter()
+      .flatten()
+    {
+      assert!(
+        !bytes
+          .windows(11)
+          .any(|window| window == b"K09_PRIVATE")
+      );
+      let row =
+        sousarc_logging::Record::from_line(bytes).unwrap();
+      assert!(row.actor_hash.is_none());
+      records.push(row);
+    }
+    Ok(())
+  }
+}
+
+fn capture() -> (sousarc_logging::LogContext, Arc<Capture>) {
+  use sousarc_logging::*;
+  let sink = Arc::new(Capture::default());
+  let mut settings =
+    LoggingSettings::for_service(Service::Authority);
+  settings.level = Level::Trace;
+  let logger =
+    Logger::new(Service::Authority, settings, sink.clone())
+      .unwrap();
+  (logger.root().unwrap(), sink)
+}
+
+#[tokio::test]
+async fn logged_upload_and_cleanup_are_independent_of_the_response()
+ {
+  use sousarc_logging::{Code, Operation, Outcome, Stage};
+  let dir = tempfile::tempdir().unwrap();
+  let db = sousarc_fjall::open(&dir.path().join("db")).unwrap();
+  let service = Arc::new(
+    ImageConfig::default()
+      .prepare(&dir.path().join("images"))
+      .unwrap()
+      .open(db),
+  );
+  let user = account();
+  let owner = user.key.parse().unwrap();
+  let app = service.router().layer(Extension(user));
+  let data = png();
+  let (ctx, sink) = capture();
+  let request = upload(&data);
+  let (parts, body) = request.into_parts();
+  let bytes = to_bytes(body, 4096).await.unwrap();
+  let make_request = || {
+    let mut request = Request::post("/images")
+      .body(Body::from(bytes.clone()))
+      .unwrap();
+    *request.headers_mut() = parts.headers.clone();
+    request
+  };
+  let result = ctx
+    .clone()
+    .scope(async {
+      let first =
+        app.clone().oneshot(make_request()).await.unwrap();
+      assert_eq!(first.status(), StatusCode::CREATED);
+      let saved: Metadata = serde_json::from_slice(
+        &to_bytes(first.into_body(), 4096).await.unwrap(),
+      )
+      .unwrap();
+      let second =
+        app.clone().oneshot(make_request()).await.unwrap();
+      assert_eq!(second.status(), StatusCode::CREATED);
+      let replay: Metadata = serde_json::from_slice(
+        &to_bytes(second.into_body(), 4096).await.unwrap(),
+      )
+      .unwrap();
+      assert_eq!(replay.key, saved.key);
+      let duplicate =
+        app.clone().oneshot(upload(&data)).await.unwrap();
+      assert_eq!(duplicate.status(), StatusCode::CONFLICT);
+      let invalid = app
+        .clone()
+        .oneshot(upload(b"K09_PRIVATE_invalid_image"))
+        .await
+        .unwrap();
+      assert_eq!(
+        invalid.status(),
+        StatusCode::UNSUPPORTED_MEDIA_TYPE
+      );
+      let backend = service.backend("local").unwrap();
+      let stream = backend
+        .get(owner, saved.key, Some(saved.size_bytes), false)
+        .await
+        .unwrap();
+      let wrong_size = backend
+        .get_bytes(owner, saved.key, data.len() + 1)
+        .await;
+      assert!(wrong_size.is_err());
+      let path = dir
+        .path()
+        .join("images")
+        .join(owner.to_string())
+        .join(saved.key.to_string());
+      std::fs::remove_file(&path).unwrap();
+      std::fs::create_dir(&path).unwrap();
+      service
+        .remove(owner, saved.key, saved.revision)
+        .await
+        .unwrap();
+      assert!(matches!(
+        service.read(owner, saved.key).await,
+        Err(Error::NotFound)
+      ));
+      service.recover().await.unwrap();
+      std::fs::remove_dir(&path).unwrap();
+      service.recover().await.unwrap();
+      service.recover().await.unwrap();
+      stream
+    })
+    .await;
+  drop(result);
+  let rows = sink.0.lock().unwrap();
+  let count = |op, stage| {
+    rows
+      .iter()
+      .filter(|row| {
+        row.operation == Some(op) && row.stage == Some(stage)
+      })
+      .count()
+  };
+  assert_eq!(count(Operation::ImageWrite, Stage::Commit), 2);
+  assert_eq!(count(Operation::ImageWrite, Stage::Reused), 1);
+  assert_eq!(count(Operation::ImageDelete, Stage::Commit), 1);
+  assert_eq!(
+    count(Operation::ImagesCleanup, Stage::Released),
+    1
+  );
+  assert_eq!(
+    count(Operation::ImagesRecover, Stage::Incomplete),
+    1
+  );
+  assert_eq!(
+    count(Operation::ImagesRecover, Stage::Recover),
+    1
+  );
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.code == Some(Code::BodyInterrupted))
+  );
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.code == Some(Code::InvalidResponse))
+  );
+  assert!(
+    rows.iter().any(|row| row.code == Some(Code::JobRetry))
+  );
+  assert!(rows.iter().any(|row| row.operation
+    == Some(Operation::ImageWrite)
+    && row.stage == Some(Stage::Commit)
+    && row.outcome == Some(Outcome::Success)
+    && row.parent_span_id == Some(ctx.span_id())
+    && row.trace_id == ctx.trace_id()));
+}
 
 fn fields(id: &str) -> Fields {
   Fields {
@@ -69,7 +246,7 @@ async fn db_contract(db: SharedStore) {
   let (receipt, id, token) = match (first, second) {
     (Ok(r), Err(Error::Quota)) => (r, "a", a),
     (Err(Error::Quota), Ok(r)) => (r, "b", b),
-    other => panic!("unexpected concurrent results {other:?}"),
+    _ => panic!("unexpected concurrent results"),
   };
   let key = receipt.key;
   assert_eq!(
@@ -499,7 +676,7 @@ async fn switching_storage_keeps_originals_readable() {
     let body = s
       .backend(&record.storage)
       .unwrap()
-      .get(owner, m.key)
+      .get(owner, m.key, None, false)
       .await
       .unwrap();
     assert_eq!(
@@ -585,7 +762,10 @@ async fn deployed_filesystem_storages_keep_distinct_originals()
   );
   assert_eq!(
     to_bytes(
-      prepared.storage["local"].get(owner, key).await.unwrap(),
+      prepared.storage["local"]
+        .get(owner, key, None, false)
+        .await
+        .unwrap(),
       8
     )
     .await
@@ -600,7 +780,10 @@ async fn deployed_filesystem_storages_keep_distinct_originals()
   let reopened = config.prepare(&root).unwrap();
   assert_eq!(
     to_bytes(
-      reopened.storage["local"].get(owner, key).await.unwrap(),
+      reopened.storage["local"]
+        .get(owner, key, None, false)
+        .await
+        .unwrap(),
       8
     )
     .await
@@ -612,10 +795,16 @@ async fn deployed_filesystem_storages_keep_distinct_originals()
     .await
     .unwrap();
   assert!(
-    prepared.storage["backup"].get(owner, key).await.is_ok()
+    prepared.storage["backup"]
+      .get(owner, key, None, false)
+      .await
+      .is_ok()
   );
   assert!(
-    reopened.storage["local"].get(owner, key).await.is_ok()
+    reopened.storage["local"]
+      .get(owner, key, None, false)
+      .await
+      .is_ok()
   );
 }
 

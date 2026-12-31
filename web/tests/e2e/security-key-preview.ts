@@ -1,5 +1,6 @@
 /** Manual integration test. Start real, isolated servers without driving the user's browser. */
-import { execFileSync } from 'node:child_process'
+import '../standaloneDiagnostics.ts'
+import { childOutput } from '../childProcess.ts'
 import { X509Certificate } from 'node:crypto'
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -26,7 +27,7 @@ try {
   delete process.env.SOUSARC_ROOT_DIR
   delete process.env.SOUSARC_TEST_SEARCH_DICTIONARY
   delete process.env.SOUSARC_TEST_CONTENT_DICTIONARY
-  execFileSync('cargo', ['xtask', 'dev-build', '--dest', build], { cwd: root, stdio: 'inherit' })
+  childOutput('build', 'cargo', ['xtask', 'dev-build', '--dest', build], { cwd: root })
   process.env.SOUSARC_ROOT_DIR = build
   if (!stopping) {
     const server = await startHarness('fjall', { emailDelivery: false })

@@ -1,3 +1,4 @@
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 mod common;
 use common::{doc, request};
 use sousarc_model::Kind;
@@ -128,7 +129,7 @@ fn normalization_maps_expansion_composition_and_reordered_marks()
     )
     .unwrap();
     let e = &response.hits[0].evidence[0];
-    assert_eq!(&text[e.start..e.end], expected, "{text}");
+    assert_eq!(&text[e.start..e.end], expected);
   }
   assert_eq!(normalize("　Ｈi ｶﾞ  "), "hi ガ");
 }
@@ -374,8 +375,7 @@ fn defensive_validation_runs_even_with_an_empty_corpus() {
   invalid.push(r);
   for r in invalid {
     assert!(
-      validate_request(&r, r.book.is_none(), false).is_err(),
-      "{r:?}"
+      validate_request(&r, r.book.is_none(), false).is_err()
     );
     assert!(run(&r, &[], None).is_err());
   }
@@ -471,6 +471,7 @@ mod proximity {
   use sousarc_search::{
     Proximity, RelationWeights, SearchContext,
   };
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
   fn key(n: u128) -> String {
     uuid::Uuid::from_u128(n).to_string()
@@ -489,10 +490,7 @@ mod proximity {
   }
 
   fn check(actual: f64, expected: f64) {
-    assert!(
-      (actual - expected).abs() < 1e-13,
-      "actual={actual}, expected={expected}"
-    );
+    assert!((actual - expected).abs() < 1e-13);
   }
 
   #[test]
@@ -731,7 +729,7 @@ fn raw_preserves_case_width_whitespace_and_source_offsets() {
       let reason = &hit.evidence[0];
       &source[reason.start..reason.end]
     });
-    assert_eq!(matched, expected, "{method} {term:?}");
+    assert_eq!(matched, expected);
   }
 }
 

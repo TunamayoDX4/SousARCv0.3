@@ -1,6 +1,7 @@
 use super::*;
 use axum::{Json, body::Body, extract::State};
 use serde_json::Value;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
@@ -30,7 +31,7 @@ fn request_parsing_preserves_fields_and_rejects_ambiguous_inputs()
     "a:x?y",
     "a:x#y",
   ] {
-    assert!(session_path(code).is_err(), "{code}");
+    assert!(session_path(code).is_err());
   }
   for input in [
     r#"{"query":"first","query":"second"}"#,
@@ -41,10 +42,7 @@ fn request_parsing_preserves_fields_and_rejects_ambiguous_inputs()
     "[]",
     "null",
   ] {
-    assert!(
-      object::<ScopedRequest>(input.as_bytes()).is_err(),
-      "{input}"
-    );
+    assert!(object::<ScopedRequest>(input.as_bytes()).is_err());
   }
   let parsed = object::<ScopedRequest>(br#"{"condition":{"term":"book"},"limit":7,"scope":"document"}"#).ok().unwrap();
   assert!(matches!(parsed.scope, BrowseScope::Document));
@@ -67,8 +65,7 @@ fn request_parsing_preserves_fields_and_rejects_ambiguous_inputs()
   ] {
     assert!(
       validate_query(&format!("/?{query}").parse().unwrap())
-        .is_err(),
-      "{query}"
+        .is_err()
     );
   }
   assert!(
@@ -454,7 +451,7 @@ async fn aliases_read_the_focused_document_and_reject_malformed_selectors_before
     }
   };
   let section = read("section").await;
-  assert_eq!(section.0, StatusCode::OK, "{:?}", section.1);
+  assert_eq!(section.0, StatusCode::OK);
   assert_eq!(section.1["heading"]["title"], "Focused section");
   let index = read("index").await;
   assert_eq!(index.1["items"][0]["node_handle"], "AAAAAAAAAAA");
@@ -465,11 +462,7 @@ async fn aliases_read_the_focused_document_and_reject_malformed_selectors_before
     "relations?relation=siblings",
     "export?format=json",
   ] {
-    assert_eq!(
-      read(suffix).await.0,
-      StatusCode::OK,
-      "{suffix}"
-    );
+    assert_eq!(read(suffix).await.0, StatusCode::OK);
   }
   let touches = f.touches();
   for suffix in [
@@ -478,11 +471,7 @@ async fn aliases_read_the_focused_document_and_reject_malformed_selectors_before
     "section?heading=+",
     "section?heading=%ff",
   ] {
-    assert_eq!(
-      read(suffix).await.0,
-      StatusCode::BAD_REQUEST,
-      "{suffix}"
-    );
+    assert_eq!(read(suffix).await.0, StatusCode::BAD_REQUEST);
   }
   assert_eq!(
     f.send(

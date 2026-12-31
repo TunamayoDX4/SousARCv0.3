@@ -2,11 +2,25 @@
 use anyhow::{Result, anyhow, ensure};
 use serde_json::json;
 use sousarc_store::Batch;
-use std::{env, path::Path};
+use std::{env, path::Path, process::ExitCode};
 use uuid::Uuid;
 
-#[tokio::main(flavor = "current_thread")]
-async fn main() -> Result<()> {
+fn main() -> ExitCode {
+  // The harness reports the failed stage and does not forward this child's diagnostics.
+  std::panic::set_hook(Box::new(|_| {}));
+  let result = tokio::runtime::Builder::new_current_thread()
+    .enable_all()
+    .build()
+    .map_err(anyhow::Error::from)
+    .and_then(|runtime| runtime.block_on(seed()));
+  if result.is_ok() {
+    ExitCode::SUCCESS
+  } else {
+    ExitCode::FAILURE
+  }
+}
+
+async fn seed() -> Result<()> {
   let mut args: Vec<_> = env::args().skip(1).collect();
   let tree_order =
     args.last().is_some_and(|arg| arg == "--tree-order");

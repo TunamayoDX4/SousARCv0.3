@@ -1,9 +1,13 @@
 //! ブラウザ向けHTTPSと、固定の権威サーバーへのAPI中継。
 mod auth_gateway;
+mod cli;
 mod external;
 mod mcp;
+mod operations;
+mod relay;
 mod search_cache;
 mod search_dictionary;
+mod server;
 use axum::{
   Router,
   body::{Body, HttpBody, to_bytes},
@@ -14,26 +18,23 @@ use axum::{
   response::{IntoResponse, Redirect, Response},
   routing::get,
 };
-use axum_server::tls_rustls::RustlsConfig;
-use clap::Parser;
 use http_body_util::{BodyExt, LengthLimitError, Limited};
 use search_cache::{Key, MAX_SNAPSHOT, SnapshotCache, Version};
 use search_dictionary::DictionaryMirror;
 use serde::Serialize;
 use sousarc_config::{ContentFile as FileConfig, PublicUrl};
-use sousarc_layout::{Layout, Role, ServerArgs};
+use sousarc_layout::{Layout, Role};
+use sousarc_logging::{Code, Operation, Stage};
 #[cfg(test)]
 use sousarc_model::external::default_max_relation_hops;
-use sousarc_startup::{StartupError, bind_failure, io_cause};
+
 use sousarc_transport::{
-  TlsFile, client_tls, document_request_limit, relative,
-  server_tls, startup_runtime,
+  document_request_limit, startup_runtime,
 };
 #[cfg(test)]
 use std::net::SocketAddr;
 use std::{
   num::NonZeroU32,
-  path::Path,
   process::ExitCode,
   sync::{
     Arc,
@@ -58,11 +59,6 @@ const SECURITY_POLICY: &str = concat!(
   "frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
 );
 
-#[derive(Parser)]
-struct Args {
-  #[command(flatten)]
-  server: ServerArgs,
-}
 #[derive(Clone)]
 struct Upstream {
   origin: String,
@@ -188,6 +184,13 @@ async fn proxy(
   State(up): State<Upstream>,
   req: Request,
 ) -> Response {
+  let op = operations::proxy(req.method(), req.uri().path());
+  let mut response = forward(up, req).await;
+  operations::finish(op, &mut response).await;
+  response
+}
+
+async fn forward(up: Upstream, req: Request) -> Response {
   let (parts, body) = req.into_parts();
   let path = parts
     .uri
@@ -197,7 +200,9 @@ async fn proxy(
   let Ok(target) =
     reqwest::Url::parse(&format!("{}{path}", up.origin))
   else {
-    return api_error(
+    return operations::reject(
+      Stage::Prepare,
+      Code::HttpDenied,
       StatusCode::BAD_REQUEST,
       "invalid_request",
     );
@@ -205,7 +210,9 @@ async fn proxy(
   if target.path() != parts.uri.path()
     || parts.uri.path().contains('\\')
   {
-    return api_error(
+    return operations::reject(
+      Stage::Prepare,
+      Code::HttpDenied,
       StatusCode::BAD_REQUEST,
       "invalid_request",
     );
@@ -236,26 +243,43 @@ async fn proxy(
     for cookie in parts.headers.get_all(header::COOKIE) {
       check = check.header(header::COOKIE, cookie);
     }
-    let Ok(reply) = check.send().await else {
+    let Ok(reply) =
+      relay::send(check, Operation::SearchAuthorize, None)
+        .await
+    else {
       return api_error(StatusCode::BAD_GATEWAY, "unavailable");
     };
-    if !reply.status().is_success() {
+    let status = reply.response.status();
+    if !status.is_success() {
+      reply.discard();
       up.snapshots.remove(key);
       return Response::builder()
-        .status(reply.status())
+        .status(status)
         .body(Body::empty())
         .unwrap();
     }
-    if let Ok(bytes) = reply.bytes().await
-      && let Ok(current) =
-        serde_json::from_slice::<Version>(&bytes)
-      && current.revision == cached.revision
-    {
-      return Response::builder()
-        .header(header::CONTENT_TYPE, "application/json")
-        .body(Body::from(cached.bytes))
-        .unwrap();
-    }
+    let stage = match reply.bytes().await {
+      Ok(bytes) => {
+        match serde_json::from_slice::<Version>(&bytes) {
+          Ok(current)
+            if current.revision == cached.revision =>
+          {
+            operations::cache(
+              Operation::SearchSnapshot,
+              Stage::Reused,
+            );
+            return Response::builder()
+              .header(header::CONTENT_TYPE, "application/json")
+              .body(Body::from(cached.bytes))
+              .unwrap();
+          }
+          Ok(_) => Stage::Verify,
+          Err(_) => Stage::Decode,
+        }
+      }
+      Err(_) => Stage::Read,
+    };
+    operations::cache(Operation::SearchSnapshot, stage);
     up.snapshots.remove(key);
   }
   // Record overflow before reqwest translates the body failure to a send error.
@@ -273,7 +297,9 @@ async fn proxy(
       || declared_length
         .is_some_and(|length| length > limit as u64)
     {
-      return api_error(
+      return operations::reject(
+        Stage::Headers,
+        Code::LimitExceeded,
         StatusCode::PAYLOAD_TOO_LARGE,
         "too_large",
       );
@@ -303,8 +329,16 @@ async fn proxy(
     };
     match to_bytes(body, limit).await {
       Ok(bytes) => reqwest::Body::from(bytes),
-      Err(_) => {
-        return api_error(
+      Err(error) => {
+        let code =
+          if error.into_inner().is::<LengthLimitError>() {
+            Code::LimitExceeded
+          } else {
+            Code::BodyInterrupted
+          };
+        return operations::reject(
+          Stage::Body,
+          code,
           StatusCode::PAYLOAD_TOO_LARGE,
           "invalid_request",
         );
@@ -346,7 +380,9 @@ async fn proxy(
   if parts.uri.path() == "/api/v1/mcp" {
     let Some(host) = mcp_host(&parts.uri, &parts.headers)
     else {
-      return api_error(
+      return operations::reject(
+        Stage::Verify,
+        Code::HttpDenied,
         StatusCode::BAD_REQUEST,
         "invalid_host",
       );
@@ -358,11 +394,20 @@ async fn proxy(
       outgoing = outgoing.header("mcp-protocol-version", value);
     }
   }
-  let response = outgoing.body(body).send().await;
+  let operation =
+    operations::upstream(&parts.method, parts.uri.path());
+  let response = relay::send(
+    outgoing.body(body),
+    operation,
+    limit_exceeded.as_deref(),
+  )
+  .await;
   if limit_exceeded
     .is_some_and(|exceeded| exceeded.load(Ordering::Relaxed))
   {
-    return api_error(
+    return operations::reject(
+      Stage::Body,
+      Code::LimitExceeded,
       StatusCode::PAYLOAD_TOO_LARGE,
       "too_large",
     );
@@ -373,31 +418,37 @@ async fn proxy(
       let mut failure =
         api_error(StatusCode::BAD_GATEWAY, "unavailable");
       if parts.uri.path().starts_with("/api/v1/auth/") {
-        auth_gateway::diagnose(&mut failure, &error);
+        auth_gateway::attach_failure_header(
+          &mut failure,
+          &error,
+        );
       }
       return failure;
     }
   };
-  let mut builder = upstream_response(&response);
+  let mut builder = upstream_response(&response.response)
+    .extension(operations::Relayed(operation));
   // HEAD has no body from which to infer the size of the GET response.
   // Downloads also stream unchanged, with a length fixed at preparation.
   if (parts.method == Method::HEAD
     || transfer == Some(DocumentTransferRoute::Download))
     && let Some(size) =
-      response.headers().get(header::CONTENT_LENGTH)
+      response.response.headers().get(header::CONTENT_LENGTH)
   {
     builder = builder.header(header::CONTENT_LENGTH, size);
   }
   if parts.uri.path() == "/api/v1/document-exports"
     && parts.method == Method::QUERY
     && let Some(count) =
-      response.headers().get("x-sousarc-diagnostics")
+      response.response.headers().get("x-sousarc-diagnostics")
   {
     builder = builder.header("x-sousarc-diagnostics", count);
   }
   if transfer == Some(DocumentTransferRoute::Download) {
-    for value in
-      response.headers().get_all(header::CONTENT_DISPOSITION)
+    for value in response
+      .response
+      .headers()
+      .get_all(header::CONTENT_DISPOSITION)
     {
       builder =
         builder.header(header::CONTENT_DISPOSITION, value);
@@ -409,14 +460,17 @@ async fn proxy(
       header::CONTENT_SECURITY_POLICY,
       header::PRAGMA,
     ] {
-      if let Some(value) = response.headers().get(&name) {
+      if let Some(value) =
+        response.response.headers().get(&name)
+      {
         builder = builder.header(name, value);
       }
     }
   }
   if let Some(key) = cache_key
-    && response.status() == StatusCode::OK
+    && response.response.status() == StatusCode::OK
     && response
+      .response
       .content_length()
       .is_some_and(|size| size <= MAX_SNAPSHOT)
   {
@@ -424,13 +478,13 @@ async fn proxy(
       return api_error(StatusCode::BAD_GATEWAY, "unavailable");
     };
     up.snapshots.insert(key, bytes.clone());
-    return builder
-      .body(Body::from(bytes))
-      .expect("valid snapshot headers");
+    return builder.body(Body::from(bytes)).unwrap_or_else(
+      |_| api_error(StatusCode::BAD_GATEWAY, "unavailable"),
+    );
   }
-  builder
-    .body(Body::from_stream(response.bytes_stream()))
-    .expect("検証済みHTTPヘッダー")
+  builder.body(response.stream()).unwrap_or_else(|_| {
+    api_error(StatusCode::BAD_GATEWAY, "unavailable")
+  })
 }
 
 fn is_editor_path(path: &str) -> bool {
@@ -451,7 +505,11 @@ fn is_editor_path(path: &str) -> bool {
 }
 
 fn main() -> ExitCode {
-  let args = Args::parse();
+  sousarc_startup::install_panic_hook();
+  let args = match cli::arguments() {
+    Ok(args) => args,
+    Err(code) => return code,
+  };
   let layout = match args.server.initialize(
     Role::Content,
     option_env!("SOUSARC_BUILD_INFO_CONTENT"),
@@ -464,186 +522,7 @@ fn main() -> ExitCode {
     Ok(runtime) => runtime,
     Err(error) => return error.report(Role::Content.binary()),
   };
-  match runtime.block_on(run(&layout)) {
-    Ok(()) => ExitCode::SUCCESS,
-    Err(error) => error.report(Role::Content.binary()),
-  }
-}
-
-async fn run(layout: &Layout) -> Result<(), StartupError> {
-  let file = &layout.config();
-  let (config, inspection) =
-    FileConfig::read_with_inspection(file)?;
-  let document_limit =
-    document_request_limit(config.authority.max_document_bytes);
-  let cfg = config.content;
-  let path = |p: &Path| relative(file, p);
-  let origin = inspection
-    .authority_url
-    .expect("Content always validates its authority URL");
-  let public_url = inspection.public_url.as_ref();
-  let client = reqwest::Client::builder()
-    .no_proxy()
-    .https_only(true)
-    .use_preconfigured_tls(
-      client_tls(
-        TlsFile {
-          setting: "content.authority_ca",
-          path: &path(&cfg.authority_ca),
-        },
-        TlsFile {
-          setting: "content.client_cert",
-          path: &path(&cfg.client_cert),
-        },
-        TlsFile {
-          setting: "content.client_key",
-          path: &path(&cfg.client_key),
-        },
-      )
-      .map_err(|error| error.with_config(file))?,
-    )
-    .redirect(reqwest::redirect::Policy::none())
-    .connect_timeout(Duration::from_secs(8))
-    .timeout(Duration::from_secs(90))
-    .build()
-    .map_err(|_| {
-      StartupError::new(
-        "権威サーバーとの TLS 通信の構成",
-        "HTTPS クライアントを初期化できません。",
-        "content.authority_ca、content.client_cert、content.client_key の設定と実行環境の TLS 構成を確認してください。",
-      )
-      .with_config(file)
-    })?;
-  let dir = layout.frontend();
-  let index = dir.join("index.html");
-  let ui_failure = |cause| {
-    StartupError::new(
-      "Web UI の確認",
-      cause,
-      "cargo xtask verify --dest DIR で Web UI の配置を検査し、起動ユーザーのアクセス権限を確認してください。",
-    )
-    .with_config(file)
-    .with_target(index.display())
-  };
-  match index.metadata() {
-    Ok(metadata) if metadata.is_file() => {}
-    Ok(_) => {
-      return Err(ui_failure(
-        "index.html が通常のファイルではありません。"
-          .to_owned(),
-      ));
-    }
-    Err(error) => return Err(ui_failure(io_cause(&error))),
-  }
-  let tls = server_tls(
-    TlsFile {
-      setting: "content.cert",
-      path: &path(&cfg.cert),
-    },
-    TlsFile {
-      setting: "content.key",
-      path: &path(&cfg.key),
-    },
-    None,
-  )
-  .map_err(|error| error.with_config(file))?;
-  let dictionary = DictionaryMirror::from_layout(
-    layout,
-    cfg.search_dictionary.as_deref(),
-  )?;
-  let handles = open_handles(layout)?;
-  let app = router(
-    layout,
-    Upstream {
-      origin: origin.origin().ascii_serialization(),
-      public_path: public_url
-        .map_or("", PublicUrl::path)
-        .into(),
-      client,
-      document_limit,
-      image_request_limit: config.images.request_limit(),
-      max_relation_hops: config.authority.max_relation_hops,
-      snapshots: SnapshotCache::default(),
-      handles,
-      dictionary,
-    },
-  );
-  let listener = tokio::net::TcpListener::bind(cfg.listen)
-    .await
-    .map_err(|error| {
-      bind_failure(file, "content.listen", cfg.listen, &error)
-    })?;
-  let listener_failure = |address, cause| {
-    StartupError::new(
-      "HTTPS 待受",
-      cause,
-      "待受のアドレスとポート、起動ユーザーの権限を確認し、再起動してください。",
-    )
-    .with_config(file)
-    .with_setting("content.listen")
-    .with_target(address)
-  };
-  let address = listener.local_addr().map_err(|error| {
-    listener_failure(
-      cfg.listen,
-      format!(
-        "実際の待受アドレスを取得できません。{}",
-        io_cause(&error)
-      ),
-    )
-  })?;
-  let conversion_failure = |error| {
-    listener_failure(
-      address,
-      format!(
-        "待受リスナーを構成できません。{}",
-        io_cause(&error)
-      ),
-    )
-  };
-  let listener =
-    listener.into_std().map_err(conversion_failure)?;
-  let server = axum_server::from_tcp_rustls(
-    listener,
-    RustlsConfig::from_config(Arc::new(tls)),
-  )
-  .map_err(conversion_failure)?;
-  eprintln!("SousARC Web 待受 https://{address}");
-  if let Some(url) = public_url {
-    eprintln!("SousARC Web 公開 URL {}/", url.base());
-  } else {
-    eprintln!("SousARC Web 公開パス /");
-  }
-  server.serve(app.into_make_service()).await.map_err(|error| {
-    StartupError::new(
-      "HTTPS 配信",
-      io_cause(&error),
-      "起動ユーザーの権限と実行環境のリソース上限を確認し、再起動してください。",
-    )
-    .with_config(file)
-    .with_setting("content.listen")
-    .with_target(address)
-  })
-}
-
-fn open_handles(
-  layout: &Layout,
-) -> Result<external::HandleStore, StartupError> {
-  let handle_path = layout.db();
-  external::HandleStore::open(&handle_path)
-    .map_err(|error| {
-      error
-        .downcast::<StartupError>()
-        .unwrap_or_else(|_| {
-          StartupError::new(
-            "ハンドルストアの初期化",
-            "ハンドルの保存領域を開けません。",
-            "保存先の場所と起動ユーザーの読み書き権限を確認してください。",
-          )
-          .with_target(handle_path.display())
-        })
-        .with_config(&layout.config())
-    })
+  runtime.block_on(server::run(&layout, args.command))
 }
 
 fn with_query(mut path: String, uri: &Uri) -> String {
@@ -792,6 +671,8 @@ fn router(layout: &Layout, up: Upstream) -> Router {
 }
 
 #[cfg(test)]
+mod logging_tests;
+#[cfg(test)]
 mod public_routes_tests;
 
 #[cfg(test)]
@@ -801,6 +682,7 @@ mod startup_tests;
 mod tests {
   use super::*;
   use axum::body::Bytes;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     sync::Notify,
@@ -1155,7 +1037,15 @@ mod tests {
       .header(header::CONTENT_LENGTH, limit + 1)
       .body(Body::empty())
       .unwrap();
-    let response = proxy(state.clone(), declared).await;
+    let (logger, sink) = crate::logging_tests::capture();
+    let response = logger
+      .root()
+      .unwrap()
+      .scope(proxy(state.clone(), declared))
+      .await;
+    assert!(sink.rows().iter().all(
+      |r| r.event != sousarc_logging::Event::UpstreamRequest
+    ));
     assert_eq!(
       response.status(),
       StatusCode::PAYLOAD_TOO_LARGE
@@ -1177,7 +1067,10 @@ mod tests {
         .unwrap();
       let response = timeout(
         Duration::from_secs(60),
-        proxy(state.clone(), request),
+        logger
+          .root()
+          .unwrap()
+          .scope(proxy(state.clone(), request)),
       )
       .await
       .unwrap();
@@ -1192,6 +1085,26 @@ mod tests {
         assert_eq!(body, r#"{"error":"too_large"}"#);
       }
     }
+    let rows = sink.rows();
+    let requests: Vec<_> = rows
+      .iter()
+      .filter(|r| {
+        r.event == sousarc_logging::Event::UpstreamRequest
+      })
+      .collect();
+    assert_eq!(requests.len(), 2);
+    assert_eq!(
+      requests[0].outcome,
+      Some(sousarc_logging::Outcome::Success)
+    );
+    assert_eq!(
+      requests[1].outcome,
+      Some(sousarc_logging::Outcome::Denied)
+    );
+    assert_eq!(requests[1].code, Some(Code::LimitExceeded));
+    assert!(rows.iter().all(
+      |r| r.event != sousarc_logging::Event::ConnectionTls
+    ));
     server.abort();
   }
 
@@ -1427,18 +1340,13 @@ mod tests {
         .body(Body::empty())
         .unwrap();
       let response = proxy(state.clone(), request).await;
-      assert_eq!(
-        response.status(),
-        StatusCode::OK,
-        "{method} {path}"
-      );
+      assert_eq!(response.status(), StatusCode::OK);
       assert_eq!(
         response
           .headers()
           .get(header::CONTENT_DISPOSITION)
           .map(|value| value.to_str().unwrap()),
-        forwarded.then_some(ATTACHMENT),
-        "{method} {path}"
+        forwarded.then_some(ATTACHMENT)
       );
       assert_eq!(
         to_bytes(response.into_body(), 32).await.unwrap(),
@@ -1505,8 +1413,7 @@ mod tests {
           StatusCode::NO_CONTENT
         } else {
           StatusCode::BAD_GATEWAY
-        },
-        "{method} {path}"
+        }
       );
     }
     server.abort();

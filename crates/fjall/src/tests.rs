@@ -1,4 +1,6 @@
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
+mod storage;
 use anyhow::bail;
 use sousarc_store::{verify_contract, verify_queued_expiry};
 #[cfg(not(unix))]
@@ -35,7 +37,9 @@ fn creates_private_directories_and_rejects_broad_permissions()
       .err()
       .context("accepted broad permissions")?;
     assert!(error.to_string().contains("chmod 700"));
-    assert!(error.to_string().contains(path.to_str().unwrap()));
+    assert!(
+      !error.to_string().contains(path.to_str().unwrap())
+    );
     assert_eq!(
       fs::metadata(&path)?.permissions().mode() & 0o777,
       mode

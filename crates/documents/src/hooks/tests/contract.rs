@@ -4,6 +4,7 @@ use anyhow::{Result, bail};
 use async_trait::async_trait;
 use sousarc_model::Kind;
 use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::{
   sync::{
     Arc,
@@ -17,7 +18,7 @@ use tokio::{
 };
 use uuid::Uuid;
 
-pub(super) fn event(
+pub(in crate::hooks) fn event(
   document: &str,
   revision: u64,
 ) -> DocumentEvent {
@@ -38,7 +39,7 @@ pub(super) fn event(
   }
 }
 
-pub(super) fn document_batch(
+pub(in crate::hooks) fn document_batch(
   hooks: &DocumentHooks,
   event: &DocumentEvent,
 ) -> Result<Batch> {
@@ -323,11 +324,7 @@ pub async fn stalled_renewal(
       }
     })?;
     let worker = recovered.spawn(peer);
-    assert_eq!(
-      effects.recv().await.unwrap(),
-      (e, true),
-      "old callback must drop before takeover"
-    );
+    assert_eq!(effects.recv().await.unwrap(), (e, true));
     wait_empty(&store, "documents/hooks/").await?;
     stalled.abort();
     worker.abort();

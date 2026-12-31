@@ -5,6 +5,7 @@ use axum::{
   http::{HeaderValue, StatusCode, header},
   response::IntoResponse,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const ORIGIN: &str = "https://books.example.test";
 
@@ -37,6 +38,12 @@ impl Service for Catalog {
     {
       Some("Bearer reader") => Ok("reader".into()),
       Some("Bearer sessions") => Ok("sessions".into()),
+      Some("Bearer upstream") => {
+        Err(StatusCode::BAD_GATEWAY.into_response())
+      }
+      Some("Bearer unavailable") => {
+        Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+      }
       _ => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
   }
@@ -46,6 +53,24 @@ impl Service for Catalog {
   }
   fn tools_for(&self, grant: &String) -> Value {
     json!({"tools":[{"name":grant, "inputSchema":{"type":"object"}}]})
+  }
+
+  async fn prepare_call(
+    &self,
+    grant: String,
+    params: Map<String, Value>,
+  ) -> Result<PreparedCall, DispatchError> {
+    if params
+      .get("arguments")
+      .is_some_and(|args| args["render_limit"] == true)
+    {
+      return Ok(PreparedCall {
+        limit_exceeded: true,
+        overflow: Some("limit"),
+        ..tool_error("limit").into()
+      });
+    }
+    Ok(self.call(grant, params).await?.into())
   }
 
   async fn call(
@@ -98,6 +123,102 @@ async fn rpc(token: &str, message: Value) -> Value {
 }
 
 #[tokio::test]
+async fn logged_rpc_outcomes_are_independent_of_http_status() {
+  use sousarc_logging::{
+    Category, Code, EmitFailure, Level, Logger,
+    LoggingSettings, Operation, Outcome, Prepared, Projection,
+    Record, Service as Role, Sink, Stage,
+  };
+  use std::sync::{Arc, Mutex};
+  #[derive(Default)]
+  struct Capture(Mutex<Vec<Record>>);
+  impl Sink for Capture {
+    fn try_submit(
+      &self,
+      item: Prepared,
+    ) -> Result<(), EmitFailure> {
+      for bytes in [Some(item.full()), item.summary()]
+        .into_iter()
+        .flatten()
+      {
+        assert!(
+          !bytes
+            .windows(11)
+            .any(|window| window == b"K09_PRIVATE")
+        );
+        let row = Record::from_line(bytes).unwrap();
+        assert!(row.actor_hash.is_none());
+        self.0.lock().unwrap().push(row);
+      }
+      Ok(())
+    }
+  }
+  let sink = Arc::new(Capture::default());
+  let mut settings =
+    LoggingSettings::for_service(Role::Content);
+  settings.level = Level::Trace;
+  let logger =
+    Logger::new(Role::Content, settings, sink.clone()).unwrap();
+  logger.root().unwrap().scope(async {
+    let input = json!({"jsonrpc":"2.0","id":"K09_PRIVATE_rpc","method":"tools/call","params":{"name":"K09_PRIVATE_tool"}});
+    assert_eq!(respond(&Catalog, request("K09_PRIVATE_bearer", input.clone())).await.status(), StatusCode::UNAUTHORIZED);
+    assert_eq!(respond(&Catalog, request("upstream", input.clone())).await.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(respond(&Catalog, request("unavailable", input.clone())).await.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let reply = rpc("reader", input).await;
+    assert_eq!(reply["error"]["code"], -32602);
+    let reply = rpc("reader", json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
+    assert!(reply["result"]["tools"].is_array());
+    let reply = rpc("reader", json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"reader","arguments":{"large":true}}})).await;
+    assert_eq!(reply["error"]["code"], -32603);
+    let reply = rpc("reader", json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"reader","arguments":{"render_limit":true}}})).await;
+    assert_eq!(reply["result"]["isError"], true);
+  }).await;
+  let rows = sink.0.lock().unwrap();
+  assert!(
+    rows
+      .iter()
+      .all(|row| row.projection == Projection::Full)
+  );
+  let failures = rows
+    .iter()
+    .filter(|row| {
+      row.category == Category::UserSecurityOps
+        && row.level == Level::Error
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(failures.len(), 2);
+  for row in failures {
+    assert_eq!(row.operation, Some(Operation::AccessCheck));
+    assert_eq!(row.stage, Some(Stage::Verify));
+    assert_eq!(row.outcome, Some(Outcome::Unknown));
+    assert_eq!(row.code, Some(Code::UpstreamTransport));
+  }
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.category == Category::UserSecurityOps
+        && row.outcome == Some(Outcome::Denied))
+  );
+  let calls = rows
+    .iter()
+    .filter(|row| row.operation == Some(Operation::McpCall))
+    .collect::<Vec<_>>();
+  assert_eq!(calls.len(), 3);
+  assert_eq!(calls[0].code, Some(Code::RpcFailed));
+  for row in &calls[1..] {
+    assert_eq!(row.code, Some(Code::LimitExceeded));
+    assert_eq!(row.stage, Some(Stage::Body));
+    assert_eq!(row.level, Level::Warn);
+  }
+  assert!(
+    rows
+      .iter()
+      .any(|row| row.operation == Some(Operation::McpList)
+        && row.outcome == Some(Outcome::Success))
+  );
+}
+
+#[tokio::test]
 async fn independent_posts_use_the_authenticated_grant_and_preserve_ids()
  {
   for (token, id) in
@@ -136,8 +257,7 @@ async fn sdk_accepts_only_the_configured_public_host_and_browser_origin()
       .insert(name, HeaderValue::from_static(value));
     assert_eq!(
       respond(&Catalog, req).await.status(),
-      StatusCode::FORBIDDEN,
-      "{value}"
+      StatusCode::FORBIDDEN
     );
   }
   let init = rpc("reader", json!({"jsonrpc":"2.0","id":"init","method":"initialize",

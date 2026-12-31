@@ -55,10 +55,10 @@ for (const engine of [chromium, firefox, webkit]) {
   }, async t => {
     const module = 'inline-image-fixture'
     const server = await createServer({
-      root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'error',
+      root: fileURLToPath(new URL('../', import.meta.url)), configFile: false, appType: 'custom', logLevel: 'silent',
       // Other test files serve different virtual entries from this project in parallel.
       cacheDir: 'node_modules/.vite-inline-image-view',
-      server: { host: '127.0.0.1', port: 0, ws: false },
+      server: { host: '127.0.0.1', port: 0, hmr: false },
       plugins: [{
         name: module,
         resolveId(id) { return id === module ? '\0' + module : undefined },
@@ -112,7 +112,9 @@ for (const engine of [chromium, firefox, webkit]) {
     const browser = await engine.launch({ executablePath: engine.executablePath() })
     t.after(() => browser.close())
     const page = await browser.newPage({ viewport: { width: 1024, height: 768 } })
-    page.on('pageerror', error => t.diagnostic(error.message))
+    let pageErrors = 0
+    page.on('pageerror', () => { pageErrors++ })
+    t.after(() => assert.equal(pageErrors, 0))
     await page.route('**/api/v1/images/*', route => {
       const url = route.request().url()
       if (url.endsWith(missingKey)) return route.fulfill({ status: 404 })

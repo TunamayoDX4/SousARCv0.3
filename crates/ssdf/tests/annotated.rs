@@ -11,6 +11,7 @@ use sousarc_ssdf::{
     heading_id, image_keys_for_nodes, render,
   },
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 const ASSET: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
@@ -106,7 +107,7 @@ fn merged_table_identifies_leaves_once_and_preserves_headers_links_and_ruby()
   let md = &view.markdown;
   assert!(md.starts_with("# Root"));
   assert!(md.contains("<caption>表題</caption>"));
-  assert!(md.contains(r#"<th scope="col" colspan="2"><a href="https://example.org/"><ruby>"#), "{md}");
+  assert!(md.contains(r#"<th scope="col" colspan="2"><a href="https://example.org/"><ruby>"#));
   assert!(md.contains("<rt>つきかげ</rt></ruby></a>"));
   assert!(md.contains("<code>a&lt;&amp;b</code>"));
   assert_eq!(md.matches("月影").count(), 2);
@@ -222,7 +223,7 @@ fn omitted_frames_prune_every_channel_and_direct_selection_opens_only_one_level(
     &key(16),
     "example.org",
   ] {
-    assert!(!serialized.contains(secret), "{serialized}");
+    assert!(!serialized.contains(secret));
   }
 
   let outer = node(&doc, 22);
@@ -246,7 +247,7 @@ fn omitted_frames_prune_every_channel_and_direct_selection_opens_only_one_level(
     &key(24),
     "example.org",
   ] {
-    assert!(!serialized.contains(secret), "{serialized}");
+    assert!(!serialized.contains(secret));
   }
   let inner = node(&doc, 23);
   assert_eq!(inner.collapses.len(), 1);
@@ -473,7 +474,7 @@ fn lists_keep_literal_author_text_distinct_from_generated_references()
   let mut options = comrak::Options::default();
   options.render.r#unsafe = true;
   let html = comrak::markdown_to_html(&item.markdown, &options);
-  assert!(!html.contains("<script>"), "{html}");
+  assert!(!html.contains("<script>"));
   assert!(html.contains("&lt;script&gt;"));
   assert!(!html.contains("秘密"));
 }
@@ -494,10 +495,7 @@ fn code_spans_remain_separate_across_color_boundaries() {
   options.render.r#unsafe = true;
   let html = comrak::markdown_to_html(&view.markdown, &options);
   for text in ["a", "b", "c"] {
-    assert!(
-      html.contains(&format!("<code>{text}</code>")),
-      "{html}"
-    );
+    assert!(html.contains(&format!("<code>{text}</code>")));
   }
   assert_eq!(view.styles[0].targets, [key(4)]);
 }
@@ -562,11 +560,7 @@ fn projected_static_nodes_match_the_original_annotated_selection()
     .finish()
     .unwrap();
     let notes = view.annotated(Default::default()).unwrap();
-    assert_eq!(
-      json!(notes),
-      json!(read(&doc, selection)),
-      "{entry}"
-    );
+    assert_eq!(json!(notes), json!(read(&doc, selection)));
     for image in notes.images {
       assert_eq!(
         view.image_origin(&image.node_handle),
@@ -598,11 +592,7 @@ fn selected_rows_and_cells_preserve_original_header_coordinates()
     for format in ["markdown", "html"] {
       let output =
         view.render(&json!({"title":"文書"}), format).unwrap();
-      assert_eq!(
-        output.contains("<th scope=\"row\""),
-        header,
-        "{output}"
-      );
+      assert!(output.contains("<th scope=\"row\"") == header);
       assert!(
         !output.contains("表題") && !output.contains("文書")
       );

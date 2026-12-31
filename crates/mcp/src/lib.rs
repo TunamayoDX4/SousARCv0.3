@@ -94,6 +94,8 @@ pub struct PreparedCall {
   pub completion: Option<Completion>,
   /// Return an actionable tool error on overflow. Legacy services use -32603.
   pub overflow: Option<&'static str>,
+  /// The renderer already replaced an oversized result with a tool error.
+  pub limit_exceeded: bool,
 }
 
 impl From<Value> for PreparedCall {
@@ -102,6 +104,7 @@ impl From<Value> for PreparedCall {
       result,
       completion: None,
       overflow: None,
+      limit_exceeded: false,
     }
   }
 }

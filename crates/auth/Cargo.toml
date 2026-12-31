@@ -4,6 +4,7 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-logging = { workspace = true, features = ["authority-audit"] }
 sousarc-config.workspace = true
 sousarc-webauthn = { path = "../webauthn" }
 anyhow.workspace = true
@@ -29,6 +30,7 @@ uuid.workspace = true
 webauthn-rs = { version = "0.5", features = ["danger-allow-state-serialisation", "danger-credential-internals"] }
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 async-trait.workspace = true
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }

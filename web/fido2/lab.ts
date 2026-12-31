@@ -1,10 +1,15 @@
 import init, { inspect_header } from './generated/sousarc_webauthn.js'
+import { createWasmLoader } from '../src/wasmInput.ts'
 import { decodeBase64Url, encodeBase64Url } from '../src/auth/encoding.ts'
 import { createSecurityKey, getSecurityKey, SecurityKeyError, supportsSecurityKey } from '../src/auth/securityKey.ts'
 
 export type Action = 'register' | 'login'
 export type Phase = 'environment' | 'start' | 'device' | 'wasm' | 'finish' | 'clear'
-type Fields = Record<string, number | string | boolean>
+type Observation = {
+  UP: boolean; UV: boolean; BE: boolean; BS: boolean; rpMatch: boolean; counterNonzero: boolean
+  AT: boolean; ED: boolean; attachment: 'cross-platform' | 'platform' | 'unknown'
+  algorithm?: 'ES256' | 'other'; transports?: string; resident?: 'yes' | 'no' | 'unknown'
+}
 export type Entry = {
   at: string
   attempt: number
@@ -13,9 +18,20 @@ export type Entry = {
   phase: Phase
   outcome: 'ok' | 'waiting' | 'cancelled' | 'error'
   message: string
-  data: Fields
+  reason?: keyof typeof reasons | SecurityKeyError['reason']
+  observation?: Observation
 }
 export type RecordEvent = (entry: Entry) => void
+const load = createWasmLoader(init, new URL('./generated/sousarc_webauthn_bg.wasm', import.meta.url))
+
+// Both export paths project only the verification stages and their outcomes.
+export function report(entries: readonly Entry[]) {
+  return JSON.stringify({
+    format: 'sousarc-fido2-1',
+    entries: entries.map(({ attempt, elapsedMs, action, phase, outcome, reason }) =>
+      ({ attempt, elapsedMs, action, phase, outcome, reason })),
+  }, null, 2)
+}
 
 const reasons = {
   context: '検証用の接続先とブラウザーのアドレスを確認してください。',
@@ -36,11 +52,9 @@ const reasons = {
 
 class Problem extends Error {
   readonly reason: keyof typeof reasons
-  readonly status: number
-  constructor(reason: keyof typeof reasons, status = 0) {
+  constructor(reason: keyof typeof reasons) {
     super(reasons[reason])
     this.reason = reason
-    this.status = status
   }
 }
 
@@ -49,14 +63,12 @@ function explain(error: unknown) {
   return new Problem('communication')
 }
 
-// Only these normalized fields enter the UI and exported JSON.
-// Never log browser objects, exception messages or HTTP bodies.
 function recorder(action: Entry['action'], attempt: number, publish: RecordEvent) {
   const start = performance.now()
-  return (phase: Phase, outcome: Entry['outcome'], message: string, data: Fields = {}) => {
+  return (phase: Phase, outcome: Entry['outcome'], message: string, reason?: Entry['reason'], observation?: Observation) => {
     publish({
       at: new Date().toISOString(), attempt, elapsedMs: Math.round(performance.now() - start),
-      action, phase, outcome, message, data,
+      action, phase, outcome, message, reason, observation,
     })
   }
 }
@@ -67,18 +79,16 @@ export function newTab() {
 
 export async function initialize(publish: RecordEvent) {
   const emit = recorder('setup', 0, publish)
-  const browser = navigator.userAgent.match(/(?:Edg|Firefox|FxiOS|CriOS|Chrome|Version)\/\d+/g)?.at(-1) ?? 'unknown'
-  const data = { browser, secure: isSecureContext, webauthn: supportsSecurityKey() }
-  if (!data.webauthn) {
-    emit('environment', 'error', new SecurityKeyError('Unavailable').message, data)
+  if (!supportsSecurityKey()) {
+    emit('environment', 'error', new SecurityKeyError('Unavailable').message, 'Unavailable')
     return false
   }
   try {
-    await init()
-    emit('environment', 'ok', 'ブラウザーと WASM の準備完了', { ...data, wasm: true })
+    await load()
+    emit('environment', 'ok', 'ブラウザーと WASM の準備完了')
     return true
   } catch {
-    emit('environment', 'error', reasons.wasm, { ...data, wasm: false })
+    emit('environment', 'error', reasons.wasm, 'wasm')
     return false
   }
 }
@@ -99,7 +109,7 @@ async function post(tab: string, path: 'start' | 'finish', body: object, signal?
     if (!response.ok || !result) {
       const reason = typeof result?.error === 'string' && Object.hasOwn(reasons, result.error)
         ? result.error as keyof typeof reasons : 'communication'
-      throw new Problem(reason, response.status)
+      throw new Problem(reason)
     }
     return result
   } catch (error) {
@@ -114,7 +124,7 @@ async function post(tab: string, path: 'start' | 'finish', body: object, signal?
 
 const transports = new Set(['usb', 'nfc', 'ble', 'hybrid', 'internal', 'smart-card'])
 
-function observe(credential: object, action: Action): Fields {
+function observe(credential: object, action: Action): Observation {
   const reply = credential as RegistrationResponseJSON | AuthenticationResponseJSON
   const { response, authenticatorAttachment: attachment } = reply
   const observed = inspect_header(decodeBase64Url(response.authenticatorData), 'localhost')
@@ -150,26 +160,21 @@ export async function testKey(tab: string, action: Action, attempt: number, sign
     }
     if (signal.aborted) throw new SecurityKeyError('AbortError')
     phase = 'device'
-    emit(phase, 'waiting', create ? 'キーに登録を要求' : 'キーに署名を要求', {
-      hint: 'security-key', userVerification: 'required',
-      ...(create ? { es256Only: start.publicKey.pubKeyCredParams.length === 1 && start.publicKey.pubKeyCredParams[0]?.alg === -7 }
-        : { allowed: start.publicKey.allowCredentials.length }),
-    })
+    emit(phase, 'waiting', create ? 'キーに登録を要求' : 'キーに署名を要求')
     const credential = create ? await createSecurityKey(start.publicKey, signal)
       : await getSecurityKey(start.publicKey, signal)
     if (signal.aborted) throw new SecurityKeyError('AbortError')
     phase = 'wasm'
-    emit(phase, 'ok', 'キーの応答を解析', observe(credential, action))
+    emit(phase, 'ok', 'キーの応答を解析', undefined, observe(credential, action))
     phase = 'finish'
     emit(phase, 'waiting', 'サーバーで応答を検証')
     const result = await post(tab, 'finish', { challenge_id: start.challenge_id, credential })
     if (result.result !== (create ? 'registered' : 'verified')) throw new Problem('communication')
-    emit(phase, 'ok', create ? '公開鍵を登録しました' : '署名を検証しました', { policy: 'ES256 / P-256', UV: true })
+    emit(phase, 'ok', create ? '公開鍵を登録しました' : '署名を検証しました')
     return true
   } catch (error) {
     const issue = explain(error)
-    emit(phase, issue.reason === 'AbortError' ? 'cancelled' : 'error', issue.message,
-      { reason: issue.reason, ...(issue instanceof Problem && issue.status ? { status: issue.status } : {}) })
+    emit(phase, issue.reason === 'AbortError' ? 'cancelled' : 'error', issue.message, issue.reason)
     return false
   }
 }
@@ -181,6 +186,6 @@ export async function clearTab(tab: string, attempt: number, publish: RecordEven
     if (!result.cleared) throw new Problem('communication')
     emit('clear', 'ok', 'サーバーの検証データを削除しました')
   } catch (error) {
-    emit('clear', 'error', '削除を確認できません。サーバーのデータは有効期限後に破棄されます。', { reason: explain(error).reason })
+    emit('clear', 'error', '削除を確認できません。サーバーのデータは有効期限後に破棄されます。', explain(error).reason)
   }
 }

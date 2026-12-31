@@ -11,6 +11,10 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sousarc_model::Workshop;
 use sousarc_store::{Batch, Record, Store};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{
   sync::atomic::{AtomicBool, AtomicUsize, Ordering},
   time::{Duration, SystemTime, UNIX_EPOCH},
@@ -392,8 +396,7 @@ async fn reader_locators_require_the_exact_deployment() {
       resolve_locator(&app, &access, json!({"url": url}))
         .await
         .status(),
-      StatusCode::BAD_REQUEST,
-      "{url}"
+      StatusCode::BAD_REQUEST
     );
   }
   access.public_path.clear();

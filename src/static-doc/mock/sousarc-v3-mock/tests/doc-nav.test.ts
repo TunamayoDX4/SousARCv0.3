@@ -190,13 +190,13 @@ test('a missing manifest or referenced asset is reported before fetching that as
   const fetchMock = mockFiles(t, { '/mock/workshop-info.json': workshop })
   await assert.rejects(loadWorkshop({}), /参照先「workshop-info.json」/)
   assert.equal(fetchMock.mock.callCount(), 0)
-  await assert.rejects(loadWorkshop({ 'workshop-info.json': '/mock/workshop-info.json' }), /参照先「books\/sprite-ideas.json」/)
+  await assert.rejects(loadWorkshop({ 'workshop-info.json': '/mock/workshop-info.json' }), /参照先「books\[0\]」/)
   assert.equal(fetchMock.mock.callCount(), 1)
 })
 
 test('HTTP failures identify the document and status', async (t) => {
   mockFiles(t, { '/mock/workshop-info.json': workshop })
-  await assert.rejects(loadWorkshop(assetUrls), /sprite-ideas.json.*HTTP 404/)
+  await assert.rejects(loadWorkshop(assetUrls), /books\[0\].*HTTP 404/)
 })
 
 test('network failures identify the requested document', async (t) => {
@@ -278,8 +278,8 @@ test('duplicate book identities report both source files and manifest positions'
   })
   await assert.rejects(loadWorkshop({ ...assetUrls, 'books/second.json': '/mock/second.json' }), (error: Error) => {
     assert.match(error.message, /生成キー.*重複/)
-    assert.match(error.message, /books\[0\].*books\/sprite-ideas.json: book_uuid/)
-    assert.match(error.message, /books\[1\].*books\/second.json: book_uuid/)
+    assert.match(error.message, /books\[0\]: book_uuid/)
+    assert.match(error.message, /books\[1\]: book_uuid/)
     return true
   })
 })
@@ -305,7 +305,7 @@ test('duplicate page identities are rejected in deep siblings and across books',
   first.child_pages[1].child_pages[2].page_uuid = book.child_pages[1].child_pages[2].page_uuid
   second.child_pages[0].child_pages[0].page_uuid = first.child_pages[0].child_pages[0].page_uuid
   files['/mock/workshop-info.json'] = { ...workshop, books: [...workshop.books, 'books/second.json'] }
-  await assert.rejects(loadWorkshop({ ...assetUrls, 'books/second.json': '/mock/second.json' }), /books\/second.json.child_pages\[0\].child_pages\[0\]: page_uuid.*books\/sprite-ideas.json/)
+  await assert.rejects(loadWorkshop({ ...assetUrls, 'books/second.json': '/mock/second.json' }), /books\[1\].child_pages\[0\].child_pages\[0\]: page_uuid.*books\[0\]/)
 })
 
 test('duplicate tags are rejected within a book', async (t) => {
@@ -334,7 +334,7 @@ test('generated keys also reject collisions between kinds and ambiguous tag conc
   first['book-tags'] = [{ tag_id: 'a:tag:b', tag_title: 'タグ1' }]
   second.book_uuid = 'root:tag:a'
   second['book-tags'] = [{ tag_id: 'b', tag_title: 'タグ2' }]
-  await assert.rejects(loadWorkshop(urls), /books\/second.json.book-tags\[0\]: tag_id.*books\/sprite-ideas.json.book-tags\[0\]: tag_id/)
+  await assert.rejects(loadWorkshop(urls), /books\[1\].book-tags\[0\]: tag_id.*books\[0\].book-tags\[0\]: tag_id/)
 })
 
 test('book/page UUID overlap, tags in different books, shared body paths and arbitrary UUID strings remain valid', async (t) => {

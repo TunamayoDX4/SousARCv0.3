@@ -311,7 +311,7 @@ impl Library<'_> {
           Some(target)
         };
         (doc, ranges) =
-          tokio::task::spawn_blocking(move || {
+          crate::observe::spawn_blocking(move || {
             ranges.verify(
               old,
               new,
@@ -335,7 +335,7 @@ impl Library<'_> {
     let row = row.clone();
     // Compression and full-text indexing can both take time on a large SSDF.
     let (version, writes) =
-      tokio::task::spawn_blocking(move || -> Result<_> {
+      crate::observe::spawn_blocking(move || -> Result<_> {
         let mut writes = index::replacement(
           ns,
           key,

@@ -1,5 +1,5 @@
 import type { BookDocument, BookTag, PageDocument, WorkshopDocuments, WorkshopInfo } from './types.ts'
-import { fetchJson, readArray, readObject, readString, readText } from './json.ts'
+import { DocumentSourceError, fetchJson, readArray, readObject, readString, readText } from './json.ts'
 import { documentKey, tagKey } from './targets.ts'
 
 function parseWorkshop(value: unknown, location: string): WorkshopInfo {
@@ -59,10 +59,11 @@ export async function loadWorkshop(
   signal?: AbortSignal,
 ): Promise<WorkshopDocuments> {
   const path = 'workshop-info.json'
-  const workshop = parseWorkshop(await fetchJson(assetUrls, path, signal), path)
-  const books = await Promise.all(workshop.books.map(async (bookPath) =>
-    parseBook(await fetchJson(assetUrls, bookPath, signal), bookPath),
-  ))
+  const workshop = parseWorkshop(await fetchJson(assetUrls, path, path, signal), path)
+  const books = await Promise.all(workshop.books.map(async (bookPath, index) => {
+    const location = `books[${index}]`
+    return parseBook(await fetchJson(assetUrls, bookPath, location, signal), location)
+  }))
 
   // Validate the complete hierarchy before any collapsed tree or editor uses it.
   // Compare generated keys too: arbitrary identifiers can collide across kinds.
@@ -70,7 +71,7 @@ export async function loadWorkshop(
   function register(key: string, location: string) {
     const previous = locations.get(key)
     if (previous !== undefined) {
-      throw new Error(`生成キー「${key}」が重複しています。「${location}」と「${previous}」を確認してください。`)
+      throw new DocumentSourceError(`生成キーが重複しています。「${location}」と「${previous}」を確認してください。`)
     }
     locations.set(key, location)
   }
@@ -79,7 +80,7 @@ export async function loadWorkshop(
     page.child_pages.forEach((child, index) => visitPage(child, `${location}.child_pages[${index}]`))
   }
   books.forEach((book, index) => {
-    const location = `${path}: books[${index}] → ${workshop.books[index]}`
+    const location = `books[${index}]`
     register(documentKey('book', book.book_uuid), `${location}: book_uuid`)
     book.child_pages.forEach((page, index) => visitPage(page, `${location}.child_pages[${index}]`))
     book['book-tags'].forEach((tag, index) =>

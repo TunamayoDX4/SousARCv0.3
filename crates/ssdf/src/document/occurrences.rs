@@ -158,14 +158,14 @@ mod tests {
       };
       found.push(format!("{section}/{key}/{kind}"));
     });
-    assert_eq!(
-      found,
-      [
-        "AAAAAAAAAAE/AAAAAAAAAAI/index",
-        "AAAAAAAAAAM/AAAAAAAAAAc/import",
-        "AAAAAAAAAAM/AAAAAAAAAAs/retrieve",
-        "AAAAAAAAAAE/AAAAAAAAAAw/snippet",
-      ]
+    assert!(
+      found
+        == [
+          "AAAAAAAAAAE/AAAAAAAAAAI/index",
+          "AAAAAAAAAAM/AAAAAAAAAAc/import",
+          "AAAAAAAAAAM/AAAAAAAAAAs/retrieve",
+          "AAAAAAAAAAE/AAAAAAAAAAw/snippet",
+        ]
     );
   }
 }

@@ -8,6 +8,10 @@ name = "sousarc-authority-server"
 path = "src/main.rs"
 
 [dependencies]
+sousarc-logging = { workspace = true, features = ["authority-audit", "log-view"] }
+http-body = "1"
+http-body-util = "0.1"
+time = { version = "0.3", features = ["parsing", "formatting"] }
 sousarc-config.workspace = true
 sousarc-images = { path = "../images" }
 sousarc-mcp = { path = "../mcp" }
@@ -36,4 +40,9 @@ uuid.workspace = true
 whoami = { version = "1.6", default-features = false }
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+libc = "0.2"

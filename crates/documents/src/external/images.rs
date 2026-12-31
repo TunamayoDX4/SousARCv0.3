@@ -38,7 +38,23 @@ pub(super) fn routes() -> Router<DocumentState> {
       sousarc_transport::query::json_query(links)
         .layer(DefaultBodyLimit::max(128 * 1024)),
     )
-    .route("/documents/{key}/images/{node}", get(image))
+    .layer(axum::middleware::from_fn_with_state(
+      crate::observe::Read(
+        sousarc_logging::Operation::ImageFetch,
+        sousarc_logging::Stage::Lookup,
+      ),
+      crate::observe::read,
+    ))
+    .route(
+      "/documents/{key}/images/{node}",
+      get(image).layer(axum::middleware::from_fn_with_state(
+        crate::observe::Read(
+          sousarc_logging::Operation::ImageFetch,
+          sousarc_logging::Stage::Read,
+        ),
+        crate::observe::read,
+      )),
+    )
 }
 
 impl From<ImageReadError> for ReadError {
@@ -184,7 +200,7 @@ async fn resolve_nodes(
   };
   let nodes = nodes.to_vec();
   let limit = state.max_bytes;
-  tokio::task::spawn_blocking(move || {
+  crate::observe::spawn_blocking(move || {
     let doc = unpack_body(&bytes, limit)?;
     Ok(image_keys_for_nodes(&doc, &nodes))
   })

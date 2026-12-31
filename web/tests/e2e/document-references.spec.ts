@@ -12,8 +12,8 @@ const endpoint = '/api/v1/reference-sources'
 test('原文だけを保存し、表示時に取得を集約して目次と計算済みの参照を描く', async ({ page, library: _ }) => {
   const { destination, anchor } = await seedReferences(page)
   const queries: string[][] = []
-  const errors: Error[] = []
-  page.on('pageerror', error => errors.push(error))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   page.on('request', request => {
     if (new URL(request.url()).pathname === endpoint) queries.push(request.postDataJSON().keys)
   })
@@ -53,7 +53,7 @@ test('原文だけを保存し、表示時に取得を集約して目次と計�
   await expect(body.locator('[data-reference="index"]').getByRole('button', { name: '出発の日' })).toBeVisible()
   await expect(body.locator('[data-reference="import"]')).toContainText(sourceText)
   expect(queries).toHaveLength(before)
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('再取得は元文書の変更に追従し、同名で作り直した輸出に接続しない', async ({ page, library: _ }) => {

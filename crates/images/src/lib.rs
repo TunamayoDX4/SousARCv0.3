@@ -3,6 +3,7 @@
 
 mod api;
 mod catalog;
+mod observe;
 mod reading;
 mod storage;
 mod validate;
@@ -97,9 +98,7 @@ impl PreparedImages {
       loop {
         tick.tick().await;
         let Some(s) = weak.upgrade() else { break };
-        if let Err(error) = s.recover().await {
-          eprintln!("画像の未完了処理を再試行します。{error}");
-        }
+        let _ = observe::job(s.recover()).await;
       }
     });
     service
@@ -216,7 +215,7 @@ fn now() -> u64 {
     .as_secs()
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 enum Error {
   #[error("invalid_request")]
   Invalid,
@@ -234,6 +233,24 @@ enum Error {
   NotFound,
   #[error("unavailable")]
   Internal(#[from] anyhow::Error),
+}
+
+impl std::fmt::Debug for Error {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::Invalid => "Invalid",
+      Self::Image => "Image",
+      Self::TooLarge => "TooLarge",
+      Self::Quota => "Quota",
+      Self::Duplicate => "Duplicate",
+      Self::Conflict => "Conflict",
+      Self::NotFound => "NotFound",
+      Self::Internal(_) => "Internal",
+    })
+  }
 }
 
 impl From<serde_json::Error> for Error {

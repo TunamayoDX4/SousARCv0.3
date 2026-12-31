@@ -1,6 +1,7 @@
+import { rootDiagnostics } from '../src/browserDiagnostics.ts'
 import { useEffect, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
-import { type Entry, clearTab, initialize, newTab, testKey } from './lab.ts'
+import { type Entry, clearTab, initialize, newTab, report, testKey } from './lab.ts'
 
 const names = {
   lock: <><rect x="5" y="10" width="14" height="11" rx="3" /><path d="M8 10V7a4 4 0 0 1 8 0v3M12 14v3"/></>,
@@ -55,15 +56,14 @@ function Log({ entries }: { entries: Entry[] }) {
     if (list.current) list.current.scrollTop = list.current.scrollHeight
     setNotice('')
   }, [entries])
-  const report = () => JSON.stringify({ format: 'sousarc-fido2-1', entries }, null, 2)
   async function copy() {
     try {
-      await navigator.clipboard.writeText(report())
+      await navigator.clipboard.writeText(report(entries))
       setNotice('ログをコピーしました。')
     } catch { setNotice('コピーできません。JSON を保存してください。') }
   }
   function download() {
-    const url = URL.createObjectURL(new Blob([report()], { type: 'application/json' }))
+    const url = URL.createObjectURL(new Blob([report(entries)], { type: 'application/json' }))
     const link = document.createElement('a')
     link.href = url
     link.download = 'sousarc-fido2-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json'
@@ -87,12 +87,12 @@ function Log({ entries }: { entries: Entry[] }) {
           <span>+{entry.elapsedMs} ms</span>
         </div>
         <p>{entry.message}</p>
-        {Object.keys(entry.data).length > 0 && <div className="fields">
-          {Object.entries(entry.data).map(([name, value]) => <code key={name}>{name}=<strong>{String(value)}</strong></code>)}
+        {entry.observation && <div className="fields">
+          {Object.entries(entry.observation).map(([name, value]) => <code key={name}>{name}=<strong>{String(value)}</strong></code>)}
         </div>}
       </li>)}
     </ol>
-    <p className="log-footer" role="status">{notice || '直近の100件を表示します。PIN、署名、鍵 ID は記録しません。'}</p>
+    <p className="log-footer" role="status">{notice || '直近の100件を表示します。コピー・保存には工程、処理時間、結果、原因だけを含めます。'}</p>
   </section>
 }
 
@@ -201,4 +201,4 @@ function Lab() {
   </>
 }
 
-createRoot(document.getElementById('root')!).render(<Lab />)
+createRoot(document.getElementById('root')!, rootDiagnostics).render(<Lab />)

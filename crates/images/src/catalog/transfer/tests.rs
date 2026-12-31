@@ -1,6 +1,10 @@
 use super::*;
 use crate::ImageConfig;
 use image::{DynamicImage, ImageFormat};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::{io::Cursor, time::Duration};
 
 fn service(dir: &tempfile::TempDir) -> ImageService {
@@ -263,15 +267,20 @@ async fn reserve_only_used_images_and_fence_a_failed_document_commit()
     s.stage_assets(owner, &plan, &used, &mut batch).await?;
   assert_eq!(usage(&s, owner).await, (0, a.bytes.len() as u64));
   let backend = s.backend("local")?;
-  assert!(backend.get(owner, key).await.is_ok());
-  assert!(backend.get(owner, plan.keys[&b.key]).await.is_err());
+  assert!(backend.get(owner, key, None, false).await.is_ok());
+  assert!(
+    backend
+      .get(owner, plan.keys[&b.key], None, false)
+      .await
+      .is_err()
+  );
   let stale = batch.clone();
   batch.checks.push(("document".into(), Some(vec![9])));
   batch.writes.push(("document".into(), Some(vec![1])));
   assert!(!s.db.commit(batch).await?);
   s.abort_assets(staged).await?;
   assert_eq!(usage(&s, owner).await, (0, 0));
-  assert!(backend.get(owner, key).await.is_err());
+  assert!(backend.get(owner, key, None, false).await.is_err());
   assert!(s.db.get("document").await?.is_none());
   assert!(s.db.get(&id(owner, &name)).await?.is_none());
   let mut retry = Batch::default();
@@ -312,12 +321,16 @@ async fn failed_second_put_releases_all_reservations_and_preserves_other_bytes()
       .is_err()
   );
   assert!(batch.writes.is_empty() && batch.checks.is_empty());
-  assert!(backend.get(owner, keys[0]).await.is_err());
+  assert!(
+    backend.get(owner, keys[0], None, false).await.is_err()
+  );
   assert_eq!(
     backend.get_bytes(owner, keys[1], prior.len()).await?,
     prior
   );
-  assert!(backend.get(owner, keys[2]).await.is_err());
+  assert!(
+    backend.get(owner, keys[2], None, false).await.is_err()
+  );
   assert_eq!(usage(&s, owner).await, (0, 0));
   assert!(s.db.scan("images/jobs/").await?.is_empty());
   assert!(
@@ -343,7 +356,10 @@ async fn recovery_fences_an_abandoned_import() -> Result<()> {
   s.recover().await?;
   let mut job = staged.0.into_iter().next().unwrap();
   assert!(
-    s.backend("local")?.get(owner, job.key).await.is_ok()
+    s.backend("local")?
+      .get(owner, job.key, None, false)
+      .await
+      .is_ok()
   );
   if let Phase::Importing { deadline, .. } = &mut job.phase {
     *deadline = 0;
@@ -362,7 +378,10 @@ async fn recovery_fences_an_abandoned_import() -> Result<()> {
   s.recover().await?;
   assert!(!s.db.commit(batch).await?);
   assert!(
-    s.backend("local")?.get(owner, job.key).await.is_err()
+    s.backend("local")?
+      .get(owner, job.key, None, false)
+      .await
+      .is_err()
   );
   assert_eq!(usage(&s, owner).await, (0, 0));
   assert!(s.db.scan("images/jobs/").await?.is_empty());
@@ -401,7 +420,10 @@ async fn stale_cleanup_cannot_delete_a_retried_original()
   assert!(s.db.commit(retry).await?);
   drop(staged);
   assert!(
-    s.backend("local")?.get(owner, stale.key).await.is_ok()
+    s.backend("local")?
+      .get(owner, stale.key, None, false)
+      .await
+      .is_ok()
   );
   assert_eq!(usage(&s, owner).await, (size, 0));
   Ok(())
@@ -445,8 +467,8 @@ async fn conflicting_reuse_rolls_back_only_the_new_original()
   assert!(!s.db.commit(batch).await?);
   s.abort_assets(staged).await?;
   let backend = s.backend("local")?;
-  assert!(backend.get(owner, a.key).await.is_ok());
-  assert!(backend.get(owner, new).await.is_err());
+  assert!(backend.get(owner, a.key, None, false).await.is_ok());
+  assert!(backend.get(owner, new, None, false).await.is_err());
   assert_eq!(usage(&s, owner).await, (a.bytes.len() as u64, 0));
   Ok(())
 }

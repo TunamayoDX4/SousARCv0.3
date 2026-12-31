@@ -8,6 +8,10 @@ use sousarc_model::{
   },
 };
 use sousarc_ssdf::{from_mock, pack};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::collections::HashSet;
 
 fn row(

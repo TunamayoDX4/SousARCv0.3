@@ -1,6 +1,7 @@
 use super::SMALL;
 use super::authority::{Call, Failure, Result, decode};
 use axum::http::Method;
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::external::{
   DocumentSnapshot, DocumentVersion,
 };
@@ -158,6 +159,10 @@ impl Call {
       cache.get(&cache_key)
       && revision == version.revision
     {
+      crate::operations::cache(
+        Operation::SearchSnapshot,
+        Stage::Reused,
+      );
       return Ok((
         version,
         (cost <= remaining).then_some(source),
@@ -222,6 +227,10 @@ impl Call {
       cache.get(&cache_key)
       && snapshot.version.revision == version.revision
     {
+      crate::operations::cache(
+        Operation::SearchSnapshot,
+        Stage::Reused,
+      );
       return Ok(snapshot);
     }
     let (_, bytes) = self
@@ -233,9 +242,15 @@ impl Call {
       )
       .await?;
     let wire_size = bytes.len();
+    let ctx = sousarc_logging::LogContext::current()
+      .and_then(|ctx| ctx.child().ok());
     let snapshot: Arc<Snapshot> =
       tokio::task::spawn_blocking(move || {
-        decode(&bytes).map(Arc::new)
+        let parse = || decode(&bytes).map(Arc::new);
+        match ctx {
+          Some(ctx) => ctx.sync_scope(parse),
+          None => parse(),
+        }
       })
       .await
       .map_err(|_| Failure::upstream())??;

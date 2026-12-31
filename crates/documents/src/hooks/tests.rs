@@ -10,11 +10,11 @@ use std::{
 };
 
 mod backends;
-mod contract;
+pub(super) mod contract;
 mod process;
 
 #[derive(Default)]
-struct Memory(Mutex<BTreeMap<String, Vec<u8>>>);
+pub(super) struct Memory(Mutex<BTreeMap<String, Vec<u8>>>);
 
 #[async_trait]
 impl Store for Memory {

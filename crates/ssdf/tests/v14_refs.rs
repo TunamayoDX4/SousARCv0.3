@@ -5,6 +5,7 @@ use sousarc_ssdf::{
   external::AnnotatedOptions,
   resolution::{Issue, Purpose, Resolved, Resolver, Source},
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use uuid::Uuid;
 
 fn id(n: u8) -> Uuid {
@@ -95,13 +96,10 @@ fn source_edits_and_failures_reach_only_dependent_outputs() {
       ("result0000A", age + 49, false),
       ("region0001A", age + 50, false),
     ] {
-      assert!(
-        hits.iter().any(|n| n.key == key
-          && n.anchor == "reader0000A"
-          && n.is_reference == imported
-          && n.text == number.to_string()),
-        "{key}"
-      );
+      assert!(hits.iter().any(|n| n.key == key
+        && n.anchor == "reader0000A"
+        && n.is_reference == imported
+        && n.text == number.to_string()));
     }
   }
 
@@ -131,9 +129,7 @@ fn source_edits_and_failures_reach_only_dependent_outputs() {
         view
           .diagnostics
           .iter()
-          .any(|d| d.node_handle == key && d.issue == issue),
-        "{key} {:?}",
-        view.diagnostics
+          .any(|d| d.node_handle == key && d.issue == issue)
       );
     }
     assert!(view.searchable_nodes().iter().all(|n| !matches!(

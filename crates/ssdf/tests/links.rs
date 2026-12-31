@@ -6,6 +6,7 @@ use sousarc_ssdf::{
   Document, WriteDocument, decode_named, encode, pack,
   parse_reader_url, unpack, visit_body_link_hrefs,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const SOURCE: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
 const COPY: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df9130";
@@ -148,14 +149,10 @@ fn rejects_invalid_metadata_and_reference_shapes() {
     source["metadata"] = metadata;
     assert!(
       serde_json::from_value::<WriteDocument>(source.clone())
-        .is_err(),
-      "{source}"
+        .is_err()
     );
     let bytes = rmp_serde::to_vec_named(&source).unwrap();
-    assert!(
-      decode_named::<WriteDocument>(&bytes).is_err(),
-      "{source}"
-    );
+    assert!(decode_named::<WriteDocument>(&bytes).is_err());
   }
 
   let mut document: Document =
@@ -188,12 +185,11 @@ fn rejects_invalid_metadata_and_reference_shapes() {
     "https:///example.test/?read=a%2Fb".into(),
     "https://example.test/?read=a%2Fb#fragment".into(),
   ] {
-    assert_eq!(parse_reader_url(&href), None, "{href}");
+    assert_eq!(parse_reader_url(&href), None);
     source["metadata"] = json!({"links": [{"href": href}]});
     assert!(
       serde_json::from_value::<WriteDocument>(source.clone())
-        .is_err(),
-      "{source}"
+        .is_err()
     );
     assert!(
       document

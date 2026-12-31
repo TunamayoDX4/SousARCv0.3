@@ -63,7 +63,18 @@ impl Sessions {
     tokio::spawn(async move {
       tokio::time::sleep(TTL).await;
       if let Some(pool) = pool.upgrade() {
-        pool.remove(owner, id);
+        observe::independent(async move {
+          if pool.remove(owner, id) {
+            observe::resource(
+              Operation::DocumentTransfer,
+              Stage::Expired,
+              Level::Debug,
+              Outcome::Success,
+              None,
+            );
+          }
+        })
+        .await;
       }
     });
     Ok(id)
@@ -139,10 +150,12 @@ impl Sessions {
       _ => unreachable!(),
     }
   }
-  pub fn remove(&self, owner: Uuid, id: Uuid) {
+  pub fn remove(&self, owner: Uuid, id: Uuid) -> bool {
     let mut slots = self.0.lock().unwrap();
     if slots.get(&id).is_some_and(|s| s.owner == owner) {
       slots.remove(&id);
+      return true;
     }
+    false
   }
 }

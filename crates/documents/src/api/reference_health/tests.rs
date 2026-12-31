@@ -15,6 +15,10 @@ use sousarc_model::{
   external::{ExternalAccess, GrantTarget, TargetKind},
 };
 use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
@@ -438,12 +442,9 @@ async fn distinguishes_split_blocks_empty_snippet_inline_failure_and_cycle()
     (5, "cycle", "broken"),
   ] {
     let key = format!("Q{n:09}A");
-    assert!(
-      items.iter().any(|i| i["key"] == key
-        && i["issue"] == issue
-        && i["category"] == category),
-      "{result}"
-    );
+    assert!(items.iter().any(|i| i["key"] == key
+      && i["issue"] == issue
+      && i["category"] == category));
   }
   assert_eq!(result["unchecked"], 0);
 }
@@ -625,7 +626,7 @@ async fn large_root_uses_the_book_budget_and_keeps_the_dependency_limit()
         .unwrap(),
     )
     .unwrap();
-    assert_eq!(result["total"], 1, "{result}");
+    assert_eq!(result["total"], 1);
     assert_eq!(result["unchecked"], 1);
     let item = &result["items"][0];
     assert_eq!(item["document"], key.to_string());
@@ -711,7 +712,7 @@ async fn tracks_body_outputs_and_function_cells_individually_across_repairs()
   *data.pointer_mut(heading).unwrap() = json!("年齢（歳）");
   f.save(book, "統計", data.clone(), 1).await;
   let failed = f.fetch(query.clone()).await;
-  assert_eq!(failed["total"], 3, "{failed}");
+  assert_eq!(failed["total"], 3);
   assert_eq!(failed["unchecked"], 0);
   for key in ["output0000A", "totalCell0A", "output0001A"] {
     let item = failed["items"]
@@ -844,7 +845,7 @@ async fn inspects_each_authored_link_in_order_and_rechecks_its_revision()
   f.save(book, "book", draft.clone(), 1).await;
   let query = json!({"book":book});
   let page = f.fetch(query.clone()).await;
-  assert_eq!(page["total"], 3, "{page}");
+  assert_eq!(page["total"], 3);
   assert_eq!(page["unchecked"], 0);
   assert_eq!(
     *f.store.bodies.lock().unwrap(),
@@ -911,7 +912,7 @@ async fn links_hide_unreadable_destinations_and_separate_invalid_addresses()
   *f.store.pending.lock().unwrap() = Some(hide);
   let query = json!({"book":book});
   let page = f.fetch(query.clone()).await;
-  assert_eq!(page["total"], 6, "{page}");
+  assert_eq!(page["total"], 6);
   assert_eq!(page["unchecked"], 1);
   assert_eq!(page["documents"], 1);
   for value in [
@@ -1052,7 +1053,7 @@ async fn malformed_link_does_not_consume_the_remaining_book_budget()
   )
   .unwrap();
   assert_eq!(result["items"][0]["issue"], "invalid_link");
-  assert_eq!(result["unchecked"], 1, "{result}");
+  assert_eq!(result["unchecked"], 1);
   assert_eq!(result["total"], 2);
   assert_eq!(result["items"][1]["issue"], "missing_target");
   assert_eq!(result["items"][1]["document"], page.to_string());
@@ -1095,7 +1096,7 @@ async fn links_and_references_count_each_target_once_per_root()
   ]);
   let book = f.add("book", Some(&payload)).await;
   let page = f.fetch(json!({"book":book})).await;
-  assert_eq!(page["total"], 0, "{page}");
+  assert_eq!(page["total"], 0);
   assert_eq!(page["unchecked"], 0);
   assert_eq!(
     *f.store.bodies.lock().unwrap(),

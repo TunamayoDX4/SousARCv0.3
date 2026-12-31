@@ -1,6 +1,7 @@
 //! Requests enter through the full Content router. A loopback
 //! authority sees only the private paths and forwarded headers.
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use tower::ServiceExt;
 
 const PATH: &str = "/apps/arc";
@@ -80,7 +81,7 @@ async fn only_the_exact_entry_redirects_get_and_head() {
     "/apps/arc/internal/external/rest/principal",
   ] {
     let r = request(&app, Method::GET, path).await;
-    assert_eq!(r.status(), StatusCode::NOT_FOUND, "{path}");
+    assert_eq!(r.status(), StatusCode::NOT_FOUND);
     assert!(!r.headers().contains_key(header::LOCATION));
   }
   for path in [
@@ -89,7 +90,7 @@ async fn only_the_exact_entry_redirects_get_and_head() {
     "/apps/arc/oauth/..\\internal/external/rest/principal",
   ] {
     let r = request(&app, Method::GET, path).await;
-    assert_eq!(r.status(), StatusCode::BAD_REQUEST, "{path}");
+    assert_eq!(r.status(), StatusCode::BAD_REQUEST);
   }
 }
 
@@ -165,8 +166,7 @@ async fn discovery_uses_exact_public_and_internal_paths() {
   ] {
     assert_eq!(
       request(&app, Method::GET, &url).await.status(),
-      StatusCode::NOT_FOUND,
-      "{url}"
+      StatusCode::NOT_FOUND
     );
   }
 }
@@ -235,11 +235,7 @@ async fn unknown_external_routes_do_not_enter_the_browser_proxy()
       ] {
         let response =
           request(&app, method.clone(), &path).await;
-        assert_eq!(
-          response.status(),
-          StatusCode::NOT_FOUND,
-          "{method} {path}"
-        );
+        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let body =
           to_bytes(response.into_body(), 256).await.unwrap();
         assert_eq!(
@@ -350,7 +346,7 @@ async fn mounted_proxy_preserves_methods_query_and_headers() {
       .body(Body::from("payload"))
       .unwrap();
     let r = app.clone().oneshot(req).await.unwrap();
-    assert_eq!(r.status().as_u16(), status, "{path}");
+    assert_eq!(r.status().as_u16(), status);
     let oauth = path.starts_with("/oauth/");
     assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
     assert_eq!(

@@ -1,6 +1,7 @@
 use super::*;
 use crate::catalog::{WorkingEntry, WorkingVersion};
 use serde_json::Value;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 #[derive(Default)]
 struct ReadLog {

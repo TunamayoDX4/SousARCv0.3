@@ -30,7 +30,7 @@ pub(super) fn validate(files: &[Revision]) -> Result<()> {
     super::validate_public_url(a, c)?;
     ensure!(
       a.limits == c.limits,
-      "文書サイズ、関係探索、画像サイズの上限を両サーバーで一致させてください。"
+      crate::diagnostic::Cause::LimitsMismatch
     );
   }
   Ok(())
@@ -80,9 +80,8 @@ fn prepare(
       })
       .collect::<Result<Vec<_>>>()?
   };
-  validate(&files).context(
-    "設定を適用できません。config edit または --interactive で設定を確認してください。"
-  )?;
+  validate(&files)
+    .context(crate::diagnostic::Cause::InteractiveRequired)?;
   if interactive && approved.is_none() {
     *approved = Some(files.clone());
   }
@@ -169,17 +168,13 @@ pub(crate) fn manage(
   } else {
     files::save(&files)?;
   }
-  super::report_single_service(&files);
+  super::report_single_service(&files)?;
   for file in &files {
-    let status = if file.changed() {
-      "保存しました"
-    } else {
-      "変更なし"
-    };
-    println!(
-      "設定  {status}  {}",
-      crate::display::path(&file.source.path)
-    );
+    crate::diagnostic::Progress::Config(
+      file.source.role,
+      file.changed(),
+    )
+    .send()?;
   }
   Ok(Flow::Done)
 }
@@ -191,6 +186,7 @@ mod tests {
     distribution::Target,
     settings::{Form, Tab},
   };
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::fs;
 
   #[test]
@@ -238,8 +234,7 @@ mod tests {
       let output = format!("{error:#}");
       assert!(
         output.contains(expected)
-          && !output.contains("PRIVATE"),
-        "{output}"
+          && !output.contains("PRIVATE")
       );
       let mut draft = Draft::new(files::existing(root, None)?)?;
       draft.set(
@@ -345,7 +340,8 @@ mod tests {
     let review = form.review()?;
     assert_eq!(review.deletions.len(), 1);
     assert!(
-      review.deletions[0].contains("auth.api_verifier.extra")
+      review.deletions[0]
+        .contains("auth.api_verifier / 非表示")
     );
     assert!(!review.files[0].text.contains("sensitive"));
     assert!(

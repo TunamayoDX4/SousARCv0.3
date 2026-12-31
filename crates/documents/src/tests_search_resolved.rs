@@ -2,6 +2,7 @@ use super::*;
 use sousarc_model::external::{
   ExternalAccess, GrantTarget, TargetKind,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn session(f: &SearchFixture) -> ExternalAccess {
   ExternalAccess {
@@ -251,7 +252,7 @@ async fn direct_and_nested_indexes_skip_oversized_sources() {
     .await,
   )
   .await;
-  assert_eq!(gate.reads.load(Ordering::SeqCst), 0, "{result}");
+  assert_eq!(gate.reads.load(Ordering::SeqCst), 0);
   assert_eq!(result["incomplete"], false);
   let hits = result["hits"].as_array().unwrap();
   assert_eq!(hits.len(), 2);
@@ -301,8 +302,7 @@ async fn resolved_search_uses_formula_values_and_omits_diagnostics()
     .await;
     assert_eq!(
       result["hits"].as_array().unwrap().len(),
-      usize::from(expected),
-      "{term} {resolution}"
+      usize::from(expected)
     );
     if expected {
       assert_eq!(
@@ -326,7 +326,7 @@ async fn resolved_search_uses_formula_values_and_omits_diagnostics()
     assert_eq!(result["hits"][0]["entry"]["key"], f.page.key);
     assert!(result["hits"][0].get("reference_key").is_none());
     let nodes = result["node_hits"].as_array().unwrap();
-    assert_eq!(nodes.len(), 3, "{term} {result}");
+    assert_eq!(nodes.len(), 3);
     for (hit, (key, kind, snippet)) in nodes.iter().zip([
       ("placeIcon0A", "inline_image", term),
       ("copied0000A", "function_cell", term),
@@ -335,7 +335,7 @@ async fn resolved_search_uses_formula_values_and_omits_diagnostics()
       assert_eq!(hit["document_key"], f.page.key);
       assert_eq!(hit["snippet"], snippet);
       let handle = hit["node_handle"].as_str().unwrap();
-      assert_eq!(handle, key, "{term}");
+      assert_eq!(handle, key);
       let source = sousarc_ssdf::external::node(&doc, handle)
         .unwrap()
         .unwrap();

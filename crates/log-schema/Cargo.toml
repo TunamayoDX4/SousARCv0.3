@@ -1,0 +1,13 @@
+[package]
+name = "sousarc-log-schema"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true

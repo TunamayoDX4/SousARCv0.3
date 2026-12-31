@@ -4,7 +4,6 @@ use anyhow::{Context, Result, ensure};
 use std::{
   env,
   path::{Path, PathBuf},
-  process::Command,
 };
 use tempfile::TempDir;
 
@@ -75,11 +74,13 @@ pub(crate) fn web(
   let relative_dist = Path::new(out).join("dist");
   let npm = if cfg!(windows) { "npm.cmd" } else { "npm" };
   run(
-    Command::new(npm).current_dir(&web).arg("ci"),
+    sousarc_installer::child::command(npm)
+      .current_dir(&web)
+      .arg("ci"),
     "Install Web dependencies",
   )?;
   run(
-    Command::new(npm)
+    sousarc_installer::child::command(npm)
       .current_dir(&web)
       .env("CARGO_TARGET_DIR", target_dir(root)?)
       .env(
@@ -139,7 +140,7 @@ pub(crate) fn test_wasm(root: &Path) -> Result<()> {
     "Build SSDF for WASM tests",
   )?;
   run(
-    Command::new("wasm-bindgen")
+    sousarc_installer::child::command("wasm-bindgen")
       .args(["--target", "nodejs", "--out-dir"])
       .arg(scratch.join("bindings"))
       .arg(target.join(
@@ -151,7 +152,7 @@ pub(crate) fn test_wasm(root: &Path) -> Result<()> {
     ["crates/ssdf/tests/wasm.cjs", "web/tests/editor-wire.ts"]
   {
     run(
-      Command::new("node")
+      sousarc_installer::child::command("node")
         .current_dir(root)
         .arg(script)
         .arg(scratch),

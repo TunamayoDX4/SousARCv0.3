@@ -25,6 +25,10 @@ use rmcp::{
   },
 };
 use serde::de::DeserializeOwned;
+use sousarc_logging::{
+  Code, Event, Level, LogContext, Operation as Logged, Outcome,
+  Stage,
+};
 use std::{borrow::Cow, sync::Arc};
 use tokio::sync::{mpsc, oneshot};
 
@@ -138,12 +142,108 @@ impl ServerHandler for Handler {
   }
 }
 
+async fn access(stage: Stage, status: StatusCode) {
+  let Some(ctx) = LogContext::current() else {
+    return;
+  };
+  // Authority records credential verification and Book visibility
+  // separately. Only Content needs the upstream verification result.
+  if stage == Stage::Verify
+    && ctx.service() == sousarc_logging::Service::Authority
+  {
+    return;
+  }
+  let (level, outcome, code) = match status {
+    StatusCode::BAD_GATEWAY
+    | StatusCode::GATEWAY_TIMEOUT
+    | StatusCode::SERVICE_UNAVAILABLE => (
+      Level::Error,
+      Outcome::Unknown,
+      Some(Code::UpstreamTransport),
+    ),
+    status if status.is_server_error() => (
+      Level::Error,
+      Outcome::Failure,
+      Some(Code::AuthUnavailable),
+    ),
+    status if status.is_success() => {
+      (Level::Info, Outcome::Success, None)
+    }
+    _ => {
+      (Level::Info, Outcome::Denied, Some(Code::AuthRejected))
+    }
+  };
+  let mut event = ctx
+    .event(Event::SecurityOperation, level)
+    .operation(Logged::AccessCheck)
+    .stage(stage)
+    .outcome(outcome);
+  if let Some(code) = code {
+    event = event.code(code);
+  }
+  let _ = event.observe().await;
+}
+
+fn rpc(
+  op: Logged,
+  stage: Stage,
+  outcome: Outcome,
+  code: Option<Code>,
+) {
+  let Some(ctx) = LogContext::current() else {
+    return;
+  };
+  let level = match outcome {
+    Outcome::Success => Level::Debug,
+    Outcome::Denied => Level::Info,
+    Outcome::Failure => Level::Warn,
+    Outcome::Unknown => Level::Error,
+  };
+  let mut event = ctx
+    .event(Event::ResourceOperation, level)
+    .operation(op)
+    .stage(stage)
+    .outcome(outcome);
+  if let Some(code) = code {
+    event = event.code(code);
+  }
+  let _ = event.emit();
+}
+
+async fn rejected(
+  op: Logged,
+  stage: Stage,
+  status: StatusCode,
+) {
+  match status {
+    StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => {
+      access(stage, status).await
+    }
+    StatusCode::BAD_GATEWAY
+    | StatusCode::GATEWAY_TIMEOUT
+    | StatusCode::SERVICE_UNAVAILABLE => rpc(
+      op,
+      stage,
+      Outcome::Unknown,
+      Some(Code::UpstreamTransport),
+    ),
+    StatusCode::PAYLOAD_TOO_LARGE => {
+      rpc(op, stage, Outcome::Denied, Some(Code::LimitExceeded))
+    }
+    status if status.is_server_error() => {
+      rpc(op, stage, Outcome::Failure, Some(Code::RpcFailed))
+    }
+    _ => rpc(op, stage, Outcome::Denied, Some(Code::RpcFailed)),
+  }
+}
+
 pub async fn respond<S: Service>(
   service: &S,
   req: Request,
 ) -> Response {
   let (mut parts, body) = req.into_parts();
   if !service.accepts_origin(&parts.headers) {
+    access(Stage::Headers, StatusCode::FORBIDDEN).await;
     return StatusCode::FORBIDDEN.into_response();
   }
   // Credentials can expire or be revoked while the upload is in flight.
@@ -151,27 +251,50 @@ pub async fn respond<S: Service>(
   let grant = match service.authenticate(&parts.headers).await {
     Ok(grant) => grant,
     Err(response) => {
+      access(Stage::Verify, response.status()).await;
       if let Some(MissingResourceTarget(tool)) =
         response.extensions().get::<MissingResourceTarget>()
         && let Ok(bytes) = &bytes
         && let Some(missing) =
           envelope::missing_resource(bytes, tool)
       {
+        rpc(
+          Logged::McpResource,
+          Stage::Lookup,
+          Outcome::Denied,
+          Some(Code::AssetNotFound),
+        );
         return missing;
       }
       return response;
     }
   };
+  access(Stage::Verify, StatusCode::OK).await;
   let Ok(bytes) = bytes else {
+    rpc(
+      Logged::McpCall,
+      Stage::Receive,
+      Outcome::Denied,
+      Some(Code::LimitExceeded),
+    );
     return StatusCode::PAYLOAD_TOO_LARGE.into_response();
   };
   let config =
     match http_config(&parts, service.public_origin(&grant)) {
       Ok(config) => config,
-      Err(status) => return status.into_response(),
+      Err(status) => {
+        access(Stage::Headers, status).await;
+        return status.into_response();
+      }
     };
   if let Err(error) = envelope::validate_version(&parts.headers)
   {
+    rpc(
+      Logged::McpCall,
+      Stage::Verify,
+      Outcome::Denied,
+      Some(Code::RpcFailed),
+    );
     return error.into_response();
   }
   if !parts
@@ -186,6 +309,12 @@ pub async fn respond<S: Service>(
         .eq_ignore_ascii_case("application/json")
     })
   {
+    rpc(
+      Logged::McpCall,
+      Stage::Headers,
+      Outcome::Denied,
+      Some(Code::Http4xx),
+    );
     return StatusCode::UNSUPPORTED_MEDIA_TYPE.into_response();
   }
   // Older JSON-only clients omit Accept or send the generic HTTP wildcard.
@@ -205,7 +334,15 @@ pub async fn respond<S: Service>(
   let resources = service.resources_for(&grant);
   let (bytes, id) = match envelope::validate(bytes, resources) {
     Ok(valid) => valid,
-    Err(error) => return error.into_response(),
+    Err(error) => {
+      rpc(
+        Logged::McpCall,
+        Stage::Decode,
+        Outcome::Denied,
+        Some(Code::RpcFailed),
+      );
+      return error.into_response();
+    }
   };
   let (dispatch, mut requests) = mpsc::channel(1);
   let handler = Handler {
@@ -221,6 +358,7 @@ pub async fn respond<S: Service>(
   let http =
     sdk.handle(Request::from_parts(parts, Body::from(bytes)));
   tokio::pin!(http);
+  let mut operation = Logged::McpCall;
   let mut completion = None;
   let mut overflow = envelope::Overflow::Rpc(
     "Tool response exceeded the size limit",
@@ -229,17 +367,25 @@ pub async fn respond<S: Service>(
     response = &mut http => response,
     Some((op, reply)) = requests.recv() => {
       let result = match op {
-        Operation::List => Ok(service.tools_for(&grant)),
+        Operation::List => {
+          operation = Logged::McpList;
+          Ok(service.tools_for(&grant))
+        }
         Operation::Call(params) => {
           service.prepare_call(grant, params).await.map(|call| {
             completion = call.completion;
             if let Some(message) = call.overflow {
-              overflow = envelope::Overflow::Tool(message);
+              overflow = if call.limit_exceeded {
+                envelope::Overflow::Exceeded(message)
+              } else {
+                envelope::Overflow::Tool(message)
+              };
             }
             call.result
           })
         }
         Operation::Read(uri) => {
+          operation = Logged::McpResource;
           overflow = envelope::Overflow::Rpc(IMAGE_SIZE_ERROR);
           service.read_resource(grant, uri).await
         }
@@ -247,7 +393,10 @@ pub async fn respond<S: Service>(
       let result = match result {
         Ok(value) => Ok(value),
         Err(DispatchError::Rpc(error)) => Err(error),
-        Err(DispatchError::Http(response)) => return *response,
+        Err(DispatchError::Http(response)) => {
+          rejected(operation, Stage::Dispatch, response.status()).await;
+          return *response;
+        }
       };
       let _ = reply.send(result);
       http.await
@@ -255,6 +404,7 @@ pub async fn respond<S: Service>(
   };
   envelope::bounded_response(
     response.map(Body::new),
+    operation,
     id,
     completion,
     overflow,

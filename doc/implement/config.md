@@ -166,10 +166,19 @@ secret_key_env = "SOUSARC_IMAGES_SECRET_KEY"
 
 [既定値と保存先の選択](../../crates/images/src/lib.rs#L24) ・ [パスと S3 の設定](../../crates/images/src/storage.rs#L50) ・ [設定ファイルの生成](../../crates/installer/src/config.rs#L575)
 
+## ログの設定
+
+サーバーごとに `[logging]` を編集します。旧設定では省略できます。運用ログの出力段階を変更しても、ユーザーの重要操作と認証操作は引き続き記録されます。鍵の交代周期と削除後の照会期間は Authority の `[logging.authority]` で管理します。秘密鍵の値を TOML に書き込まないでください。[設定例、既定値、保存容量と保持期間](logging.md#設定)
+
+ログの切替間隔と保持数は両サーバーの `[logging.rolling]` で個別に指定できます。設定を反映すると、保持数を超える既存の運用ログも自動削除されます。[切替条件と監査原本の保護](logging.md#rolling) を確認してください。
+
 ## 設定項目
 
 | 節 | フィールド（開発例） |
 | --- | --- |
+| logging | `level = "INFO"`、`db_level = "INFO"`、`connection_level = "INFO"`、`slow_db_ms = 500`。`audit_days` は Authority が210、Content が30 |
+| logging.rolling | `interval_seconds = 86400`、`max_files = 0`。既定では UTC の日付変更時に切り替え、ファイル数による削除は無効 |
+| logging.authority | `key_rotation_days = 30`、`deleted_lookup_days = 180`、`pre_delete_history_days = 30`。Authority のみ |
 | authority | listen = "127.0.0.1:9443", cert = "tls/authority.pem", key = "tls/authority.key", client_ca = "tls/client-ca.pem", max_document_bytes = 134217728, max_relation_hops = 8 |
 | content | listen = "127.0.0.1:8443", cert = "tls/web.pem", key = "tls/web.key", authority_url = "https://localhost:9443", authority_ca = "tls/authority-ca.pem", client_cert = "tls/client.pem", client_key = "tls/client.key" |
 | content の公開先 | public_url = "https://localhost:8443/sousarcv3"（任意。省略時は直下） |

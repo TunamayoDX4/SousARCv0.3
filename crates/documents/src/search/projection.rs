@@ -197,7 +197,7 @@ pub(super) async fn collect<'a>(
     };
     let assignments = tags.remove(&key);
     let projected =
-      tokio::task::spawn_blocking(move || -> Result<_> {
+      crate::observe::spawn_blocking(move || -> Result<_> {
         let Some((mut document, keys)) = project(
           row,
           body,

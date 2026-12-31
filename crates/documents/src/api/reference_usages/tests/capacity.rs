@@ -2,6 +2,7 @@ use super::*;
 use base64::{
   Engine, engine::general_purpose::URL_SAFE_NO_PAD,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const MAX_BYTES: usize = 4 * 1024 * 1024;
 
@@ -28,11 +29,7 @@ async fn bounded(f: &Fixture, request: Value) -> Value {
   let bytes = to_bytes(response.into_body(), 16 * MAX_BYTES)
     .await
     .unwrap();
-  assert!(
-    bytes.len() <= MAX_BYTES,
-    "{} bytes for {request}",
-    bytes.len()
-  );
+  assert!(bytes.len() <= MAX_BYTES);
   serde_json::from_slice(&bytes).unwrap()
 }
 

@@ -2,7 +2,10 @@
 mod algorithm;
 pub(crate) mod files;
 mod keys;
+mod logs;
 mod manifest;
+
+pub use logs::{sign_logs, verify_logs};
 
 use crate::{Layout, Role};
 use anyhow::{Result, ensure};

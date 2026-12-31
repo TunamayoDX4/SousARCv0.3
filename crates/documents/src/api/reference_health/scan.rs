@@ -4,6 +4,7 @@ use super::{
   Catalog, Category, DocumentState, Formula, HealthIssue, Item,
   Location, Page,
 };
+use crate::observe::spawn_blocking;
 use anyhow::{Context, Result};
 use links::Links;
 use sha2::{Digest, Sha256};
@@ -18,7 +19,6 @@ use std::{
   collections::{HashMap, HashSet},
   sync::Arc,
 };
-use tokio::task::spawn_blocking;
 use uuid::Uuid;
 
 // Count shared inputs again for each root that evaluates them. In addition,

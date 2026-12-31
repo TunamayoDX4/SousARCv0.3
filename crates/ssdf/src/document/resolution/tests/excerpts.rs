@@ -1,6 +1,7 @@
 //! A formula selection must respect the bounds of the outer excerpt,
 //! including when a second use of the same value needs the full source.
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn selection(spec: Value) -> Value {
   json!({"type":"block_function","key":key(6),"outputs":[{
@@ -61,10 +62,7 @@ fn nested_snippets_and_indexes_never_enter_a_selected_excerpt()
         provide(&mut session, 2, b.clone());
         assert_eq!(session.needed(), [id(3)]);
         provide(&mut session, 3, document(c.clone()));
-        assert!(
-          session.needed().is_empty(),
-          "{kind} {purpose:?}"
-        );
+        assert!(session.needed().is_empty());
         let view = session.finish().unwrap();
         assert!(view.diagnostics.is_empty());
         assert!(
@@ -227,11 +225,11 @@ fn no_request_when_earlier_cells_or_prose_spend_the_character_budget()
     for formula in [false, true] {
       let mut session =
         through_selection(6, 2, formula, block.clone());
-      assert!(session.needed().is_empty(), "formula={formula}");
+      assert!(session.needed().is_empty());
       let view = session.finish().unwrap();
       assert!(view.diagnostics.is_empty());
       let md = view.markdown(&Value::Null).unwrap();
-      assert!(md.contains("4…") || md.contains("A…"), "{md}");
+      assert!(md.contains("4…") || md.contains("A…"));
       let mut more =
         through_selection(6, 3, formula, block.clone());
       assert_eq!(more.needed(), [id(4)]);
@@ -312,7 +310,7 @@ fn a_new_section_can_reuse_the_same_selection_with_more_characters()
   let view = session.finish().unwrap();
   assert!(view.diagnostics.is_empty());
   let md = view.markdown(&Value::Null).unwrap();
-  assert_eq!(md.matches(">42<").count(), 1, "{md}");
+  assert_eq!(md.matches(">42<").count(), 1);
 }
 
 #[test]
@@ -353,7 +351,7 @@ fn only_visible_cells_can_start_a_read_but_dependencies_keep_original_coordinate
       let view = session.finish().unwrap();
       assert!(view.diagnostics.is_empty());
       let text = view.markdown(&Value::Null).unwrap();
-      assert_eq!(text.contains(">16<"), read, "{text}");
+      assert_eq!(text.contains(">16<"), read);
     }
   }
 }
@@ -403,8 +401,7 @@ fn selected_table_uses_the_remaining_lines_columns_and_characters()
           .diagnostics
           .iter()
           .any(|d| d.issue == Issue::Formula),
-        fails,
-        "{rows}x{cols}, header={header} lines={lines} chars={chars} formula={formula}"
+        fails
       );
       if !fails {
         assert!(view.diagnostics.is_empty());

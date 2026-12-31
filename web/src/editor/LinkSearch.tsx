@@ -4,7 +4,7 @@ import { ReaderHttpError, readerRoutes } from '../reader/api.ts'
 import { BookSearchClient } from '../reader/bookSearch.ts'
 import { owningBook } from '../reader/documentMenu.ts'
 import { ResourceStatus } from '../reader/ResourceStatus.tsx'
-import { kindNames, methodNames, type SearchDraft } from '../reader/searchSettings.ts'
+import { kindNames, methodNames, searchProblem, type SearchDraft } from '../reader/searchSettings.ts'
 import type { SearchInput, SearchResult } from '../reader/searchTypes.ts'
 import type { Entry } from '../reader/types.ts'
 import { useResource } from '../reader/useResource.ts'
@@ -98,7 +98,7 @@ export function LinkSearch({ context, hidden, onSelect, excludeKey }: LinkSearch
     try {
       return { input: linkSearchInput(term, workshopKey ?? null, bookKey, activeMethod, kinds, anchorKey, available) }
     } catch (error) {
-      return { issue: (error as Error).message }
+      return { issue: searchProblem(error) }
     }
   }, [available, term, composing, kinds, workshopKey, bookKey, activeMethod, anchorKey])
   const search = useLinkSearchResults(prepared.input, hidden)

@@ -1,6 +1,7 @@
 //! Shared, side-effect-free validation of SousARC service configuration.
 #![forbid(unsafe_code)]
 
+use sousarc_log_schema::LoggingSettings;
 use std::{
   collections::{BTreeMap, BTreeSet},
   net::SocketAddr,
@@ -30,8 +31,8 @@ pub const DEFAULT_DB_ENV: &str = "SOUSARC_DATABASE_URL";
 
 /// Inputs to the installer's read-only checks. Relative TLS paths have
 /// been resolved against the configuration file's directory.
-#[derive(Debug)]
 pub struct Inspection {
+  pub logging: LoggingSettings,
   pub limits: Limits,
   pub listen: SocketAddr,
   pub authority_url: Option<url::Url>,
@@ -49,8 +50,18 @@ pub struct Inspection {
   pub image_directories: Vec<String>,
 }
 
+impl std::fmt::Debug for Inspection {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.debug_struct("Inspection").finish_non_exhaustive()
+  }
+}
+
 mod auth;
 mod images;
+mod logging;
 mod public_url;
 mod server;
 

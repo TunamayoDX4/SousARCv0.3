@@ -1,6 +1,7 @@
 //! Linked inputs are supplied for one evaluation of the source document.
 use super::*;
 use serde_json::{Value as Json, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn key(value: &str) -> NodeKey {
   NodeKey::try_from(value.to_owned()).unwrap()
@@ -126,7 +127,7 @@ fn projections_search_and_statistics_use_expanded_values() {
           "Cell000019A" => {
             serde_json::from_value(image.clone()).unwrap()
           }
-          _ => panic!("unexpected input {cell:?}"),
+          _ => panic!("unexpected input"),
         })
       });
   assert_eq!(seen.len(), 5);
@@ -147,7 +148,7 @@ fn projections_search_and_statistics_use_expanded_values() {
     ("numCount00A", "2"),
     ("allCount00A", "8"),
   ] {
-    assert_eq!(results[cell]["text"], expected, "{cell}");
+    assert_eq!(results[cell]["text"], expected);
   }
   assert_eq!(serde_json::to_value(&doc).unwrap(), source);
 }
@@ -172,7 +173,7 @@ fn selected_roots_only_follow_their_actual_dependencies() {
       Ok(match String::from(cell).as_str() {
         "Cell000009A" => text("青葉"),
         "Cell000012A" => text("31"),
-        _ => panic!("unrelated or skipped dependency {cell:?}"),
+        _ => panic!("unrelated or skipped dependency"),
       })
     },
   );
@@ -259,7 +260,7 @@ fn failed_inputs_are_cached_and_never_become_lookup_misses() {
         "Cell000004A" => "参照先を利用できません",
         "Cell000009A" => "参照が循環しています",
         "Cell000012A" => "参照の展開上限を超えました",
-        _ => panic!("unexpected input {cell:?}"),
+        _ => panic!("unexpected input"),
       })
     });
   for (cell, error) in [
@@ -270,10 +271,8 @@ fn failed_inputs_are_cached_and_never_become_lookup_misses() {
     ("lookupOne0A", "参照先を利用できません"),
     ("totalCell0A", "参照先を利用できません"),
   ] {
-    assert_eq!(
-      result.results.error_message(key(cell)),
-      Some(error),
-      "{cell}"
+    assert!(
+      result.results.error_message(key(cell)) == Some(error)
     );
   }
   let offline = doc.evaluate_functions();

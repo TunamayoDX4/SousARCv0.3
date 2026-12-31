@@ -2,7 +2,8 @@ use super::{bundle, transaction};
 use crate::permissions::Policy;
 use anyhow::{Context, Result, bail, ensure};
 use sousarc_layout::{
-  BuildInfo, Layout, Mode, Role, check_path, signature,
+  BuildInfo, Layout, LogsBuildInfo, LogsPaths, Mode, Role,
+  check_path, signature,
 };
 use std::{
   collections::BTreeMap,
@@ -15,6 +16,55 @@ use std::{
 pub(crate) struct Installed {
   pub roles: BTreeMap<Role, BuildInfo>,
   pub web: Option<BuildInfo>,
+  pub logs: Option<LogsBuildInfo>,
+}
+
+impl Installed {
+  pub(super) fn has_server(&self) -> bool {
+    self
+      .roles
+      .values()
+      .any(|info| info.build.target != "web")
+  }
+}
+
+pub(super) fn check_compatible(
+  viewer: &LogsBuildInfo,
+  info: &BuildInfo,
+) -> Result<()> {
+  ensure!(
+    info.build.target == "web"
+      || info.log_schema_version
+        == Some(viewer.log_schema_version),
+    crate::diagnostic::Cause::LogsIncompatible
+  );
+  Ok(())
+}
+
+pub(super) fn check_logs(
+  root: &Path,
+  policy: &Policy,
+) -> Result<Option<LogsBuildInfo>> {
+  let files = LogsPaths::managed(root);
+  let mut count = 0;
+  for path in &files {
+    if present(path)? {
+      policy.check(root, path)?;
+      count += 1;
+    }
+  }
+  if count == 0 {
+    return Ok(None);
+  }
+  ensure!(
+    count == files.len(),
+    crate::diagnostic::Cause::InvalidSignature
+  );
+  policy
+    .check(root, &Layout::new(root, Role::Authority).bin())?;
+  signature::verify_logs(root)
+    .context(crate::diagnostic::Cause::InvalidSignature)
+    .map(Some)
 }
 
 pub(super) fn present(path: &Path) -> Result<bool> {
@@ -60,14 +110,8 @@ fn metadata(
   complete: bool,
 ) -> Result<(BuildInfo, Option<BuildInfo>)> {
   let layout = Layout::new(root, role);
-  signature::verify(root, role, complete).with_context(
-    || {
-      format!(
-        "{} の署名または成果物を検証できません。",
-        role.name()
-      )
-    },
-  )?;
+  signature::verify(root, role, complete)
+    .context(crate::diagnostic::Cause::InvalidSignature)?;
   let server = if present(&layout.build_info())? {
     let info = BuildInfo::read(&layout.build_info(), role)?;
     ensure!(
@@ -162,6 +206,7 @@ pub(super) fn check_role(
   ] {
     require_dir(&path, root, policy)?;
   }
+  policy.check_logging(&layout, true)?;
   if role == Role::Authority {
     require_dir(&layout.images(), root, policy)?;
   } else {
@@ -216,6 +261,12 @@ pub(super) fn installed(
     }
   }
   if roles.is_empty() {
+    for path in LogsPaths::managed(root) {
+      ensure!(
+        !present(&path)?,
+        crate::diagnostic::Cause::InvalidSignature
+      );
+    }
     let keys = Layout::new(root, Role::Authority).keys();
     ensure!(
       !present(&keys)?,
@@ -240,6 +291,16 @@ pub(super) fn installed(
     }
     found.roles.insert(role, info);
   }
+  found.logs = check_logs(root, &policy)?;
+  if let Some(viewer) = &found.logs {
+    ensure!(
+      found.has_server(),
+      crate::diagnostic::Cause::LogsIncompatible
+    );
+    for info in found.roles.values() {
+      check_compatible(viewer, info)?;
+    }
+  }
   Ok(found)
 }
 
@@ -255,7 +316,7 @@ mod tests {
     for role in Role::ALL {
       let error =
         check_role(&root, role, &policy, true).unwrap_err();
-      assert!(error.to_string().contains("署名"), "{error:#}");
+      assert!(error.to_string().contains("署名"));
     }
     Ok(())
   }

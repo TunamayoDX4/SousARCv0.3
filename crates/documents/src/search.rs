@@ -17,6 +17,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::{
   Entry, Kind,
   external::{
@@ -45,8 +46,37 @@ pub(crate) fn routes() -> Router<DocumentState> {
       .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
     )
     .route("/search/capabilities", get(capabilities))
-    .route("/search/books/{book}/snapshot", get(snapshot))
-    .route("/search/books/{book}/revision", get(revision))
+    .layer(axum::middleware::from_fn_with_state(
+      crate::observe::Read(
+        Operation::DocumentSearch,
+        Stage::Read,
+      ),
+      crate::observe::read,
+    ))
+    .route(
+      "/search/books/{book}/snapshot",
+      get(snapshot).layer(
+        axum::middleware::from_fn_with_state(
+          crate::observe::Read(
+            Operation::SearchSnapshot,
+            Stage::Read,
+          ),
+          crate::observe::read,
+        ),
+      ),
+    )
+    .route(
+      "/search/books/{book}/revision",
+      get(revision).layer(
+        axum::middleware::from_fn_with_state(
+          crate::observe::Read(
+            Operation::SearchSnapshot,
+            Stage::Lookup,
+          ),
+          crate::observe::read,
+        ),
+      ),
+    )
 }
 
 /// Authenticated grant boundary shared with individual document operations.
@@ -90,7 +120,14 @@ pub(crate) fn external_routes() -> Router<DocumentState> {
   Router::new().route(
     "/search",
     sousarc_transport::query::json_query(external_search)
-      .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES)),
+      .layer(DefaultBodyLimit::max(MAX_REQUEST_BYTES))
+      .layer(axum::middleware::from_fn_with_state(
+        crate::observe::Read(
+          Operation::DocumentSearch,
+          Stage::Read,
+        ),
+        crate::observe::read,
+      )),
   )
 }
 
@@ -407,14 +444,14 @@ async fn query_search(
         .await?
       };
       let dictionary = state.dictionary.clone();
-      tokio::task::spawn_blocking(move || {
+      crate::observe::spawn_blocking(move || {
         let analyzer = dictionary
           .as_deref()
           .map(|value| value as &dyn Analyzer);
         let search_error = |error| {
           anyhow::anyhow!("run validated search: {error}")
         };
-        let response = if include_nodes {
+        let (mut response, incomplete) = if include_nodes {
           let mut result = sousarc_search::run_with_nodes(
             &request,
             &projection.documents,
@@ -428,7 +465,8 @@ async fn query_search(
               TargetKind::Book.project_entry(&mut hit.entry);
             }
           }
-          Json(result).into_response()
+          let incomplete = result.response.incomplete;
+          (Json(result).into_response(), incomplete)
         } else {
           let mut result = sousarc_search::run(
             &request,
@@ -437,8 +475,14 @@ async fn query_search(
           )
           .map_err(search_error)?;
           result.incomplete |= projection.incomplete;
-          Json(result).into_response()
+          let incomplete = result.incomplete;
+          (Json(result).into_response(), incomplete)
         };
+        if incomplete {
+          response
+            .extensions_mut()
+            .insert(crate::observe::Partial);
+        }
         Ok::<_, ApiError>(response)
       })
       .await
@@ -626,7 +670,7 @@ async fn book_view(
         return Err(ApiError(StatusCode::PAYLOAD_TOO_LARGE));
       }
       snapshot.documents = projection.documents;
-      let bytes = tokio::task::spawn_blocking(move || {
+      let bytes = crate::observe::spawn_blocking(move || {
         serde_json::to_vec(&snapshot)
       })
       .await

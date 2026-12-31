@@ -6,7 +6,6 @@ use ratatui::{
   Frame, Terminal,
   backend::CrosstermBackend,
   crossterm::{
-    Command,
     cursor::Show,
     event::{
       self, DisableBracketedPaste, EnableBracketedPaste, Event,
@@ -28,9 +27,16 @@ pub(crate) use selection::{Selection, moved_index};
 use std::io::{self, IsTerminal, Write};
 use tui_input::{Input, InputRequest};
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only probes whether stdout is a terminal"
+)]
+pub fn has_terminal() -> bool {
+  io::stdin().is_terminal() && io::stdout().is_terminal()
+}
+
 pub fn available() -> bool {
-  io::stdin().is_terminal()
-    && io::stdout().is_terminal()
+  has_terminal()
     && !std::env::var_os("TERM")
       .is_some_and(|term| term == "dumb")
 }
@@ -70,8 +76,8 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
   'form: loop {
     let action = run(view)?;
     let mut state = S::default();
-    // Keep subprocess output in the ordinary terminal and retain the form
-    // across attempts. Returning to the form lets the user change arguments.
+    // Retain the form across attempts. The ordinary terminal only receives
+    // approved progress and the fixed failure notice.
     loop {
       let error = match perform(view, &action, &mut state) {
         Ok(Flow::Done | Flow::Cancel) => return Ok(()),
@@ -81,14 +87,10 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
         }
         Err(error) => error,
       };
-      let mut failure = Failure {
-        details: format!("{error:#}"),
-        scroll: Scroll::default(),
-      };
+      let mut failure = Failure::new(&error);
       loop {
-        let choice = run(&mut failure).with_context(|| {
-          format!("Display operation failure: {error:#}")
-        })?;
+        let choice = run(&mut failure)
+          .context("Display operation failure")?;
         match choice {
           Recovery::Retry => break,
           Recovery::Back => continue 'form,
@@ -102,12 +104,17 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
   }
 }
 
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Interactive alternate-screen backend for reviewed views"
+)]
 pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
+  anyhow::ensure!(available(), "対話端末が必要です。");
   let mut restore = RestoreTerminal(true);
   let result = (|| -> io::Result<_> {
     enable_raw_mode()?;
     execute!(io::stdout(), EnterAlternateScreen)?;
-    bracketed_paste(EnableBracketedPaste)?;
+    bracketed_paste(true)?;
     let mut terminal =
       Terminal::new(CrosstermBackend::new(io::stdout()))?;
     loop {
@@ -124,12 +131,23 @@ pub(crate) fn run<V: View>(view: &mut V) -> Result<V::Output> {
       }
     }
   })();
-  restore.restore().context("Restore the terminal")?;
+  restore
+    .restore()
+    .context(crate::diagnostic::Cause::TerminalRestore)?;
   result.context("Run the interactive terminal")
 }
 
-fn bracketed_paste(command: impl Command) -> io::Result<()> {
-  match execute!(io::stdout(), command) {
+#[expect(
+  clippy::disallowed_methods,
+  reason = "Only fixed bracketed-paste commands"
+)]
+fn bracketed_paste(enable: bool) -> io::Result<()> {
+  let result = if enable {
+    execute!(io::stdout(), EnableBracketedPaste)
+  } else {
+    execute!(io::stdout(), DisableBracketedPaste)
+  };
+  match result {
     Err(error)
       if error.kind() == io::ErrorKind::Unsupported =>
     {
@@ -142,8 +160,12 @@ fn bracketed_paste(command: impl Command) -> io::Result<()> {
 struct RestoreTerminal(bool);
 
 impl RestoreTerminal {
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only fixed terminal restoration commands"
+  )]
   fn restore(&mut self) -> io::Result<()> {
-    let paste = bracketed_paste(DisableBracketedPaste);
+    let paste = bracketed_paste(false);
     let raw_mode = disable_raw_mode();
     let screen =
       execute!(io::stdout(), LeaveAlternateScreen, Show);
@@ -168,19 +190,38 @@ enum Recovery {
   Logs,
 }
 
-struct Failure {
-  details: String,
+struct Failure<'a> {
+  details: crate::diagnostic::Diagnostic<'a>,
   scroll: Scroll,
 }
 
-impl Failure {
-  fn show_logs(&self) -> io::Result<()> {
-    {
-      let mut output = io::stdout().lock();
-      writeln!(output, "\n{}", self.details)?;
-      writeln!(output, "Enter でエラー画面に戻ります。")?;
-      output.flush()?;
+impl<'a> Failure<'a> {
+  fn new(error: &'a anyhow::Error) -> Self {
+    Self {
+      details: crate::diagnostic::Diagnostic::new(
+        crate::diagnostic::Stage::Menu,
+        error,
+      ),
+      scroll: Scroll::default(),
     }
+  }
+
+  fn write_details(
+    &self,
+    mut output: impl Write,
+  ) -> io::Result<()> {
+    writeln!(output, "\n{}", self.details)?;
+    writeln!(output, "Enter でエラー画面に戻ります。")?;
+    output.flush()
+  }
+
+  #[expect(
+    clippy::disallowed_methods,
+    reason = "Only the closed diagnostic view is printed"
+  )]
+  fn show_logs(&self) -> io::Result<()> {
+    self.write_details(io::stdout().lock())?;
+    let _echo = crate::interactive::disable_echo()?;
     if io::stdin().read_line(&mut String::new())? == 0 {
       return Err(io::ErrorKind::UnexpectedEof.into());
     }
@@ -188,7 +229,7 @@ impl Failure {
   }
 }
 
-impl View for Failure {
+impl View for Failure<'_> {
   type Output = Recovery;
 
   fn draw(&self, frame: &mut Frame<'_>) {
@@ -202,7 +243,7 @@ impl View for Failure {
     self.scroll.draw(
       frame,
       body,
-      &self.details,
+      &self.details.to_string(),
       Color::LightRed,
     );
     draw_controls(
@@ -464,4 +505,64 @@ pub(crate) fn draw_input_with_policy(
     inside,
   );
   frame.set_cursor_position((inside.x + cursor, inside.y));
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  #[test]
+  fn failure_screen_and_log_key_share_only_the_fixed_diagnostic()
+  -> Result<()> {
+    use ratatui::{
+      backend::TestBackend, crossterm::event::KeyEvent,
+    };
+    let err = anyhow::anyhow!("PrivateValue\n\x1b[31m")
+      .context("private filename")
+      .context(crate::diagnostic::Stage::Build);
+    let mut failure = Failure::new(&err);
+    let mut term = Terminal::new(TestBackend::new(70, 16))?;
+    term.draw(|frame| failure.draw(frame))?;
+    let screen = term
+      .backend()
+      .buffer()
+      .content()
+      .iter()
+      .map(|c| c.symbol())
+      .collect::<String>()
+      .replace(' ', "");
+    let key = |code, modifiers| {
+      Event::Key(KeyEvent::new(code, modifiers))
+    };
+    assert!(matches!(
+      failure
+        .event(key(KeyCode::Char('l'), KeyModifiers::NONE)),
+      Some(Recovery::Logs)
+    ));
+    let mut bytes = Vec::new();
+    failure.write_details(&mut bytes)?;
+    let details = String::from_utf8(bytes)?;
+    for text in [&screen, &details] {
+      assert!(text.contains("ビルド"));
+      assert!(
+        !text.contains("PrivateValue")
+          && !text.contains("private filename")
+          && !text.contains('\x1b')
+      );
+    }
+    assert!(details.contains(&failure.details.to_string()));
+    assert!(matches!(
+      failure.event(key(KeyCode::Enter, KeyModifiers::NONE)),
+      Some(Recovery::Retry)
+    ));
+    assert!(matches!(
+      failure.event(key(KeyCode::Esc, KeyModifiers::NONE)),
+      Some(Recovery::Back)
+    ));
+    assert!(matches!(
+      failure
+        .event(key(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+      Some(Recovery::Cancel)
+    ));
+    Ok(())
+  }
 }

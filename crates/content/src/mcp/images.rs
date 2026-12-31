@@ -26,6 +26,11 @@ impl Asset {
     grant: &McpGrant,
   ) -> Result<Value, DispatchError> {
     if !grant.images() {
+      crate::operations::access(
+        sousarc_logging::Stage::Dispatch,
+        sousarc_logging::Code::AuthRejected,
+      )
+      .await;
       return Err(RpcError(-32602, "Unknown tool").into());
     }
     read(grant, &self.uri, Some(self.variant)).await
@@ -86,7 +91,9 @@ async fn failure(
       "Image conversion failed (HTTP 422). Try stored.",
     ),
     _ if tool => {
-      return Ok(presentation::domain_error(reply).await);
+      return Ok(
+        presentation::domain_error(reply).await.result,
+      );
     }
     _ => RpcError(-32603, "Image service failed"),
   };

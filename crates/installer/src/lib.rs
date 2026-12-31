@@ -1,8 +1,10 @@
 //! Shared terminal UI and deployment engine. No compiler or source tree required.
 mod certs;
 pub mod checks;
+pub mod child;
 pub mod commands;
 mod config;
+pub mod diagnostic;
 pub mod display;
 pub mod distribution;
 mod interactive;
@@ -64,7 +66,13 @@ pub enum Task {
   /// Update installed services without restarting them.
   ///
   /// Only a trusted system payload can be applied to / as root.
-  Update(Options),
+  Update {
+    #[command(flatten)]
+    options: Options,
+    /// Also install or replace the Linux log viewer from the v3 payload.
+    #[arg(long)]
+    with_logs: bool,
+  },
   /// Create or edit service settings.
   #[command(subcommand)]
   Config(commands::ConfigAction),
@@ -75,6 +83,9 @@ pub enum Task {
   Verify {
     #[arg(long, value_name = "DIR")]
     dest: PathBuf,
+    /// Require a compatible, signed log viewer even when all its files are absent.
+    #[arg(long)]
+    with_logs: bool,
   },
   /// Generate standalone keys or internal mutual TLS certificates.
   #[command(subcommand)]
@@ -174,7 +185,8 @@ pub fn check_absent(path: &Path) -> Result<()> {
 impl Task {
   pub fn requires_source(&self) -> bool {
     match self {
-      Self::Deploy { options, .. } | Self::Update(options) => {
+      Self::Deploy { options, .. }
+      | Self::Update { options, .. } => {
         options.from.is_none()
           && !system_destination(&options.dest)
       }
@@ -200,7 +212,8 @@ pub fn execute(
   adjacent: Option<&Path>,
 ) -> Result<tui::Flow> {
   let path = match task {
-    Task::Deploy { options, .. } | Task::Update(options) => {
+    Task::Deploy { options, .. }
+    | Task::Update { options, .. } => {
       let source = options
         .from
         .clone()
@@ -219,13 +232,16 @@ pub fn execute(
       );
       let operation = match task {
         Task::Deploy { tls, .. } => Operation::Install { tls },
-        _ => Operation::Update,
+        Task::Update { with_logs, .. } => Operation::Update {
+          with_logs: *with_logs,
+        },
+        _ => unreachable!(),
       };
       return distribution::deploy(
         &source, options, operation, submission,
       );
     }
-    Task::Verify { dest }
+    Task::Verify { dest, .. }
     | Task::Keys(commands::KeyAction::Mtls { dest }) => {
       Some(dest)
     }
@@ -259,18 +275,20 @@ pub fn execute(
         distribution::issue_internal(dest)?
       }
       Task::DevCerts { dir } => certs::generate(dir)?,
-      Task::Verify { dest } => distribution::verify(dest)?,
+      Task::Verify { dest, with_logs } => {
+        distribution::verify(dest, *with_logs)?
+      }
       _ => bail!("この操作は cargo xtask で実行してください。"),
     }
     Ok(tui::Flow::Done)
   })();
-  if !path.is_some_and(|p| sensitive_path(p)) {
-    return result;
+  if let Err(error) = &result
+    && path.is_some_and(|p| sensitive_path(p))
+    && !error.is::<RollbackFailed>()
+  {
+    return Err(anyhow::anyhow!(
+      "処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。"
+    ));
   }
-  result.map_err(|error| {
-    let filtered = anyhow::anyhow!("処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。");
-    if error.is::<RollbackFailed>() {
-      filtered.context("自動復元が完了していません。再試行せず退避先を確認してください。").context(RollbackFailed)
-    } else { filtered }
-  })
+  result
 }

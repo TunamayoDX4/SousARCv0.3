@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { childOutput } from '../childProcess.ts'
 import { readFile } from 'node:fs/promises'
 import { basename, join } from 'node:path'
 import { startHarness } from './harness.ts'
@@ -47,7 +47,7 @@ async function mailConfirmation(harness: Harness) {
   }).toBe(1)
   const [filename] = await files()
   const mail = await readFile(join(harness.maildir, filename))
-  const decoded = execFileSync('python3', ['-c', `
+  const decoded = childOutput('mail', 'python3', ['-c', `
 import email
 import email.policy
 import sys
@@ -56,7 +56,7 @@ message = email.message_from_binary_file(sys.stdin.buffer, policy=email.policy.d
 part = message.get_body(preferencelist=('plain',))
 if part:
     print(part.get_content(), end='')
-`], { input: mail, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
+`], { input: mail })
   const match = /^(https:\/\/localhost:\d+\/[\w./~-]*#auth=email&flow_id=[A-Za-z0-9_-]{43}&email_token=([A-Za-z0-9_-]{43}))\r?\n\r?\n確認値\r?\n([A-Za-z0-9_-]{43})\s*$/m.exec(decoded)
   if (!match || !match[1].startsWith(`${harness.base}/#`) || match[2] !== match[3]) {
     throw new Error('登録メールのリンクまたは確認値を読み取れませんでした')
@@ -489,7 +489,6 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
     await expect(entryButton(tree, money).locator('.reader-entry-count')).toHaveText('0/1')
     await expect(tree.locator('[data-kind="tag"] .reader-entry-count')).toHaveCount(0)
     await expect.poll(width).toBe(288)
-    await page.screenshot({ path: info.outputPath('reader-1440.png') })
     const trigger = userMenuButton(page)
     const menu = page.getByRole('menu', { name: 'ユーザメニュー' })
     await expect(trigger).toHaveAccessibleName('スプライト設定の所有者')
@@ -535,7 +534,6 @@ test('本文とナビの幅、開閉、認証器追加の表示をデスクト�
       await expect(main.getByRole('heading', { level: 1 })).toBeInViewport()
       await expect(main.locator('article p').first()).toBeInViewport()
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(viewport.width)
-      await page.screenshot({ path: info.outputPath(`reader-${viewport.width}.png`) })
     }
     const table = main.getByRole('region', { name: 'スプライトの基本情報' })
     expect(await table.evaluate(node => {

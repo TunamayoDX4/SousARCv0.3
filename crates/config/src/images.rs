@@ -82,7 +82,7 @@ impl ImageConfig {
   }
 }
 
-#[derive(Clone, Debug, Deserialize)]
+#[derive(Clone, Deserialize)]
 #[serde(
   tag = "kind",
   rename_all = "snake_case",
@@ -101,6 +101,18 @@ pub enum StorageConfig {
     access_key_env: String,
     secret_key_env: String,
   },
+}
+
+impl std::fmt::Debug for StorageConfig {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.write_str(match self {
+      Self::Filesystem { .. } => "Filesystem",
+      Self::S3 { .. } => "S3",
+    })
+  }
 }
 
 impl StorageConfig {

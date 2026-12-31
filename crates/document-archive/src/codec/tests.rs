@@ -1,6 +1,7 @@
 use super::*;
 use serde_json::json;
 use sousarc_model::external::DocumentLink;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use tempfile::tempfile;
 
 fn item(kind: Kind, parent: Option<&Item>) -> Item {
@@ -174,7 +175,7 @@ fn header_hashes_truncation_and_trailing_bytes() {
   {
     let mut damaged = bytes.clone();
     damaged[index] ^= 3;
-    assert!(decode(&damaged).is_err(), "byte {index}");
+    assert!(decode(&damaged).is_err());
   }
   for end in [
     0,
@@ -303,11 +304,10 @@ fn decoded_parents_scopes_and_tag_assignments() {
     |e| e[3].short_summary = Some("文".repeat(41)),
     |e| e[3].overview_markdown = Some("文".repeat(301)),
   ];
-  for (i, change) in cases.iter().enumerate() {
+  for change in cases {
     assert!(
       decode(&edit(&bytes, |m| change(&mut m.entries)))
-        .is_err(),
-      "case {i}"
+        .is_err()
     );
   }
 }
@@ -334,13 +334,12 @@ fn write_rejects_inconsistent_dependencies() {
         (0..9).map(|_| Uuid::now_v7()).collect()
     },
   ];
-  for (i, change) in cases.iter().enumerate() {
+  for change in cases {
     let mut archive = original.clone();
     change(&mut archive);
     assert!(
       write(&mut tempfile().unwrap(), &archive, MAX_BYTES)
-        .is_err(),
-      "case {i}"
+        .is_err()
     );
   }
 }

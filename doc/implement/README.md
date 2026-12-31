@@ -1,5 +1,7 @@
 # SousARC v0.3の実装
 
+[JSONL ログの設定と運用](logging.md) ・ [TUI の使い方](logging.md#view) ・ [本人からの問い合わせ](logging.md#lookup) ・ [ログの検証と監査記録](logging-verification.md)
+
 <a id="functions-and-references"></a>
 ## 関数と文書参照の使い分け
 
@@ -134,13 +136,13 @@ Pageの親の変更と末尾への移動には `POST /api/v1/workshops/{key}/tre
 
 権威側は全ての根をツリー順に並べ、親参照と兄弟順を一度に保存する。一括移動は同じ順序になる場合も200で `MovePageReceipt` を返す。親や兄弟グループの版が古ければ本文なしの409、ID衝突があれば `MovePageConflict` を伴う409を返す。一括移動で衝突したIDは重複を除いて昇順に並べる。要求・応答の詳細は[一括移動の共有契約](tree-selection.md#共有-wire-契約)を参照。
 
-移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。画面で移動に失敗したときはJavaScriptコンソールで原因を確認できる。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。
+移動先のBook内でIDが重複する場合は、子孫を含む移動全体を取り消し、409の `conflicts` に重複したIDを返す。移動や再取得に失敗したときは、JavaScript コンソールに `tree.move.denied` などの固定コードが残る。IDの重複とBook Local Tagの一時停止は、ブラウザの `sousarc-tree-move-notice` イベントでも通知する。
 
 SSDFは `schema_version` と `doc-root` を持つ。v9〜v15 を読み取り、新規作成と本文保存は [v10](function-cells.md#保存復元) を基本とする。[輸出・参照](document-references.md)には v11 以上、[式言語2](table-functions.md)には v12 以上、[部分参照](reference-v13.md)には v13 以上、[本文関数と式言語3](body-functions.md)には v14 以上、[外部入力・正規表現と行名検索](../research/v02-to-v03/v15.md)には v15 を使い、保存済みの本文版を下げない。旧v1〜v8は[起動前に変換](run.md#ssdf-v9-への移行)する。表では[属性・設定と行列データ](table-v9.md)を分ける。文書の[明示リンク](external-api.md#周辺関係の取得)は引き続き `metadata.links` に保存する。
 
 セクションの `anchor` と表の `header.metadata.key` をリンク先にする。ノードに割り当てた64bitキーはBase64URL文字列で渡し、ブラウザの数値変換を避ける。本文保存は名前付きMessagePackをZstd圧縮し、転送は展開したMessagePack。設定の展開後上限は既定128MiBで、投入・取得・保存・再索引で共用する。WASMが共有型で受信値をデコードし、型付きノードをReactが描画する。画面切替・ログアウト後は古い応答を破棄する。[作成・更新API](editor.md#共通契約)
 
-管理CLI `sousarc-authority-server seed-sprites --owner USER --sousarc-root-dir=DIR` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
+[保守用ファイルを使う管理 CLI](run.md#所有者にサンプルを投入する) `sousarc-authority-server seed-sprites --owner-file --sousarc-root-dir=DIR` は登録済み利用者を解決してサンプル一式を原子的に投入する。fjall の投入時は権威を停止してからCLIを開く。元のBook・Pageキーと順序を保存し、同一所有者の再実行では二重生成しない。他の所有者とのキー衝突では一式を変更せずにエラーを返す。モックのタグはBook配下のタグ定義として保存する。タグの所属と付与先を個別に記録し、サンプルではBook自身にこのタグを1件付与する。Tagsから関連するBookに移動できる。
 
 索引は所有者・WorkShop・正規化文字列をキーに、文書と該当セクションを指す。NFKC・小文字化・前後空白除去を両DBで共通化する。インライン装飾の切れ目を連結し、名前・文字列ID・見出し・段落・リスト項目・表セル・表のID・表示名・説明ごとに前方一致を判定する。同じ文書・セクションの重複をまとめ、安定順で返す。原文と索引を同じ投入で確定させ、既存SSDFからの索引再構築を用意する。
 

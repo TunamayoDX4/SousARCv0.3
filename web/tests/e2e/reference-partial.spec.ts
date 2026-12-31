@@ -28,8 +28,8 @@ async function inspect<T>(page: Page, kind: 'usages' | 'health', input: object):
 
 test('段落とセルで同じ合計を読み、再取得と輸出解除に応じて式も再計算する', async ({ page, library: _ }) => {
   const { source, reader: original } = await seedLinkedInputs(page)
-  const errors: Error[] = []
-  page.on('pageerror', e => errors.push(e))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   await open(page)
   const paragraph = ref(page, 'inline0000A')
   const linkedCell = ref(page, 'lookup0000A')
@@ -57,7 +57,7 @@ test('段落とセルで同じ合計を読み、再取得と輸出解除に応�
   await expect(editor.locator('[data-reference="import"]')).toHaveCount(2)
   await expect(editor).toContainText('73')
   expect((await snapshot(page, money.key)).body).toEqual(original)
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('同じ文字列が繰り返されたら旧表示を捨て、取寄の再選択を促す', async ({ page, library: _ }) => {

@@ -52,8 +52,18 @@ pub fn external_write_router(
   Router::new()
     .route("/pages", post(create_page))
     .route("/documents/{key}", patch(update_document))
-    .route("/documents/{key}/node-reservations", post(reserve))
     .route("/documents/{key}/nodes", patch(edit))
+    .layer(middleware::from_fn_with_state(
+      super::Logged::DocumentWrite,
+      crate::observe::mutation,
+    ))
+    .route(
+      "/documents/{key}/node-reservations",
+      post(reserve).layer(middleware::from_fn_with_state(
+        super::Logged::DocumentCreate,
+        crate::observe::mutation,
+      )),
+    )
     .layer(middleware::map_response(external_response))
     .with_state(Editor {
       store,
@@ -128,7 +138,7 @@ async fn json_body<T: DeserializeOwned + Send + 'static>(
   let bytes = to_bytes(request.into_body(), limit)
     .await
     .map_err(|_| ApiError(StatusCode::PAYLOAD_TOO_LARGE))?;
-  tokio::task::spawn_blocking(move || {
+  crate::observe::spawn_blocking(move || {
     if bytes.iter().copied().find(|c| !c.is_ascii_whitespace())
       != Some(b'{')
     {
@@ -528,6 +538,7 @@ async fn reserve(
     )
     .await?;
     let row = editable(&attempt.catalog, key)?;
+    let reused = attempt.completed.is_some();
     let completed =
       if let Some(found) = attempt.completed.take() {
         if !attempt.commit(&state.store).await? {
@@ -578,6 +589,13 @@ async fn reserve(
     let reservation = completed
       .reservation
       .context("missing completed reservation")?;
+    let (op, stage) = if reused {
+      (super::Logged::DocumentReplay, super::Stage::Reused)
+    } else {
+      (super::Logged::DocumentCreate, super::Stage::Commit)
+    };
+    crate::observe::success(op, stage);
+    crate::observe::access(super::Outcome::Success).await;
     return Ok(Json(reservation.ids).into_response());
   }
 }

@@ -1,6 +1,7 @@
 use super::*;
 use crate::document::{reference::OwnerCell, table};
 use serde_json::{Value, json};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn id(n: u64) -> String {
   NodeKey(n.to_be_bytes()).into()
@@ -265,7 +266,7 @@ fn validates_wire_shape_and_bounds_before_source_lookup() {
     rect(1, 65535, vec![slot(1, 0, 0, 65535, 1)]),
     rect(256, 257, vec![slot(1, 0, 0, 257, 256)]),
   ] {
-    assert!(validate(&invalid).is_err(), "{invalid:?}");
+    assert!(validate(&invalid).is_err());
   }
   validate(&rect(256, 256, vec![slot(1, 0, 0, 256, 256)]))
     .unwrap();

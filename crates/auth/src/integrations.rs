@@ -87,7 +87,7 @@ fn change_key(owner: &str, generation: u64) -> String {
 }
 
 impl OwnerRecord {
-  pub(crate) fn write(
+  pub(crate) fn stage_index(
     &self,
     batch: &mut Batch,
     owner: &str,

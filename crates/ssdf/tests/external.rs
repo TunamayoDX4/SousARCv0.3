@@ -6,6 +6,7 @@ use sousarc_ssdf::{
   external::{node, nodes, render},
   from_mock,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const DOC: &str = "01a1cdde-1b0b-7fde-8102-7cfcf0df912f";
 
@@ -84,24 +85,16 @@ fn rules_export_as_standalone_blocks_and_keep_literal_dashes() {
   assert_eq!(export("node", &leaf, "text"), "---");
   assert!(export("node", &leaf, "html").contains("<hr>"));
   let markdown = export("document", &body, "markdown");
-  assert!(
-    markdown.contains("before\n\n---\n\nafter"),
-    "{markdown}"
-  );
-  assert!(markdown.contains("\n-----\n"), "{markdown}");
-  assert!(markdown.contains("> ---"), "{markdown}");
+  assert!(markdown.contains("before\n\n---\n\nafter"));
+  assert!(markdown.contains("\n-----\n"));
+  assert!(markdown.contains("> ---"));
   for html in [
     export("document", &body, "html"),
     markdown_html(&markdown),
   ] {
-    assert_eq!(
-      html.matches("<hr").count(),
-      3,
-      "{markdown}\n{html}"
-    );
+    assert_eq!(html.matches("<hr").count(), 3);
     assert!(
-      html.contains("<li>\n<hr") || html.contains("<li><hr"),
-      "{markdown}\n{html}"
+      html.contains("<li>\n<hr") || html.contains("<li><hr")
     );
   }
   assert_eq!(
@@ -138,7 +131,7 @@ fn nested_siblings_keep_their_parent_in_list_exports() {
       let expected = format!(
         "<{tag}><li>A</li><li>B</li><li>C<{tag}><li>D</li><li>F</li></{tag}></li></{tag}>"
       );
-      assert!(compact.contains(&expected), "{html}");
+      assert!(compact.contains(&expected));
     }
   }
 }
@@ -172,13 +165,9 @@ fn inline_breaks_survive_html_and_markdown_exports() {
       "<code><br>*&lt;&amp;&gt;*<br><br>user@example.com<br></code>",
       "href=\"https://example.com/\">参<br>照</a>",
     ] {
-      assert_eq!(html.matches(expected).count(), 2, "{html}");
+      assert_eq!(html.matches(expected).count(), 2);
     }
-    assert_eq!(
-      html.matches("><br>端<br></em>続").count(),
-      2,
-      "{html}"
-    );
+    assert_eq!(html.matches("><br>端<br></em>続").count(), 2);
     assert!(html.contains("&lt;literal&gt;\n\nnext\n</code>"));
   }
 }
@@ -417,9 +406,9 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
     "path / Book",
     "Tag",
   ] {
-    assert!(html.contains(field), "{field}");
-    assert!(fields.contains(field), "{field}");
-    assert!(!roundtrip.contains(field), "{field}");
+    assert!(html.contains(field));
+    assert!(fields.contains(field));
+    assert!(!roundtrip.contains(field));
   }
   for html in [&html, &roundtrip] {
     let compact =
@@ -444,10 +433,7 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
       "<tr><td>one</td><td>two</td></tr>",
       "<th scope=\"row\">New left</th>",
     ] {
-      assert!(
-        compact.contains(present),
-        "missing {present}: {html}"
-      );
+      assert!(compact.contains(present));
     }
   }
   for html in [&html, &roundtrip, &fields] {
@@ -458,10 +444,7 @@ fn standalone_formats_preserve_structure_and_only_emit_allowed_active_markup()
       "href=\"../notes",
       "<th scope=\"row\">one",
     ] {
-      assert!(
-        !html.contains(forbidden),
-        "found {forbidden}: {html}"
-      );
+      assert!(!html.contains(forbidden));
     }
   }
   let row = &body["doc-root"]["children"][1]["body"]["rows"][0];
@@ -491,12 +474,9 @@ fn markdown_links_keep_their_labels_and_destination_when_reparsed()
     render(&Value::Null, Some(&body), "document", "markdown")
       .unwrap();
   let html = markdown_html(&markdown);
-  assert!(
-    html.contains(
-      "href=\"https://example.com/a%3E%3Cimg%3E?q=&amp;copy;\""
-    ),
-    "{html}"
-  );
+  assert!(html.contains(
+    "href=\"https://example.com/a%3E%3Cimg%3E?q=&amp;copy;\""
+  ));
   assert!(html.contains("remainder</a>"));
   assert!(!html.contains("<img"));
   assert!(!html.contains("mailto:"));
@@ -530,7 +510,7 @@ fn a_merged_table_in_a_quote_keeps_a_head_and_covered_rows() {
       .unwrap(),
     markdown_html(&markdown),
   ] {
-    assert!(html.contains("<blockquote>\n<table"), "{html}");
+    assert!(html.contains("<blockquote>\n<table"));
     let compact = html.replace('\n', "").replace("&#10;", "");
     assert!(compact.contains("<thead><tr><th scope=\"col\" colspan=\"2\">Header</th></tr></thead>"));
     assert!(compact.contains("<tbody><tr><td rowspan=\"2\" colspan=\"2\">Data</td></tr><tr></tr></tbody>"));
@@ -651,7 +631,7 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
       markdown_html(&export(item, "markdown")),
     ] {
       let compact = html.replace('\n', "").replace("&#10;", "");
-      assert!(compact.contains("First line<br><span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span><br>Last line"), "{html}");
+      assert!(compact.contains("First line<br><span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span><br>Last line"));
       assert!(!html.contains(ASSET));
       assert!(!html.contains("<img"));
     }
@@ -664,7 +644,7 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
       "Image & details",
       "Last line",
     ] {
-      assert_eq!(text.matches(expected).count(), 1, "{text}");
+      assert_eq!(text.matches(expected).count(), 1);
       cursor +=
         text[cursor..].find(expected).unwrap() + expected.len();
     }
@@ -681,7 +661,7 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
   for expected in
     ["Moons", "moon", "Observation details", "Merged"]
   {
-    assert_eq!(plain.matches(expected).count(), 1, "{plain}");
+    assert_eq!(plain.matches(expected).count(), 1);
   }
   assert_eq!(
     export(cell, "text"),
@@ -696,17 +676,14 @@ fn v9_table_handles_and_exports_survive_covered_coordinates() {
     export(image, "html"),
     markdown_html(&export(image, "markdown")),
   ] {
-    assert!(html.contains("<span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span>"), "{html}");
+    assert!(html.contains("<span class=\"ssdf-inline-image\">Moon &lt;image&gt; Image &amp; details</span>"));
     assert!(!html.contains(ASSET));
     assert!(!html.contains("<img"));
   }
   let snippet = document.collection_snippet("Root").unwrap();
-  assert!(
-    snippet.contains(
-      "First line Moon <image> Image & details Last line"
-    ),
-    "{snippet}"
-  );
+  assert!(snippet.contains(
+    "First line Moon <image> Image & details Last line"
+  ));
   for format in ["html", "markdown", "text"] {
     assert!(
       render(
@@ -753,14 +730,8 @@ fn paragraph_inline_and_block_images_have_distinct_exports() {
   let span = "<span class=\"ssdf-inline-image\">&lt;moon&gt; Description &amp; details</span>";
   let markdown = export("markdown");
   for html in [export("html"), markdown_html(&markdown)] {
-    assert!(
-      html.contains(&format!("Before {span} after")),
-      "{html}"
-    );
-    assert!(
-      html.contains(&format!("<td>{span}</td>")),
-      "{html}"
-    );
+    assert!(html.contains(&format!("Before {span} after")));
+    assert!(html.contains(&format!("<td>{span}</td>")));
     assert!(!html.contains(ASSET));
     assert!(!html.contains("<img"));
   }
@@ -803,10 +774,7 @@ fn inline_reference_subtree_exports_only_the_authored_marker() {
     let output =
       render(&Value::Null, Some(&part), "node", format)
         .unwrap();
-    assert!(
-      output.contains("〔輸入 AAAAAAAAAAI〕"),
-      "{output}"
-    );
+    assert!(output.contains("〔輸入 AAAAAAAAAAI〕"));
     assert!(!output.contains(DOC));
   }
   let text =
@@ -849,17 +817,13 @@ fn selected_resolved_output_preserves_each_authored_subtree() {
     assert_eq!(
       resolved.render(&Value::Null, "text").unwrap(),
       render(&Value::Null, Some(&source), "node", "text")
-        .unwrap(),
-      "{handle}: {}",
-      item["type"]
+        .unwrap()
     );
     let actual =
       resolved.annotated(Default::default()).unwrap();
     assert_eq!(
       serde_json::to_value(actual).unwrap(),
-      serde_json::to_value(expected).unwrap(),
-      "{handle}: {}",
-      item["type"]
+      serde_json::to_value(expected).unwrap()
     );
   }
 }

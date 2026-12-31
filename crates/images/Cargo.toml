@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-logging.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 sousarc-document-archive = { path = "../document-archive" }
 sousarc-config.workspace = true
 anyhow.workspace = true
@@ -21,6 +23,7 @@ blake3 = "1"
 thiserror = "2"
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 tempfile = "3"
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }

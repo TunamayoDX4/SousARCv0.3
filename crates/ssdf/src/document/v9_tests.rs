@@ -1,5 +1,6 @@
 use super::{Body, Document, deserialize_object};
 use serde_json::json;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 #[test]
 fn draft_allows_temporary_text_but_requires_v9_structure_and_keys()

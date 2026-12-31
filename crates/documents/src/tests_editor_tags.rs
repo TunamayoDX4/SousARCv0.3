@@ -10,6 +10,7 @@ use crate::{
 use sousarc_model::{
   EditSnapshot, SaveReceipt, UpdateDocument,
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 fn key(entry: &Entry) -> Uuid {
   parse_key(&entry.key).unwrap()

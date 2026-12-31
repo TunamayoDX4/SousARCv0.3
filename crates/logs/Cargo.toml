@@ -1,0 +1,26 @@
+[package]
+name = "sousarc-logs"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+sousarc-log-schema.workspace = true
+sousarc-log-reader.workspace = true
+clap.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ratatui = { version = "0.30", default-features = false, features = ["crossterm_0_29"] }
+crossterm = "0.29"
+tui-input = { version = "0.15", default-features = false }
+unicode-width = "0.2"
+time = { version = "0.3", features = ["formatting", "parsing", "macros"] }
+signal-hook = { version = "0.3", default-features = false }
+
+[target.'cfg(unix)'.dependencies]
+nix.workspace = true
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true
+tempfile = "3"
+serde_json.workspace = true

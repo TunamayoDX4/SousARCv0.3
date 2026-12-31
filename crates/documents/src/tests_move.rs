@@ -7,6 +7,10 @@ use sousarc_model::{
   CreatePage, EditSnapshot, MovePage, MovePageConflict,
   MovePageReceipt, PagePlacement, SaveReceipt, UpdateDocument,
 };
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 
 struct Books {
   owner: User,
@@ -509,7 +513,7 @@ async fn move_validates_authority_hierarchy_and_message_before_writing()
     let mut wire = serde_json::to_value(&req).unwrap();
     wire[field] = value;
     let result = post(&app, &endpoint, owner, &wire).await;
-    assert_eq!(result.status(), expected, "{field}");
+    assert_eq!(result.status(), expected);
     if expected == StatusCode::CONFLICT {
       empty_conflict(result).await;
     }

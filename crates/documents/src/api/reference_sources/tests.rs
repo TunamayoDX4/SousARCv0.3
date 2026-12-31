@@ -14,6 +14,10 @@ use sousarc_model::{
   Entry, Kind, User, Workshop, external::ExternalAccess,
 };
 use sousarc_store::{Batch, Record, SharedStore, Store};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::sync::{Arc, Mutex};
 use tower::ServiceExt;
 
@@ -423,8 +427,7 @@ async fn strict_input_and_one_limit_for_both_lists() {
   ] {
     assert_eq!(
       f.send(invalid.clone()).await.status(),
-      StatusCode::BAD_REQUEST,
-      "{invalid}"
+      StatusCode::BAD_REQUEST
     );
   }
   assert_eq!(

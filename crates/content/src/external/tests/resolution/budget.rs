@@ -1,5 +1,9 @@
 use super::*;
-use sousarc_ssdf::resolution::MAX_BYTES;
+use sousarc_logging::{
+  Code, Event, Level, Operation, Outcome, Record, Stage,
+};
+use sousarc_ssdf::resolution::{Issue, MAX_BYTES};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 const MIB: usize = 1024 * 1024;
 
@@ -85,6 +89,52 @@ fn root(ids: &[usize]) -> Value {
   root
 }
 
+fn check_partial(rows: &[Record], op: Operation) {
+  let mut partial = rows
+    .iter()
+    .filter(|r| r.code == Some(Code::PartialResult));
+  let row = partial.next().unwrap();
+  assert!(partial.next().is_none());
+  assert_eq!(row.event, Event::ResourceOperation);
+  assert_eq!(row.operation, Some(op));
+  assert_eq!(row.level, Level::Warn);
+  assert_eq!(row.stage, Some(Stage::Incomplete));
+  assert_eq!(row.outcome, Some(Outcome::Success));
+}
+
+async fn observed_export(
+  f: &Fixture,
+  path: &str,
+  limited: bool,
+) -> Value {
+  let (logger, sink) = crate::logging_tests::capture();
+  let reply = logger
+    .root()
+    .unwrap()
+    .scope(f.get("grant1", path))
+    .await;
+  assert_eq!(reply.status(), StatusCode::OK);
+  let rows = sink.rows();
+  let mut exports = rows.iter().filter(|r| {
+    r.event == Event::ResourceOperation
+      && r.operation == Some(Operation::DocumentExport)
+  });
+  let export = exports.next().unwrap();
+  assert!(exports.next().is_none());
+  if limited {
+    check_partial(&rows, Operation::DocumentExport);
+  } else {
+    assert_eq!(export.level, Level::Debug);
+    assert_eq!(export.stage, Some(Stage::Confirmed));
+    assert_eq!(export.outcome, Some(Outcome::Success));
+    assert_eq!(export.code, None);
+    assert!(
+      rows.iter().all(|r| r.code != Some(Code::PartialResult))
+    );
+  }
+  success(reply).await
+}
+
 #[tokio::test]
 async fn dependency_transfers_within_budget_and_skips_repeated_oversized_bodies()
  {
@@ -99,19 +149,19 @@ async fn dependency_transfers_within_budget_and_skips_repeated_oversized_bodies(
       // the 9 MiB dependency has reduced the remaining budget.
       *f.a.annotated_body.lock().unwrap() = Some(root(&[5]));
       f.a.generation.fetch_add(1, SeqCst);
-      let view = success(f.get("grant1", &path).await).await;
+      let view = observed_export(&f, &path, false).await;
       assert_eq!(view["diagnostics"], json!([]));
       f.a.references.reads.lock().unwrap().clear();
     }
     *f.a.annotated_body.lock().unwrap() =
       Some(root(&[1, 2, 3, 4, 4, 5, 6]));
     f.a.generation.fetch_add(1, SeqCst);
-    let view = success(f.get("grant1", &path).await).await;
+    let view = observed_export(&f, &path, true).await;
     let reads = std::mem::take(
       &mut *f.a.references.reads.lock().unwrap(),
     );
     let sent = reads.iter().map(|r| r.2).sum::<usize>();
-    assert!(sent <= MAX_BYTES, "{reads:?}");
+    assert!(sent <= MAX_BYTES);
     let ids: Vec<_> = reads.iter().map(|r| r.0).collect();
     assert_eq!(
       ids,
@@ -154,8 +204,24 @@ async fn receiver_bounds_successful_replies_and_propagates_authority_errors()
     "/documents/{id}/export?resolution=resolved&format=annotated"
   );
   *f.a.annotated_body.lock().unwrap() = Some(root(&[1, 7]));
-  let view = success(f.get("grant1", &path).await).await;
+  let view = observed_export(&f, &path, true).await;
   assert_eq!(view["diagnostics"][0]["issue"], "limit");
+  let (logger, sink) = crate::logging_tests::capture();
+  let rpc = logger
+    .root()
+    .unwrap()
+    .scope(f.tool(
+      "get_document",
+      json!({"handle":id,"format":"markdown"}),
+    ))
+    .await;
+  assert!(
+    rpc["result"]["content"][0]["text"]
+      .as_str()
+      .unwrap()
+      .contains(Issue::Limit.message())
+  );
+  check_partial(&sink.rows(), Operation::DocumentRead);
   *f.a.annotated_body.lock().unwrap() = Some(root(&[8]));
   f.a.generation.fetch_add(1, SeqCst);
   assert_eq!(

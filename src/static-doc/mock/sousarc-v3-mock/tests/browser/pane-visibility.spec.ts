@@ -36,18 +36,16 @@ async function expectLayout(page: Page, navOpen: boolean, chatOpen: boolean) {
 }
 
 for (const width of [1440, 1024]) {
-  test(`pane toggles reclaim the full column width and keep the footer compact at ${width}px`, async ({ page }, testInfo) => {
+  test(`pane toggles reclaim the full column width and keep the footer compact at ${width}px`, async ({ page }) => {
     await page.setViewportSize({ width, height: 720 })
     await ready(page)
     const navToggle = page.locator('footer button[aria-controls="doc-nav"]')
     const chatToggle = page.locator('footer button[aria-controls="side-chat"]')
     await expectLayout(page, true, true)
-    await page.screenshot({ path: testInfo.outputPath('both-panes-open.png') })
     await navToggle.click()
     await expectLayout(page, false, true)
     await chatToggle.click()
     await expectLayout(page, false, false)
-    await page.screenshot({ path: testInfo.outputPath('both-panes-closed.png') })
     await navToggle.click()
     await expectLayout(page, true, false)
     await chatToggle.click()

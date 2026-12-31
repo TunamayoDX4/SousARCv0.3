@@ -2,6 +2,7 @@ mod transfer;
 pub(super) use transfer::serial_id;
 
 use super::{Editor, editable, msgpack_body, valid_id};
+use crate::observe;
 use crate::{
   api::{ApiError, ApiResult, Owner, msgpack},
   catalog::{
@@ -18,6 +19,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use sousarc_logging::{Operation, Stage};
 use sousarc_model::{
   DeletedItem, Entry, Kind, LibraryCommand, LibraryResult,
   Scope, Workshop,
@@ -71,6 +73,23 @@ pub(super) async fn command(
     msgpack_body(request, editor.request_limit).await?;
   let input: LibraryCommand =
     decode_named(&bytes).map_err(|_| INVALID)?;
+  let operation = if request_id(&input).is_some() {
+    Operation::LibraryChange
+  } else {
+    Operation::DocumentRead
+  };
+  let result = execute(owner, editor, input).await;
+  if let Err(error) = &result {
+    observe::rejected(operation, Stage::Verify, error.0).await;
+  }
+  result
+}
+
+async fn execute(
+  owner: Uuid,
+  editor: Editor,
+  input: LibraryCommand,
+) -> ApiResult {
   let ns = Namespace::Owner(owner);
   let request = request_id(&input)
     .map(|id| {
@@ -98,6 +117,10 @@ pub(super) async fn command(
     {
       let completed: Completed = decode(&bytes)?;
       return if completed.fingerprint == *fingerprint {
+        observe::success(
+          Operation::DocumentReplay,
+          Stage::Reused,
+        );
         msgpack(&completed.result)
       } else {
         Err(CONFLICT)
@@ -147,8 +170,16 @@ pub(super) async fn command(
           .writes
           .push((key.clone(), Some(encode(&completed)?)));
         if editor.store.commit(batch).await? {
+          let stage = match input {
+            LibraryCommand::Delete { .. } => Stage::Deleted,
+            LibraryCommand::Restore { .. } => Stage::Recover,
+            LibraryCommand::Paste { .. } => Stage::Commit,
+            _ => Stage::Created,
+          };
+          observe::success(Operation::LibraryChange, stage);
           return msgpack(&completed.result);
         }
+        observe::retry(Operation::LibraryChange);
       }
       (_, outcome) => {
         // A concurrent retry can commit the receipt while validation is
@@ -160,6 +191,13 @@ pub(super) async fn command(
         if now == local && shared == global {
           let mut result = outcome?;
           result.revision = token;
+          observe::resource(
+            Operation::DocumentRead,
+            Stage::Verify,
+            sousarc_logging::Level::Debug,
+            sousarc_logging::Outcome::Success,
+            None,
+          );
           return msgpack(&result);
         }
       }
@@ -209,10 +247,12 @@ impl Library<'_> {
       return Ok(None);
     };
     let limit = self.editor.max_bytes;
-    tokio::task::spawn_blocking(move || unpack(&bytes, limit))
-      .await
-      .context("join library document read")?
-      .map(Some)
+    crate::observe::spawn_blocking(move || {
+      unpack(&bytes, limit)
+    })
+    .await
+    .context("join library document read")?
+    .map(Some)
   }
 
   async fn apply(

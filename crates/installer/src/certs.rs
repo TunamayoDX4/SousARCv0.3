@@ -11,13 +11,15 @@ pub(crate) use server::{
 use crate::{
   RollbackFailed, check_absent, config::regular_file_exists,
 };
-use anyhow::{Context, Result, anyhow, ensure};
+use anyhow::{Context, Result, ensure};
 use sousarc_layout::{Layout, Role, check_path};
 use std::{
   fs,
   path::{Path, PathBuf},
-  process::Command,
 };
+
+#[cfg(windows)]
+use std::process::Command;
 
 const OUTPUTS: [&str; 9] = [
   "public-ca.pem",
@@ -40,10 +42,7 @@ pub fn generate(dir: &Path) -> Result<()> {
   generate_files(dir, &destinations, |scratch| {
     issue(scratch, Profile::Development)
   })?;
-  println!(
-    "Development certificates generated in {}",
-    crate::display::path(dir)
-  );
+  crate::diagnostic::Progress::DevCertificates.send()?;
   Ok(())
 }
 
@@ -64,21 +63,12 @@ fn generate_files(
   }
   for (index, dest) in destinations.iter().enumerate() {
     if let Err(error) = publish(stage.path(), dest) {
-      let mut failures = Vec::new();
+      let mut failed = false;
       for path in destinations[..index].iter().rev() {
-        if let Err(cleanup) = fs::remove_file(path) {
-          failures.push(format!(
-            "{}: {cleanup}",
-            crate::display::path(path)
-          ));
-        }
+        failed |= fs::remove_file(path).is_err();
       }
-      if !failures.is_empty() {
-        return Err(anyhow!(
-          "Publish {}: {error}; remove newly generated files: {}",
-          crate::display::path(dest),
-          failures.join(", ")
-        ).context(RollbackFailed));
+      if failed {
+        return Err(error.context(RollbackFailed));
       }
       return Err(error).with_context(|| {
         format!("Publish {}", crate::display::path(dest))
@@ -128,7 +118,7 @@ pub(crate) fn stage_development(
   stage: &Path,
   generate_when_absent: bool,
 ) -> Result<Vec<PathBuf>> {
-  let mut missing = Vec::new();
+  let mut missing = false;
   let mut count = 0;
   for (role, names) in DEPLOYED {
     let tls = Layout::new(existing, role).tls();
@@ -137,23 +127,18 @@ pub(crate) fn stage_development(
       if regular_file_exists(&path)? {
         count += 1;
       } else {
-        missing.push(path);
+        missing = true;
       }
     }
   }
-  if missing.is_empty()
+  if !missing
     || (count > 0 && configured_tls_present(existing)?)
   {
     return Ok(Vec::new());
   }
   ensure!(
     count == 0,
-    "Incomplete development TLS set. Restore the original missing files: {}",
-    missing
-      .iter()
-      .map(|path| path.display().to_string())
-      .collect::<Vec<_>>()
-      .join(", ")
+    "Incomplete development TLS set. Restore the original missing files."
   );
 
   if !generate_when_absent {
@@ -200,7 +185,7 @@ pub(crate) fn check_separation(
   for path in issued {
     ensure!(
       !other.contains(&path.canonicalize()?),
-      "公開 HTTPS と内部 TLS の保存先が重複しています。別のパスを指定してください。"
+      crate::diagnostic::Cause::Duplicate
     );
   }
   Ok(())
@@ -302,16 +287,14 @@ pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
 
 #[cfg(windows)]
 pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
-  let identity = Command::new("whoami.exe")
-    .args(["/user", "/fo", "csv", "/nh"])
-    .output()
-    .context("Read current Windows user SID")?;
-  ensure!(
-    identity.status.success(),
-    "whoami failed: {}",
-    identity.status
-  );
-  let identity = String::from_utf8_lossy(&identity.stdout);
+  let (status, identity) = crate::child::capture(
+    crate::child::command("whoami.exe")
+      .args(["/user", "/fo", "csv", "/nh"]),
+    8192,
+  )
+  .context("Read current Windows user SID")?;
+  ensure!(status.success(), "whoami failed");
+  let identity = String::from_utf8_lossy(&identity);
   let sid = identity
     .split('"')
     .find(|field| {
@@ -324,14 +307,14 @@ pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
     })
     .context("No SID in whoami output")?;
   icacls(
-    Command::new("icacls.exe")
+    crate::child::command("icacls.exe")
       .arg(path)
       .arg("/grant:r")
       .arg(format!("*{sid}:(OI)(CI)F")),
     "Grant certificate staging access to the current user",
   )?;
   icacls(
-    Command::new("icacls.exe")
+    crate::child::command("icacls.exe")
       .arg(path)
       .arg("/inheritancelevel:r"),
     "Remove inherited permissions from certificate staging",
@@ -341,6 +324,9 @@ pub(crate) fn restrict_stage(path: &Path) -> Result<()> {
 #[cfg(windows)]
 fn icacls(command: &mut Command, step: &str) -> Result<()> {
   let status = command
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
     .status()
     .with_context(|| format!("{step}: icacls.exe"))?;
   ensure!(status.success(), "{step}: {status}");
@@ -352,18 +338,19 @@ fn openssl(
   step: &str,
   args: &[&str],
 ) -> Result<Vec<u8>> {
-  let output = Command::new("openssl")
-    .current_dir(dir)
-    .args(args)
-    .output()
-    .with_context(|| format!("{step}: start OpenSSL"))?;
-  // Key material and input values must never enter diagnostics.
-  ensure!(
-    output.status.success(),
-    "{step}: OpenSSL {}",
-    output.status
-  );
-  Ok(output.stdout)
+  let mut command = crate::child::command("openssl");
+  command.current_dir(dir).args(args);
+  let (status, bytes) = if (args.contains(&"-pubout")
+    && !args.contains(&"-out"))
+    || args.contains(&"-text")
+    || args.contains(&"-text_pub")
+  {
+    crate::child::capture(&mut command, 16 * 1024)?
+  } else {
+    (command.status()?, Vec::new())
+  };
+  ensure!(status.success(), "{step}: OpenSSL failed");
+  Ok(bytes)
 }
 
 #[derive(Clone, Copy)]

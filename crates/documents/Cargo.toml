@@ -4,6 +4,8 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+sousarc-logging.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
 zip = { version = "4", default-features = false }
 tempfile = "3"
 tokio-util = { version = "0.7", features = ["io"] }
@@ -25,11 +27,11 @@ sousarc-search = { path = "../search" }
 sousarc-ssdf = { path = "../ssdf" }
 sousarc-store.workspace = true
 tokio.workspace = true
-tracing = "0.1"
 url = "2"
 uuid.workspace = true
 
 [dev-dependencies]
+sousarc-test-assertions.workspace = true
 sousarc-fjall = { path = "../fjall" }
 sousarc-postgres = { path = "../postgres" }
 tower = { version = "0.5", features = ["util"] }

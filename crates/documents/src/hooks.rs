@@ -29,9 +29,7 @@ pub enum EventType {
   DocumentUpdated,
 }
 
-#[derive(
-  Clone, Debug, Eq, PartialEq, Serialize, Deserialize,
-)]
+#[derive(Clone, Eq, PartialEq, Serialize, Deserialize)]
 pub struct DocumentEvent {
   pub event_id: String,
   pub request_id: String,
@@ -42,6 +40,17 @@ pub struct DocumentEvent {
   pub kind: Kind,
   pub revision: u64,
   pub event_type: EventType,
+}
+
+impl std::fmt::Debug for DocumentEvent {
+  fn fmt(
+    &self,
+    f: &mut std::fmt::Formatter<'_>,
+  ) -> std::fmt::Result {
+    f.debug_struct("DocumentEvent")
+      .field("event_type", &self.event_type)
+      .finish_non_exhaustive()
+  }
 }
 
 type Response =
@@ -55,20 +64,13 @@ pub struct DocumentHooks {
 }
 
 impl DocumentHooks {
-  /// The built-in consumer logs only identifiers.
+  /// Keep the existing durable subscriber. Delivery records the outcome
+  /// only after the queue entry has been acknowledged.
   pub fn standard() -> Self {
     let mut hooks = Self::default();
-    hooks.register("sousarc.trace.v1", |event| async move {
-      tracing::info!(
-        event_id = %event.event_id, request_id = %event.request_id,
-        owner = %event.owner, workshop = %event.workshop,
-        document = %event.document, parent = ?event.parent,
-        revision = event.revision, kind = ?event.kind,
-        event_type = ?event.event_type,
-        "document committed"
-      );
-      Ok(())
-    }).expect("unique built-in subscriber ID");
+    hooks
+      .register("sousarc.trace.v1", |_| async { Ok(()) })
+      .expect("unique built-in subscriber ID");
     hooks
   }
 

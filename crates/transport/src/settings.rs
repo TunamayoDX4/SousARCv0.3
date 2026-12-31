@@ -1,6 +1,8 @@
 use serde::de::DeserializeOwned;
 use serde_path_to_error::{Path as SerdePath, Segment};
-use sousarc_startup::{StartupError, io_cause};
+use sousarc_startup::{
+  StartupError, io_cause, setting_hint as hint,
+};
 use std::{fs, io, path::Path};
 
 pub fn settings<T: DeserializeOwned>(
@@ -62,7 +64,7 @@ pub fn decode<T: DeserializeOwned>(
     } else {
       parent.clone()
     };
-    let setting = hint(&candidate).map(|repair| (candidate.as_str(), repair))
+    let setting = hint(&candidate)
       .or_else(|| known_parent_hint(&parent));
     let cause = if missing.is_some() {
       "必須の設定項目がありません。"
@@ -132,116 +134,13 @@ fn located(
 // setting names from the same allowlist used for ordinary diagnostics.
 fn known_parent_hint(
   mut key: &str,
-) -> Option<(&str, &'static str)> {
+) -> Option<(&'static str, &'static str)> {
   loop {
-    if let Some(repair) = hint(key) {
-      return Some((key, repair));
+    if let Some(setting) = hint(key) {
+      return Some(setting);
     }
     key = key.rsplit_once('.')?.0;
   }
-}
-
-// These are help strings for project settings, not a second source of
-// validation rules. The real configuration types still decide what is valid.
-fn hint(key: &str) -> Option<&'static str> {
-  Some(match key {
-    "authority" | "content" | "auth" | "storage" | "images" => {
-      "設定例に沿って、この名前のテーブルと必須項目を記述してください。"
-    }
-    "authority.listen" => {
-      "IP アドレスとポートを文字列で指定してください。例 listen = \"127.0.0.1:9443\"。"
-    }
-    "content.listen" => {
-      "IP アドレスとポートを文字列で指定してください。例 listen = \"127.0.0.1:8443\"。"
-    }
-    "authority.cert"
-    | "authority.key"
-    | "authority.client_ca"
-    | "content.cert"
-    | "content.key"
-    | "content.authority_ca"
-    | "content.client_cert"
-    | "content.client_key" => {
-      "対応する PEM ファイルのパスを文字列で指定してください。相対パスは設定ファイルのディレクトリが基準です。"
-    }
-    "content.public_url" => {
-      "公開先を HTTPS URL で指定してください。例 public_url = \"https://example.test/sousarcv3\"。直下ではキーを省略できます。"
-    }
-    "content.authority_url" => {
-      "権威サーバーの HTTPS オリジンを指定してください。例 authority_url = \"https://localhost:9443\"。"
-    }
-    "content.ui_dir" => {
-      "ui_dir を削除してください。配備ルートの usr/share/sousarc/frontend を使います。"
-    }
-    "content.handle_store" => {
-      "handle_store を削除してください。配備ルートの var/lib/sousarc/content/db を使います。"
-    }
-    "authority.search_dictionary"
-    | "content.search_dictionary" => {
-      "usr/share/sousarc/dictionaries 内に展開した辞書のディレクトリ名を指定してください。例 search_dictionary = \"lindera-ipadic\"。"
-    }
-    "authority.max_document_bytes" => {
-      "バイト数を正の整数で指定してください。例 max_document_bytes = 134217728。"
-    }
-    "images.storages" => {
-      "画像ストレージの保存先名、kind と保存方式ごとの項目を設定例と照合してください。"
-    }
-    "images.max_upload_bytes" => {
-      "バイト数を正の整数で指定してください。例 max_upload_bytes = 33554432。"
-    }
-    "authority.max_relation_hops" => {
-      "1〜4294967295 の整数を指定してください。例 max_relation_hops = 8。"
-    }
-    "authority.batch_export_enabled" => {
-      "文書の一括取得の有効・無効を真偽値で指定してください。例 batch_export_enabled = false。"
-    }
-    "authority.session_idle_seconds" => {
-      "無操作期限を秒単位の正の整数で指定してください。例 session_idle_seconds = 86400。"
-    }
-    "authority.session_max_idle_seconds" => {
-      "無操作期限の上限を秒単位の正の整数で指定してください。例 session_max_idle_seconds = 604800。"
-    }
-    "storage.driver" => {
-      "driver = \"fjall\" または driver = \"postgresql\" を指定してください。"
-    }
-    "storage.path" => {
-      "path を削除してください。配備ルートの var/lib/sousarc/authority/db を使います。"
-    }
-    "storage.url_env" => {
-      "接続 URL を格納する環境変数の名前を指定してください。例 url_env = \"SOUSARC_DATABASE_URL\"。"
-    }
-    "auth.public_path" => {
-      "配置パスを末尾のスラッシュなしで指定してください。例 public_path = \"/sousarcv3\"。直下ではキーを省略してください。"
-    }
-    "auth.public_origin" => {
-      "ブラウザーからアクセスする HTTPS オリジンを指定してください。例 public_origin = \"https://localhost:8443\"。"
-    }
-    "auth.rp_id" => {
-      "公開オリジンに対応する WebAuthn のホスト名を指定してください。例 rp_id = \"localhost\"。"
-    }
-    "auth.api_verifier" | "auth.api_verifier.enabled" => {
-      "[auth.api_verifier] の enabled に \"http\" と \"mcp\" から選んだ配列を指定してください。例 enabled = [\"http\", \"mcp\"]。"
-    }
-    "auth.email_delivery_enabled" => {
-      "メール配送の有効・無効を真偽値で指定してください。例 email_delivery_enabled = false。"
-    }
-    "auth.smtp_host" => {
-      "SMTP サーバーのホスト名を文字列で指定してください。例 smtp_host = \"smtp.example.test\"。"
-    }
-    "auth.smtp_port" => {
-      "SMTP のポートを 1〜65535 の整数で指定してください。例 smtp_port = 587。"
-    }
-    "auth.smtp_tls" => {
-      "TLS の有効・無効を真偽値で指定してください。例 smtp_tls = true。"
-    }
-    "auth.mail_from" => {
-      "送信元メールアドレスを指定してください。例 mail_from = \"sousarc@example.test\"。"
-    }
-    "auth.smtp_username_env" | "auth.smtp_password_env" => {
-      "SMTP 認証に使うユーザー名とパスワードの環境変数名を組で指定してください。"
-    }
-    _ => return None,
-  })
 }
 
 #[cfg(test)]
@@ -268,18 +167,11 @@ mod tests {
     let error =
       decode::<Config>(file, input).unwrap_err().to_string();
     assert!(
-      error.contains("sousarc.toml（3行、10列）"),
-      "{error}"
+      error.contains("設定ファイル　（非表示）（3行、10列）")
     );
-    assert!(
-      error.contains("設定項目　authority.listen"),
-      "{error}"
-    );
-    assert!(
-      error.contains("listen = \"127.0.0.1:9443\""),
-      "{error}"
-    );
-    assert!(!error.contains("private-value"), "{error}");
+    assert!(error.contains("設定項目　authority.listen"));
+    assert!(error.contains("IP アドレスとポート"));
+    assert!(!error.contains("private-value"));
 
     let error = decode::<Config>(file, "[authority]")
       .unwrap_err()
@@ -292,7 +184,7 @@ mod tests {
       "[authority]\nlisten = \"127.0.0.1:9443\"",
     )
     .unwrap();
-    assert_eq!(config.authority.listen.port(), 9443);
+    assert!(config.authority.listen.port() == 9443);
   }
 
   #[test]

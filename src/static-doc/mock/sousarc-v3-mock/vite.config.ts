@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react()],
   appType: 'mpa',
   server: {
+    hmr: { overlay: false },
     fs: {
       allow: [
         searchForWorkspaceRoot(process.cwd()),

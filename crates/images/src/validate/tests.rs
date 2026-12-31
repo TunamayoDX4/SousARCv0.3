@@ -3,6 +3,7 @@ use image::{
   ImageEncoder, ImageFormat, Rgba, RgbaImage,
   codecs::{gif::GifEncoder, webp::WebPEncoder},
 };
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 
 use super::*;
 
@@ -27,10 +28,7 @@ fn accepted_formats_require_matching_signatures_and_a_complete_decode()
     let bytes = still(format);
     assert_eq!(validate(&bytes, mime).unwrap(), (4, 3));
     for prefix in 0..bytes.len() {
-      assert!(
-        validate(&bytes[..prefix], mime).is_err(),
-        "{format:?} at {prefix}"
-      );
+      assert!(validate(&bytes[..prefix], mime).is_err());
     }
     for (other_format, wrong_mime) in formats {
       if format != other_format {
@@ -52,7 +50,7 @@ fn dimension_limits_apply_before_decoding() {
   for size in
     [(0, 1), (1, 0), (16_385, 1), (1, 16_385), (8_001, 5_000)]
   {
-    assert!(pixel_count(size).is_err(), "{size:?}");
+    assert!(pixel_count(size).is_err());
   }
 
   let mut gif = still(ImageFormat::Gif);

@@ -1,4 +1,4 @@
-//! Only three authority sections reject unknown fields. Other sections
+//! Logging and strict Authority sections reject unknown fields. Other sections
 //! deliberately retain extensions, including disabled backend settings.
 use super::document::Path;
 use sousarc_layout::Role;
@@ -121,6 +121,42 @@ fn rejected(
   final_doc: &DocumentMut,
 ) -> Vec<Path> {
   let mut result = Vec::new();
+  let logging = Path::new("logging");
+  let mut known = vec![
+    "level",
+    "db_level",
+    "connection_level",
+    "slow_db_ms",
+    "segment_mib",
+    "operational_cap_mib",
+    "audit_cap_mib",
+    "application_days",
+    "db_days",
+    "connection_days",
+    "error_days",
+    "audit_days",
+    "rolling",
+  ];
+  unknown(
+    doc,
+    &logging.child("rolling"),
+    &["interval_seconds", "max_files"],
+    &mut result,
+  );
+  if role == Role::Authority {
+    known.push("authority");
+    unknown(
+      doc,
+      &logging.child("authority"),
+      &[
+        "key_rotation_days",
+        "deleted_lookup_days",
+        "pre_delete_history_days",
+      ],
+      &mut result,
+    );
+  }
+  unknown(doc, &logging, &known, &mut result);
   if role != Role::Authority {
     return result;
   }

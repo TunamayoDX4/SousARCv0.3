@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { once } from 'node:events'
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess } from 'node:child_process'
+import { childOutput } from '../tests/childProcess.ts'
 import { createInterface } from 'node:readline'
 import { readFile } from 'node:fs/promises'
 import { after, before, test, type TestContext } from 'node:test'
@@ -12,20 +13,20 @@ let browser: Browser
 let origin: string
 
 before(async () => {
-  const output = execFileSync('cargo', [
+  const output = childOutput('build', 'cargo', [
     'build', '--locked', '-p', 'sousarc-webauthn', '--example', 'preflight', '--message-format=json',
-  ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 })
+  ], { maxBuffer: 8 * 1024 * 1024 })
   const application = output.trim().split('\n').map(line => JSON.parse(line))
     .find(artifact => artifact.target?.name === 'preflight' && artifact.executable)
   assert.ok(application)
   const child = spawn(application.executable, [], {
-    env: { ...process.env, SOUSARC_FIDO2_PORT: '0' }, stdio: ['ignore', 'pipe', 'inherit'],
+    env: { SystemRoot: process.env.SystemRoot, SOUSARC_FIDO2_PORT: '0' }, stdio: ['ignore', 'pipe', 'ignore'],
   })
   server = child
   const ready = createInterface({ input: child.stdout })
   const address = await new Promise<string>((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error('検証サーバーが起動しません。')), 12000)
-    child.once('error', reject)
+    child.once('error', () => reject(new Error('検証サーバーが起動しません。')))
     ready.once('close', () => { clearTimeout(timer); reject(new Error('検証サーバーが終了しました。')) })
     ready.on('line', line => {
       const match = line.match(/http:\/\/localhost:\d+\//)
@@ -49,7 +50,11 @@ after(async () => {
 })
 
 async function setup(t: TestContext, transport: 'usb' | 'nfc', auto = true) {
-  const page = await browser.newPage()
+  const page = await browser.newPage({ permissions: ['clipboard-read', 'clipboard-write'] })
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
+  page.on('console', message => { if (message.args().length && message.type() === 'error') errors++ })
+  t.after(() => assert.equal(errors, 0))
   t.after(() => page.close())
   page.setDefaultTimeout(6000)
   const cdp = await page.context().newCDPSession(page)
@@ -64,11 +69,16 @@ async function setup(t: TestContext, transport: 'usb' | 'nfc', auto = true) {
   const report = async () => {
     const [download] = await Promise.all([page.waitForEvent('download'), button('JSON 保存').click()])
     const raw = await readFile(await download.path(), 'utf8')
+    await button('コピー').click()
+    await expect(page.getByText('ログをコピーしました。')).toBeVisible()
+    const copied = await page.evaluate(() => navigator.clipboard.readText())
+    assert.equal(copied === raw, true)
     const { format, entries } = JSON.parse(raw) as { format: string; entries: Entry[] }
-    assert.equal(format, 'sousarc-fido2-1')
-    // Never echo a failed privacy check's input in the test reporter.
-    const forbidden = /"((raw)?id|clientDataJSON|authenticatorData|signature|publicKey|userHandle|challenge(_id)?|attestationObject|pin|session|token|cookie)"\s*:/i
-    assert.equal(forbidden.test(raw), false)
+    assert.equal(format === 'sousarc-fido2-1', true)
+    assert.ok(entries.length > 0)
+    const allowed = ['attempt', 'elapsedMs', 'action', 'phase', 'outcome', 'reason']
+    assert.ok(entries.every(entry => Object.keys(entry).every(key => allowed.includes(key))))
+    assert.equal(raw.includes('TEST_PRIVATE_DATA'), false)
     assert.equal(/[a-zA-Z0-9_-]{40,}/.test(raw), false)
     return entries
   }
@@ -87,15 +97,15 @@ for (const transport of ['usb', 'nfc'] as const) {
     const entries = await report()
     const read = entries.filter(e => e.phase === 'wasm')
     assert.equal(read.length, 3)
-    assert.equal(read[0].data.transports, transport)
-    assert.equal(read[0].data.algorithm, 'ES256')
-    assert.equal(read[0].data.resident, 'no')
-    assert.equal(read[0].data.attachment, 'cross-platform')
-    for (const entry of read) {
-      assert.equal(entry.data.UP, true)
-      assert.equal(entry.data.UV, true)
-      assert.equal(entry.data.rpMatch, true)
-      assert.equal(entry.data.AT, entry.action === 'register')
+    const observations = page.locator('.timeline .fields')
+    await expect(observations).toHaveCount(3)
+    for (const field of ['transports=' + transport, 'algorithm=ES256', 'resident=no', 'attachment=cross-platform']) {
+      await expect(observations.first()).toContainText(field)
+    }
+    for (const [index, entry] of read.entries()) {
+      for (const field of ['UP=true', 'UV=true', 'rpMatch=true', 'AT=' + (entry.action === 'register')]) {
+        await expect(observations.nth(index)).toContainText(field)
+      }
     }
     assert.equal(entries.filter(e => e.phase === 'finish' && e.outcome === 'ok').length, 3)
     assert.equal(entries.filter(e => e.outcome === 'error').length, 0)
@@ -120,7 +130,7 @@ test('ログイン候補が配列でない場合、その内容を記録せず�
   const entries = await report()
   assert.equal(JSON.stringify(entries).includes('TEST_PRIVATE_DATA'), false)
   assert.equal(entries.at(-1)?.phase, 'start')
-  assert.equal(entries.at(-1)?.data.reason, 'format')
+  assert.equal(entries.at(-1)?.reason, 'format')
 })
 
 test('キーを待つ間に中止すると完了要求を送らず、次の試行で登録できる', async t => {
@@ -153,7 +163,7 @@ test('ブラウザーの未加工エラーを記録せず、サーバーに拒�
   await register.click()
   await expect(register).toBeEnabled()
   const denied = await report()
-  assert.equal(denied.at(-1)?.data.reason, 'NotAllowedError')
+  assert.equal(denied.at(-1)?.reason, 'NotAllowedError')
   assert.ok(!JSON.stringify(denied).includes('TEST_PRIVATE_DATA'))
   await register.click()
   await expect(login).toBeEnabled()
@@ -163,7 +173,7 @@ test('ブラウザーの未加工エラーを記録せず、サーバーに拒�
   await login.click()
   await expect(login).toBeEnabled()
   const rejected = await report()
-  assert.equal(rejected.at(-1)?.data.reason, 'proof')
+  assert.equal(rejected.at(-1)?.reason, 'proof')
   assert.equal(rejected.at(-1)?.outcome, 'error')
   assert.ok(!JSON.stringify(rejected).includes('TEST_PRIVATE_DATA'))
   await expect(page.getByText('検証成功。', { exact: false })).toHaveCount(0)

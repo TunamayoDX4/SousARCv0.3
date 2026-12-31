@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test'
-import { execFileSync } from 'node:child_process'
+import { childOutput } from '../childProcess.ts'
 import { randomInt, randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
@@ -37,14 +37,14 @@ export async function mailToken(harness: Harness, previous: string[] = []) {
   )
   await expect.poll(async () => Boolean(await newMail())).toBe(true)
   const mail = await readFile(join(harness.maildir, (await newMail())!))
-  const body = execFileSync('python3', ['-c', `
+  const body = childOutput('mail', 'python3', ['-c', `
 import email
 import email.policy
 import sys
 
 message = email.message_from_binary_file(sys.stdin.buffer, policy=email.policy.default)
 print(message.get_body(preferencelist=('plain',)).get_content(), end='')
-`], { input: mail, encoding: 'utf8', stdio: ['pipe', 'pipe', 'ignore'] })
+`], { input: mail })
   const token = /^確認値\r?\n([A-Za-z0-9_-]{43})\s*$/m.exec(body)?.[1]
   if (!token) throw new Error('メール確認値を読み取れませんでした')
   return token

@@ -392,6 +392,26 @@ async fn rebuild(
   max_bytes: usize,
   force: bool,
 ) -> Result<()> {
+  let result =
+    rebuild_index(store, owner, max_bytes, force).await;
+  if result.is_err() {
+    crate::observe::resource(
+      sousarc_logging::Operation::SearchReindex,
+      sousarc_logging::Stage::Prepare,
+      sousarc_logging::Level::Error,
+      sousarc_logging::Outcome::Failure,
+      Some(sousarc_logging::Code::UnknownFailure),
+    );
+  }
+  result
+}
+
+async fn rebuild_index(
+  store: &SharedStore,
+  owner: Uuid,
+  max_bytes: usize,
+  force: bool,
+) -> Result<()> {
   let local = Namespace::Owner(owner);
   let global = Namespace::Global;
 
@@ -477,9 +497,19 @@ async fn rebuild(
         }
       }
     }
-    if batch.writes.is_empty() || store.commit(batch).await? {
+    if batch.writes.is_empty() {
       return Ok(());
     }
+    if store.commit(batch).await? {
+      crate::observe::success(
+        sousarc_logging::Operation::SearchReindex,
+        sousarc_logging::Stage::Commit,
+      );
+      return Ok(());
+    }
+    crate::observe::retry(
+      sousarc_logging::Operation::SearchReindex,
+    );
   }
 }
 

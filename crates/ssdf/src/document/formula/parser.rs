@@ -301,7 +301,7 @@ impl<'s> Parser<'s> {
     Err(self.issue("文字列を閉じてください"))
   }
 
-  fn emit(&mut self, start: usize, op: Op) -> Result<()> {
+  fn emit_op(&mut self, start: usize, op: Op) -> Result<()> {
     if self.instructions.len() >= MAX_NODES {
       return Err(Issue::new(
         start,
@@ -353,12 +353,12 @@ impl<'s> Parser<'s> {
             "符号は数値にだけ付けられます",
           ));
         }
-        self.emit(start, Op::Sign(c == '-'))?;
+        self.emit_op(start, Op::Sign(c == '-'))?;
         Kind::Number
       }
       Some('"') => {
         let value = self.string()?;
-        self.emit(start, Op::Text(value))?;
+        self.emit_op(start, Op::Text(value))?;
         Kind::Text
       }
       Some('0'..='9') => {
@@ -377,7 +377,7 @@ impl<'s> Parser<'s> {
               "有限の十進数を入力してください",
             )
           })?;
-        self.emit(start, Op::Number(n))?;
+        self.emit_op(start, Op::Number(n))?;
         Kind::Number
       }
       _ => self.call(start)?,
@@ -401,7 +401,7 @@ impl<'s> Parser<'s> {
           "計算には数値が必要です。セルの数値は .number() で取得してください",
         ));
       }
-      self.emit(at, Op::Binary(op))?;
+      self.emit_op(at, Op::Binary(op))?;
     }
     Ok(kind)
   }
@@ -475,7 +475,7 @@ impl<'s> Parser<'s> {
       "selected" => {
         self.expect('(')?;
         let kind = self.access(true)?;
-        self.emit(start, Op::Selected(kind))?;
+        self.emit_op(start, Op::Selected(kind))?;
         return Ok(kind);
       }
       "result" => return self.result(start),
@@ -492,14 +492,14 @@ impl<'s> Parser<'s> {
         self.require_cell(start)?;
         self.expect('(')?;
         self.expect(')')?;
-        self.emit(start, Op::Index(axis))?;
+        self.emit_op(start, Op::Index(axis))?;
         return Ok(Kind::Number);
       }
       "row_count" | "column_count" => {
         self.expect('(')?;
         let table = self.table()?;
         self.expect(')')?;
-        self.emit(start, Op::Count(table, axis))?;
+        self.emit_op(start, Op::Count(table, axis))?;
         return Ok(Kind::Number);
       }
       "row_header" | "column_header" => {
@@ -542,7 +542,7 @@ impl<'s> Parser<'s> {
       }
     };
     let kind = self.extraction()?;
-    self.emit(start, Op::Read(reference, kind))?;
+    self.emit_op(start, Op::Read(reference, kind))?;
     Ok(kind)
   }
 
@@ -569,7 +569,7 @@ impl<'s> Parser<'s> {
     let kind = Kind::try_from(self.string()?)
       .map_err(|message| Issue::new(at, self.pos, message))?;
     self.expect(')')?;
-    self.emit(start, Op::Result(region, output, kind))?;
+    self.emit_op(start, Op::Result(region, output, kind))?;
     Ok(kind)
   }
 

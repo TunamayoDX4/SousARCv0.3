@@ -30,14 +30,18 @@ pub(crate) fn prepare(
     roles: &servers,
     web: roles.contains(&Role::Content).then_some(release),
   };
-  compile::stage(workspace, stage.path(), &plan)?;
-  let digest = bundle::write(stage.path(), roles)?;
+  let digest = if plan.includes_logs() {
+    compile_payload(workspace, stage.path(), &plan)?
+  } else {
+    compile::stage(workspace, stage.path(), &plan)?;
+    bundle::write(stage.path(), roles)?
+  };
   crate::check_absent(&out)?;
   fs::rename(stage.path(), &out)?;
-  println!(
-    "システム用の準備物  {}\nSHA-256  {digest}\n管理者は信頼できる xtask で deploy または update --dest / --from DIR --sha256 HEX を実行してください。",
-    out.display()
-  );
+  sousarc_installer::diagnostic::Progress::Bundle(
+    sousarc_installer::diagnostic::Fingerprint::new(&digest)?,
+  )
+  .send()?;
   Ok(())
 }
 
@@ -97,7 +101,11 @@ pub(crate) fn compile_payload(
   spec: &compile::Plan<'_>,
 ) -> Result<String> {
   compile::stage(workspace, payload, spec)?;
-  bundle::write_v2(payload, spec.roles, spec.web, spec.mode)
+  if spec.includes_logs() {
+    bundle::write_v3(payload, spec.roles, spec.web, spec.mode)
+  } else {
+    bundle::write_v2(payload, spec.roles, spec.web, spec.mode)
+  }
 }
 
 pub(crate) fn prepare_local(
@@ -118,7 +126,7 @@ pub(crate) fn prepare_local(
         *debug,
       )
     }
-    Task::Update(options) => SourcePlan::update(
+    Task::Update { options, .. } => SourcePlan::update(
       root,
       options.target,
       options.release,

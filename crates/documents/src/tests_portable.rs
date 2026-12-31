@@ -6,6 +6,10 @@ use super::{
 use serde_json::Value;
 use sousarc_document_archive::{Archive, Item, codec};
 use sousarc_model::{EditSnapshot, external::DocumentLink};
+use sousarc_test_assertions::{
+  assert_eq_redacted as assert_eq,
+  assert_ne_redacted as assert_ne,
+};
 use std::io::{Read, Seek};
 
 #[path = "tests_portable/body.rs"]
@@ -27,8 +31,15 @@ impl Fixture {
   }
 
   async fn at(public_base: &str) -> Self {
-    let owner = user("owner");
     let store: SharedStore = Arc::new(Memory::default());
+    Self::with_store(public_base, store).await
+  }
+
+  async fn with_store(
+    public_base: &str,
+    store: SharedStore,
+  ) -> Self {
+    let owner = user("owner");
     let dir = tempfile::tempdir().unwrap();
     let images = sousarc_images::ImageService::start(
       store.clone(),
@@ -96,12 +107,7 @@ impl Fixture {
     let code = res.status();
     let body =
       to_bytes(res.into_body(), MAX_BYTES).await.unwrap();
-    assert_eq!(
-      code,
-      status,
-      "{path} {}",
-      String::from_utf8_lossy(&body)
-    );
+    assert_eq!(code, status);
     serde_json::from_slice(&body).unwrap()
   }
 
@@ -178,6 +184,167 @@ async fn head(
     .body(Body::empty())
     .unwrap();
   f.routes.clone().oneshot(req).await.unwrap()
+}
+
+#[tokio::test]
+async fn logged_publication_survives_disconnection_and_lost_commit_reply()
+ {
+  use sousarc_logging::{Operation, Outcome, Stage};
+  use tokio::{
+    sync::Notify,
+    time::{Duration, timeout},
+  };
+
+  #[derive(Default)]
+  struct Gate {
+    store: Memory,
+    reached: Notify,
+    release: Notify,
+  }
+  #[async_trait]
+  impl Store for Gate {
+    async fn get(&self, key: &str) -> Result<Option<Vec<u8>>> {
+      self.store.get(key).await
+    }
+    async fn scan(&self, prefix: &str) -> Result<Vec<Record>> {
+      self.store.scan(prefix).await
+    }
+    async fn commit_before(
+      &self,
+      batch: Batch,
+      expires: Option<u64>,
+    ) -> Result<bool> {
+      if batch.writes.iter().any(|(key, _)| {
+        key.starts_with("documents/receipt/")
+          && key.contains("/transfer/")
+      }) {
+        self.reached.notify_one();
+        self.release.notified().await;
+        assert!(
+          self.store.commit_before(batch, expires).await?
+        );
+        anyhow::bail!("K09_PRIVATE_commit_reply")
+      }
+      self.store.commit_before(batch, expires).await
+    }
+  }
+  timeout(Duration::from_secs(5), async {
+    let gate = Arc::new(Gate::default());
+    let f = Fixture::with_store(READER_ORIGIN, gate.clone()).await;
+    let ticket = f.send("/document-downloads", json!({"key":MONEY,"format":"ssdf"}), StatusCode::OK).await;
+    let path = format!("/document-downloads/{}", ticket["id"].as_str().unwrap());
+    let response = get(&f.routes, &path, Some(&f.owner)).await;
+    let bytes = to_bytes(response.into_body(), MAX_BYTES).await.unwrap();
+    let url = f.upload(bytes.to_vec()).await;
+    let request = apply(&f.prepare(&url, Some(MONEY), json!([])).await);
+    let path = format!("{url}/apply");
+    let (ctx, sink) = crate::observe::tests::capture();
+    ctx.clone().scope(async {
+      tokio::select! {
+        _ = gate.reached.notified() => {}
+        _ = f.send(&path, request.clone(), StatusCode::OK) => panic!("publication should be pending"),
+      }
+    }).await;
+    assert!(sink.rows(Operation::DocumentImport).is_empty());
+    gate.release.notify_one();
+    while sink.rows(Operation::DocumentImport).is_empty() {
+      tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let rows = sink.rows(Operation::DocumentImport);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].stage, Some(Stage::Confirmed));
+    assert_eq!(rows[0].trace_id, ctx.trace_id());
+    assert_eq!(rows[0].parent_span_id, Some(ctx.span_id()));
+    assert_eq!(rows[0].outcome, Some(Outcome::Success));
+    let replay = f.send(&path, request, StatusCode::OK).await;
+    assert_eq!(replay["entry"]["parent"], MONEY);
+  }).await.unwrap();
+}
+
+#[tokio::test]
+async fn logged_download_and_import_distinguish_ticket_body_and_replay()
+ {
+  use sousarc_logging::{Code, Operation, Outcome, Stage};
+  let f = Fixture::new().await;
+  let (ctx, sink) = crate::observe::tests::capture();
+  let (path, bytes) = ctx
+    .clone()
+    .scope(async {
+      let ticket = f
+        .send(
+          "/document-downloads",
+          json!({"key":MONEY,"format":"ssdf"}),
+          StatusCode::OK,
+        )
+        .await;
+      let path = format!(
+        "/document-downloads/{}",
+        ticket["id"].as_str().unwrap()
+      );
+      let res = head(&f, &path, &f.owner).await;
+      assert_eq!(res.status(), StatusCode::OK);
+      assert!(sink.rows(Operation::DocumentExport).is_empty());
+      let response =
+        get(&f.routes, &path, Some(&f.owner)).await;
+      assert_eq!(response.status(), StatusCode::OK);
+      (path, response.into_body())
+    })
+    .await;
+  drop(bytes);
+  let rows = sink.rows(Operation::DocumentExport);
+  assert_eq!(rows.len(), 2);
+  assert_eq!(rows[0].stage, Some(Stage::Commit));
+  assert_eq!(rows[1].code, Some(Code::BodyInterrupted));
+  assert_eq!(rows[1].trace_id, ctx.trace_id());
+  assert_eq!(
+    get(&f.routes, &path, Some(&f.owner)).await.status(),
+    StatusCode::NOT_FOUND
+  );
+
+  ctx
+    .clone()
+    .scope(async {
+      let ticket = f
+        .send(
+          "/document-downloads",
+          json!({"key":MONEY,"format":"ssdf"}),
+          StatusCode::OK,
+        )
+        .await;
+      let path = format!(
+        "/document-downloads/{}",
+        ticket["id"].as_str().unwrap()
+      );
+      let response =
+        get(&f.routes, &path, Some(&f.owner)).await;
+      let bytes = to_bytes(response.into_body(), MAX_BYTES)
+        .await
+        .unwrap();
+      let url = f.upload(bytes.to_vec()).await;
+      let plan = f.prepare(&url, Some(MONEY), json!([])).await;
+      let apply_path = format!("{url}/apply");
+      let request = apply(&plan);
+      let saved = f
+        .send(&apply_path, request.clone(), StatusCode::OK)
+        .await;
+      let replay =
+        f.send(&apply_path, request, StatusCode::OK).await;
+      assert_eq!(saved, replay);
+    })
+    .await;
+  let rows = sink.rows(Operation::DocumentImport);
+  assert_eq!(rows.len(), 2);
+  assert_eq!(rows[0].stage, Some(Stage::Commit));
+  assert_eq!(rows[1].stage, Some(Stage::Reused));
+  for row in rows {
+    assert_eq!(row.parent_span_id, Some(ctx.span_id()));
+    assert_eq!(row.trace_id, ctx.trace_id());
+    assert_eq!(row.outcome, Some(Outcome::Success));
+  }
+  let rows = sink.rows(Operation::DocumentExport);
+  assert_eq!(rows.len(), 4);
+  assert_eq!(rows[3].stage, Some(Stage::Body));
+  assert_eq!(rows[3].outcome, Some(Outcome::Success));
 }
 
 #[tokio::test]

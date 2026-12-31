@@ -1,5 +1,6 @@
 use super::*;
 use crate::catalog::{Group, OrderRecord};
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::io::{Cursor, Read};
 use zip::ZipArchive;
 
@@ -68,8 +69,7 @@ async fn assert_resolution_requires_strings(f: &Fixture) {
         )
         .await
         .status(),
-        StatusCode::BAD_REQUEST,
-        "resolution: {resolution}"
+        StatusCode::BAD_REQUEST
       );
     }
     for resolution in ["source", "resolved"] {
@@ -284,9 +284,9 @@ async fn scoped_dependencies_and_source_do_not_leak_outside_the_grant()
     &to_bytes(strict.into_body(), MAX_BYTES).await.unwrap(),
   )
   .unwrap();
-  assert_eq!(
-    error,
-    json!({"error":"unresolved","diagnostics":[{"key":f.book.key,"node_handle":"Q000000002A","issue":"unavailable"}]})
+  assert!(
+    error
+      == json!({"error":"unresolved","diagnostics":[{"key":f.book.key,"node_handle":"Q000000002A","issue":"unavailable"}]})
   );
   let mut wider = f.grant(TargetKind::Workshop);
   wider.batch_export = true;

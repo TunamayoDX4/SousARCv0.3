@@ -2,8 +2,8 @@ import { expect, test } from '@playwright/test'
 import { book, settings, mockJson, openEditor } from './helpers.ts'
 
 test('fixed accessible tabs keep independent documents and expose only prototype editing controls', async ({ page }) => {
-  const errors: string[] = []
-  page.on('pageerror', (error) => errors.push(error.message))
+  let errors = 0
+  page.on('pageerror', () => { errors++ })
   const { panel, body } = await openEditor(page)
   const viewerTab = page.getByRole('tab', { name: 'Tab0 ビューア', exact: true })
   const editorTab = page.getByRole('tab', { name: 'Tab1 編集', exact: true })
@@ -41,13 +41,13 @@ test('fixed accessible tabs keep independent documents and expose only prototype
   await expect(viewerTab).toHaveAttribute('aria-selected', 'true')
   await viewerTab.press('ArrowRight')
   await expect(editorTab).toHaveAttribute('aria-selected', 'true')
-  expect(errors).toEqual([])
+  expect(errors).toBe(0)
 })
 
 test('draft fields and body survive tab and document round trips without changing the viewer or writing data', async ({ page }) => {
   const writes: string[] = []
   page.on('request', (request) => {
-    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(`${request.method()} ${request.url()}`)
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method())) writes.push(request.method())
   })
   const { panel, body } = await openEditor(page)
   await panel.getByRole('textbox', { name: '文書タイトル', exact: true }).fill('仮のスプライト設定')
@@ -180,7 +180,7 @@ test('paste and drop insert only plain text into the prototype body', async ({ p
   await expect(body.locator('b, em, img')).toHaveCount(0)
 })
 
-test('editor fields, toolbar, body and action footer remain usable at 1024px', async ({ page }, testInfo) => {
+test('editor fields, toolbar, body and action footer remain usable at 1024px', async ({ page }) => {
   await page.setViewportSize({ width: 1024, height: 640 })
   const { panel, body } = await openEditor(page)
   await page.getByRole('button', { name: 'スプライトの技術を開く', exact: true }).click()
@@ -194,7 +194,6 @@ test('editor fields, toolbar, body and action footer remain usable at 1024px', a
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true)
   await body.focus()
   await expect(body).toBeFocused()
-  await page.screenshot({ path: testInfo.outputPath('editor-layout.png') })
 })
 
 test('a failed source refresh and its retry preserve every dirty field and the editable body', async ({ page }) => {

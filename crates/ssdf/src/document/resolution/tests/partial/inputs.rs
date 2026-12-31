@@ -1,5 +1,6 @@
 //! Selections attached to formula cells and individual outputs, SSDF v15.
 use super::*;
+use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::collections::BTreeMap;
 
 fn wire(children: Vec<Value>) -> Value {
@@ -102,8 +103,7 @@ fn snapshots_recompute_cell_and_body_without_intermediate_cells()
       assert!(
         nodes
           .iter()
-          .any(|node| node.key == key(n) && node.text == text),
-        "{n} {text}"
+          .any(|node| node.key == key(n) && node.text == text)
       );
     }
     let mut calc = Resolver::calculation(
@@ -184,8 +184,7 @@ fn invalid_selections_and_wrong_placements_are_rejected_before_io()
       serde_json::from_value::<Document>(wire(vec![block(
         vec![o.clone()]
       )]))
-      .is_err(),
-      "{o}"
+      .is_err()
     );
   }
   let blocks =
@@ -297,11 +296,7 @@ fn blocks_and_cells_follow_nested_reads_and_keep_image_ownership()
       .is_empty()
   );
   let view = read(root, source);
-  assert!(
-    view.diagnostics.is_empty(),
-    "{:?}",
-    view.diagnostics
-  );
+  assert!(view.diagnostics.is_empty());
   let images = view
     .annotated(AnnotatedOptions::default())
     .unwrap()
@@ -362,9 +357,7 @@ fn self_referential_blocks_and_direct_cells_report_cycles() {
     .unwrap();
   assert_eq!(view.diagnostics.len(), 2);
   assert!(
-    view.diagnostics.iter().all(|d| d.issue == Issue::Cycle),
-    "{:?}",
-    view.diagnostics
+    view.diagnostics.iter().all(|d| d.issue == Issue::Cycle)
   );
 }
 
@@ -393,7 +386,7 @@ fn selected_blocks_charge_each_document_hop_once() {
     }
     assert!(session.needed().is_empty());
     let view = session.finish().unwrap();
-    assert_eq!(view.limited(), more, "{:?}", view.diagnostics);
+    assert_eq!(view.limited(), more);
     assert_eq!(
       view.markdown(&json!({})).unwrap().contains("終点"),
       !more
