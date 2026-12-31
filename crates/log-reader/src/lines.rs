@@ -10,6 +10,11 @@ use std::{
 
 pub(crate) const BUFFER: usize = 8192;
 
+// The wire limit includes the final LF, even when it has not arrived yet.
+fn oversized(len: usize, terminated: bool) -> bool {
+  len > MAX_LINE || (len == MAX_LINE && !terminated)
+}
+
 /// 保留は当該実体と一緒に保持する。超過後は LF まで数えるだけ。
 #[derive(Default)]
 pub(crate) struct Framer {
@@ -100,7 +105,7 @@ impl Framer {
       self.hash.update(part);
       if !self.oversized && !self.skipped {
         let len = self.bytes.len() + used;
-        if len > MAX_LINE || (len == MAX_LINE && lf.is_none()) {
+        if oversized(len, lf.is_some()) {
           self.oversized = true;
           self.bytes.clear();
         } else {
@@ -269,7 +274,10 @@ impl Tail {
       part.reverse();
       self.hash.update(part);
       if !self.line.oversized {
-        if self.line.bytes.len() + used > MAX_LINE {
+        if oversized(
+          self.line.bytes.len() + used,
+          self.terminated,
+        ) {
           self.line.bytes.clear();
           self.line.oversized = true;
         } else {

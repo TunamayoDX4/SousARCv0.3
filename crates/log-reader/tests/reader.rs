@@ -1346,6 +1346,48 @@ fn recent_follow_does_not_reimport_skipped_rows_on_append_or_rotation()
 }
 
 #[test]
+fn unfinished_tail_has_the_same_size_limit_in_both_directions()
+{
+  let tree = Tree::new();
+  let good = event(1).to_line().unwrap();
+  for size in [MAX_LINE - 1, MAX_LINE, MAX_LINE + 1] {
+    let mut raw = good.clone();
+    raw.resize(good.len() + size, b'x');
+    fs::write(tree.app(), raw).unwrap();
+    for scope in [Scope::All, Scope::Recent] {
+      let mut reader = tree
+        .scoped(Mode::Snapshot, scope)
+        .with_limits(Limits {
+          bytes: 8191,
+          ..Limits::default()
+        })
+        .unwrap();
+      let mut report = reader.scan().unwrap();
+      for _ in 0..3 {
+        if report.stop == Stop::Complete {
+          break;
+        }
+        report = reader.resume().unwrap();
+      }
+      assert_eq!(report.stop, Stop::Complete);
+      assert_eq!((report.matches, report.issue_count), (1, 1));
+      assert_eq!(
+        report.issues[0].position.byte,
+        good.len() as u64
+      );
+      assert_eq!(
+        report.issues[0].reason,
+        if size < MAX_LINE {
+          IssueKind::Unfinished
+        } else {
+          IssueKind::OversizedUnfinished
+        }
+      );
+    }
+  }
+}
+
+#[test]
 fn recent_corruption_and_pending_lines_preserve_real_offsets() {
   let tree = Tree::new();
   let mut raw = event(1).to_line().unwrap();

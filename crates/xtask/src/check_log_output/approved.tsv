@@ -465,6 +465,7 @@ fixture-io	crates/log-reader/tests/reader.rs		fn trace_and_reference_cycles ()	t
 fixture-io	crates/log-reader/tests/reader.rs		fn trace_and_reference_cycles ()	tree . write (& row)
 fixture-io	crates/log-reader/tests/reader.rs		fn trace_and_reference_cycles ()	tree . write (row)
 fixture-io	crates/log-reader/tests/reader.rs		fn trace_isolation_and_interrupt_on_related_navigation ()	fs :: write (tree . app () , bytes)
+fixture-io	crates/log-reader/tests/reader.rs		fn unfinished_tail_has_the_same_size_limit_in_both_directions ()	fs :: write (tree . app () , raw)
 fixture-io	crates/log-reader/tests/reader.rs	Tree	fn at (root : TempDir) -> Self	fs :: write (tree . path (* service , file) , [])
 fixture-io	crates/log-reader/tests/reader.rs	Tree	fn rotate (& self , day : & str , number : u32)	fs :: write (self . app () , [])
 fixture-io	crates/log-reader/tests/reader.rs	Tree	fn write (& self , row : & Record)	OpenOptions :: new () . append (true) . open (path) . unwrap () . write_all (& row . to_line () . unwrap ())
