@@ -155,7 +155,6 @@ pub fn render(frame: &mut Frame, app: &mut App) {
             Parent::Root => "根".into(),
             Parent::Present(id) => id.as_str().to_owned(),
             Parent::Missing => "親の記録なし".into(),
-            Parent::Withheld => "親は非表示".into(),
           };
           let head = by_id
             .get(&span.event)
@@ -172,8 +171,11 @@ pub fn render(frame: &mut Frame, app: &mut App) {
       scroll(frame, body, &rows, &mut app.location.scroll);
     }
     Page::Files => {
-      let rows =
+      let mut rows =
         app.progress.as_ref().map(files).unwrap_or_default();
+      if let Some(role) = app.form.undeployed() {
+        rows.insert(0, format!("未配備 {role}"));
+      }
       scroll(frame, body, &rows, &mut app.location.scroll);
     }
     Page::Help => {
@@ -184,6 +186,7 @@ pub fn render(frame: &mut Frame, app: &mut App) {
         "f 追従開始・休止・再開  Esc 中断  n 続きから読む",
         "/ 検索  ↑↓ 項目移動  ←→ 選択  Space 切替  Delete 全解除",
         "同じ項目は OR  異なる項目は AND  未選択はすべて",
+        "走査範囲は直近・全世代から選択  期間指定時は全世代",
         "検索語・開始・終了は伏字  期間は UTC で両端を指定",
         "YYYY-MM-DDTHH:mm:ss.sssZ  開始以上・終了未満",
         "Enter 適用  Esc 取消  q 終了  Ctrl+C 即時終了",
@@ -210,10 +213,10 @@ fn status(app: &App, width: u16) -> String {
     Stop::Cancelled => "中断",
     _ => "上限",
   };
-  let pending = if progress.cursor.is_some()
-    || !matches!(progress.stop, Stop::Waiting | Stop::Complete)
-  {
-    " 未検査あり"
+  let pending = if progress.files.iter().any(|file| {
+    file.skipped.is_some() || file.remaining.is_some()
+  }) {
+    " 未走査あり"
   } else {
     ""
   };
@@ -224,7 +227,7 @@ fn status(app: &App, width: u16) -> String {
     ""
   };
   let matched =
-    app.rows.iter().map(|row| row.copies).sum::<usize>();
+    app.rows.iter().map(|row| row.lines).sum::<usize>();
   let scanned = if matched as u64 == progress.lines {
     String::new()
   } else {
@@ -263,7 +266,6 @@ fn footer_text(app: &App, width: u16) -> &'static str {
 fn list(frame: &mut Frame, body: Rect, app: &mut App) {
   if app.rows.is_empty() {
     let text = match &app.progress {
-      Some(p) if p.no_matches() => "該当0件",
       Some(p)
         if p
           .files
@@ -283,8 +285,24 @@ fn list(frame: &mut Frame, body: Rect, app: &mut App) {
       Some(p) if p.issue_count != 0 => {
         "破損または欠落あり  i で確認"
       }
+      Some(p)
+        if p.files.iter().any(|f| {
+          f.skipped.is_some() || f.remaining.is_some()
+        }) =>
+      {
+        "未走査あり  i で確認"
+      }
       Some(p) if p.stop == Stop::Waiting => "追記待ち",
-      Some(_) => "未検査あり",
+      Some(p)
+        if p
+          .files
+          .iter()
+          .all(|f| f.state == FileState::Empty) =>
+      {
+        "空  i で確認"
+      }
+      Some(p) if p.no_matches() => "該当0件",
+      Some(_) => "走査範囲を i で確認",
       None => "読込中",
     };
     line(frame, body.y, text);
@@ -362,11 +380,12 @@ fn detail_lines(detail: &Detail, link: usize) -> Vec<String> {
       r.level, r.service, r.event, r.timestamp
     ),
     format!(
-      "{}  原本{} / 要約{}  複写{}{}",
+      "{}  原本{} / 要約{}  再配送{}{}",
       r.category,
       detail.originals,
       detail.summaries,
-      detail.originals + detail.summaries - 1,
+      detail.originals.saturating_sub(1)
+        + detail.summaries.saturating_sub(1),
       if detail.incomplete {
         "  照合未完"
       } else {
@@ -430,12 +449,13 @@ fn detail_lines(detail: &Detail, link: usize) -> Vec<String> {
 }
 
 fn position(p: Position) -> String {
+  let line =
+    p.line.map_or_else(String::new, |n| format!(" 行{n}"));
   format!(
-    "{} {} {} 行{} バイト{}",
+    "{} {} {}{line} バイト{}",
     p.target.source,
     p.target.service,
     p.generation.name(p.target.file),
-    p.line,
     p.byte
   )
 }
@@ -447,19 +467,40 @@ fn files(progress: &Progress) -> Vec<String> {
   }
   for file in &progress.files {
     let state = match file.state {
+      FileState::NotDeployed => "未配備",
       FileState::Missing => "未作成",
       FileState::Unreadable => "読取不能",
       FileState::Empty => "空",
+      FileState::Ready if file.scanned.is_empty() => "未走査",
       FileState::Ready => "読取済",
       FileState::Damaged => "破損あり",
     };
+    if matches!(
+      file.state,
+      FileState::NotDeployed
+        | FileState::Missing
+        | FileState::Unreadable
+    ) {
+      let p = file.position;
+      lines.push(format!(
+        "{state} {} {} {}",
+        p.target.source,
+        p.target.service,
+        p.generation.name(p.target.file)
+      ));
+      continue;
+    }
     let pending = if file.pending { " 保留" } else { "" };
+    let skipped =
+      file.skipped.as_ref().map_or_else(String::new, |r| {
+        format!(" 未走査 {}..{}", r.start, r.end)
+      });
     let remaining =
       file.remaining.as_ref().map_or_else(String::new, |r| {
-        format!(" 未検査 {}..{}", r.start, r.end)
+        format!(" 未走査 {}..{}", r.start, r.end)
       });
     lines.push(format!(
-      "{state} {} 走査 {}..{}{pending}{remaining}",
+      "{state} {} 走査 {}..{}{pending}{skipped}{remaining}",
       position(file.position),
       file.scanned.start,
       file.scanned.end

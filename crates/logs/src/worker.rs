@@ -1,7 +1,7 @@
 //! Reader の所有権は読取スレッドに限定する。画面へ渡すのは型付きの表示項目だけ。
 use sousarc_log_reader::{
-  Entry, Error, Interrupt, LogFile, Mode, Permission, Progress,
-  Publication, Query, Reader, Reference, Span, Stop,
+  Access, Deployment, Entry, Error, Interrupt, LogFile, Mode,
+  Progress, Query, Reader, Reference, Span, Stop,
 };
 use sousarc_log_schema::{
   Code, Event, Level, LogEventId, Outcome, Record, Service,
@@ -16,7 +16,7 @@ use std::{
 };
 
 pub struct Row {
-  pub copies: usize,
+  pub lines: usize,
   pub time: Timestamp,
   pub service: Service,
   pub level: Level,
@@ -32,7 +32,7 @@ impl Row {
   fn from_entry(entry: &Entry) -> Self {
     let r = &entry.record;
     Self {
-      copies: entry.locations.len(),
+      lines: entry.locations.len(),
       time: r.timestamp,
       service: r.service,
       level: r.level,
@@ -65,7 +65,7 @@ pub struct Detail {
 
 pub struct Snapshot {
   pub progress: Progress,
-  pub publication: Publication,
+  pub access: Access,
   pub history: Vec<LogEventId>,
   pub rows: Vec<Row>,
   pub detail: Option<Detail>,
@@ -82,8 +82,7 @@ pub struct OpenView {
 pub enum Action {
   Search(Box<Query>, Mode),
   Follow,
-  Poll,
-  Refresh,
+  Refresh(Mode),
   Resume,
   Select(LogEventId),
   Visit(LogEventId),
@@ -99,7 +98,7 @@ struct Cancel {
 impl Cancel {
   fn bind(&self, reader: &Reader) -> Result<(), Error> {
     let mut state =
-      self.state.lock().map_err(|_| Error::Revoked)?;
+      self.state.lock().map_err(|_| Error::Incomplete)?;
     let interrupt = reader.interrupt();
     if state.0 {
       interrupt.cancel();
@@ -136,7 +135,7 @@ pub struct Worker {
 }
 
 impl Worker {
-  pub fn start(permit: Permission) -> Result<Self, Error> {
+  pub fn start(deployment: Deployment) -> Result<Self, Error> {
     let (sender, jobs) = sync_channel::<Job>(8);
     let (results, receiver) = sync_channel(8);
     let thread = thread::Builder::new()
@@ -145,18 +144,18 @@ impl Worker {
         let mut reader = None;
         while let Ok(job) = jobs.recv() {
           let result = process(
-            &permit,
+            &deployment,
             &mut reader,
             &job.cancel,
             job.action,
             job.view,
           );
-          let revoked = matches!(
+          let denied = matches!(
             result,
-            Err(Error::Denied | Error::Revoked)
+            Err(Error::Denied | Error::NotDeployed)
           );
           if results.send((job.generation, result)).is_err()
-            || revoked
+            || denied
           {
             break;
           }
@@ -216,7 +215,7 @@ impl Worker {
       {
         Ok((
           _,
-          Err(error @ (Error::Revoked | Error::Denied)),
+          Err(error @ (Error::NotDeployed | Error::Denied)),
         )) => return Err(error),
         Ok((generation, result))
           if generation == self.generation =>
@@ -247,24 +246,17 @@ impl Drop for Worker {
 }
 
 fn process(
-  permit: &Permission,
+  deployment: &Deployment,
   current: &mut Option<Reader>,
   cancel: &Cancel,
   action: Action,
   mut view: OpenView,
 ) -> Result<Box<Snapshot>, Error> {
-  if permit.current().is_none() {
-    return Err(Error::Revoked);
-  }
   let action = match action {
     Action::Search(query, mode) => {
-      let permission = permit.clone();
       // 正規表現を含む条件が有効な場合だけ前回の Reader を置き換える。
-      let reader = Reader::open(
-        move || permission.current(),
-        *query,
-        mode,
-      )?;
+      let reader =
+        Reader::open(deployment.clone(), *query, mode)?;
       *current = Some(reader);
       None
     }
@@ -272,24 +264,22 @@ fn process(
   };
   let reader = current.as_mut().ok_or(Error::InvalidQuery)?;
   cancel.bind(reader)?;
+  let follow = matches!(action, Some(Action::Follow));
   let result = match action {
     None => reader.scan(),
     Some(Action::Follow) => reader.set_mode(Mode::Follow),
-    Some(Action::Poll) => reader.poll(),
+    Some(Action::Refresh(Mode::Follow)) => reader.poll(),
+    Some(Action::Refresh(Mode::Snapshot)) => reader.scan(),
     Some(Action::Resume) => reader.resume(),
-    Some(Action::Refresh) => reader.progress(),
     Some(Action::Select(id)) => {
-      reader.select(id)?;
       view.detail = true;
-      reader.progress()
+      reader.select(id).and_then(|()| reader.progress())
     }
     Some(Action::Visit(id)) => {
-      reader.visit(id)?;
-      reader.progress()
+      reader.visit(id).and_then(|()| reader.progress())
     }
     Some(Action::Back) => {
-      reader.back()?;
-      reader.progress()
+      reader.back().and_then(|()| reader.progress())
     }
     Some(Action::Trace(id)) => {
       view.trace = Some(id);
@@ -299,10 +289,26 @@ fn process(
       return Err(Error::InvalidQuery);
     }
   };
-  let changed = matches!(result, Err(Error::Incomplete));
-  let progress =
-    if changed { reader.resume()? } else { result? };
-  let publication = reader.publication();
+  match result.and_then(|p| snapshot(reader, p, view, false)) {
+    Err(Error::Incomplete) => {
+      // 読取中や表示モデルの構築中に実体が変われば、旧画面を引き継がない。
+      let mut progress = reader.resume()?;
+      if follow {
+        progress = reader.set_mode(Mode::Follow)?;
+      }
+      snapshot(reader, progress, OpenView::default(), true)
+    }
+    result => result,
+  }
+}
+
+fn snapshot(
+  reader: &mut Reader,
+  progress: Progress,
+  view: OpenView,
+  changed: bool,
+) -> Result<Box<Snapshot>, Error> {
+  let access = reader.access();
   let history = reader.history()?;
   let page = reader.page(0, progress.matches)?;
   let rows =
@@ -319,11 +325,8 @@ fn process(
     _ => Vec::new(),
   };
   reader.check()?;
-  if !publication.current() {
-    return Err(Error::Incomplete);
-  }
   Ok(Box::new(Snapshot {
-    publication,
+    access,
     history,
     progress,
     rows,
