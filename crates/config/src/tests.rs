@@ -116,7 +116,14 @@ fn logging_rejects_unknown_keys_duplicates_and_invalid_ranges()
   for (role, base) in
     [(Role::Authority, AUTHORITY), (Role::Content, CONTENT)]
   {
+    for value in ["[]", "['TRACE']", "['INFO','DEBUG','TRACE']"]
+    {
+      let text = format!("logging = {value}\n{base}");
+      assert!(validate(role, Path::new(FILE), &text).is_err());
+    }
     for suffix in [
+      "authority = []",
+      "authority = [7, 1, 1]",
       "private-key = 'private-value'",
       "path = '/private-value'",
       "filter = 'private-value'",

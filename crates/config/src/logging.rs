@@ -25,35 +25,40 @@ struct Overrides {
   connection_days: Option<u32>,
   error_days: Option<u32>,
   audit_days: Option<u32>,
+  #[serde(deserialize_with = "authority_table")]
   authority: Option<AuthorityPolicy>,
-  #[serde(deserialize_with = "rolling")]
+  #[serde(deserialize_with = "table")]
   rolling: RollingPolicy,
 }
 
-// A derived struct also accepts a positional array. Deleting
-// archives must require an explicit max_files key.
-fn rolling<'de, D: Deserializer<'de>>(
+// Derived structs also accept positional arrays. Require explicit
+// field names for every level and retention setting, as the editor does.
+fn table<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
   input: D,
-) -> Result<RollingPolicy, D::Error> {
-  struct Table;
-  impl<'de> Visitor<'de> for Table {
-    type Value = RollingPolicy;
+) -> Result<T, D::Error> {
+  struct Table<T>(std::marker::PhantomData<T>);
+  impl<'de, T: Deserialize<'de>> Visitor<'de> for Table<T> {
+    type Value = T;
     fn expecting(
       &self,
       f: &mut std::fmt::Formatter<'_>,
     ) -> std::fmt::Result {
-      f.write_str("logging.rolling table")
+      f.write_str("logging settings table")
     }
     fn visit_map<A: MapAccess<'de>>(
       self,
       map: A,
     ) -> Result<Self::Value, A::Error> {
-      RollingPolicy::deserialize(MapAccessDeserializer::new(
-        map,
-      ))
+      T::deserialize(MapAccessDeserializer::new(map))
     }
   }
-  input.deserialize_map(Table)
+  input.deserialize_map(Table(std::marker::PhantomData))
+}
+
+fn authority_table<'de, D: Deserializer<'de>>(
+  input: D,
+) -> Result<Option<AuthorityPolicy>, D::Error> {
+  table(input).map(Some)
 }
 
 pub fn authority_default() -> LoggingSettings {
@@ -80,7 +85,7 @@ fn read<'de, D: Deserializer<'de>>(
   input: D,
   service: Service,
 ) -> Result<LoggingSettings, D::Error> {
-  let table = Overrides::deserialize(input)?;
+  let table: Overrides = table(input)?;
   let defaults = LoggingSettings::for_service(service);
   let settings = LoggingSettings {
     level: table.level.unwrap_or(defaults.level),
