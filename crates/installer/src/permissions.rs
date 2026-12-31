@@ -154,6 +154,22 @@ impl Policy {
     #[cfg(unix)]
     let owner = Owner::Runtime(layout.role());
     self.check(root, &layout.data())?;
+    // Only the role's log directory can be delegated. Creation
+    // and all other runtime paths still use the private rules.
+    #[cfg(target_os = "linux")]
+    {
+      let log = layout.log();
+      let rule = self.rule(root, &log)?;
+      unix::Entry::open(&log)?
+        .check_logs(
+          layout.role(),
+          self.accounts.owner(rule.owner)?,
+        )
+        .context(
+          crate::diagnostic::Cause::InvalidPermissions,
+        )?;
+    }
+    #[cfg(not(target_os = "linux"))]
     self.check(root, &layout.log())?;
     if layout.role() == Role::Content {
       for name in ["log-keys", "log-admin"] {
@@ -182,10 +198,14 @@ impl Policy {
       }
       self.check(root, &dir)?;
     }
-    for dir in [layout.log(), layout.log_state()]
-      .into_iter()
-      .chain(layout.log_keys())
-      .chain(layout.log_admin())
+    for dir in [
+      #[cfg(not(target_os = "linux"))]
+      layout.log(),
+      layout.log_state(),
+    ]
+    .into_iter()
+    .chain(layout.log_keys())
+    .chain(layout.log_admin())
     {
       if allow_missing
         && matches!(dir.symlink_metadata(), Err(e) if e.kind() == std::io::ErrorKind::NotFound)

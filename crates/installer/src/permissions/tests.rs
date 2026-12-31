@@ -381,3 +381,185 @@ fn logging_rejects_wrong_owner_mode_and_special_files_without_repair()
     policy.check_logging(&layout, false).unwrap();
   }
 }
+
+#[cfg(target_os = "linux")]
+#[test]
+fn log_inspection_uses_the_open_directory_and_service_account()
+{
+  use super::unix::{Account, Entry};
+
+  let (_dir, root) = temp_root();
+  let log = create(&root, "log", true);
+  chmod(&log, 0o700);
+  let file = create(&log, "error.log", false);
+  chmod(&file, 0o600);
+  let entry = Entry::open(&log).unwrap();
+  let owner = Account {
+    uid: geteuid(),
+    gid: getegid(),
+  };
+  let check = |owner| entry.check_logs(Role::Content, owner);
+  let wrong_gid = Account {
+    gid: Gid::from_raw(owner.gid.as_raw() ^ 1),
+    ..owner
+  };
+  assert!(check(owner).is_ok());
+  assert!(check(wrong_gid).is_err());
+  chmod(&file, 0o640);
+  assert!(check(owner).is_err());
+  chmod(&file, 0o600);
+
+  if owner.gid.as_raw() == 0 {
+    chmod(&log, 0o2750);
+    assert!(check(owner).is_err());
+    nix::unistd::chown(&log, None, Some(Gid::from_raw(4000)))
+      .unwrap();
+  }
+  chmod(&log, 0o2750);
+  assert!(check(wrong_gid).is_ok());
+  let wrong_uid = Account {
+    uid: Uid::from_raw(owner.uid.as_raw() ^ 1),
+    ..owner
+  };
+  assert!(check(wrong_uid).is_err());
+
+  let moved = root.join("moved");
+  fs::rename(&log, &moved).unwrap();
+  symlink(&root, &log).unwrap();
+  assert!(check(owner).is_ok());
+  assert!(
+    Entry::open(&log)
+      .unwrap()
+      .check_logs(Role::Content, owner)
+      .is_err()
+  );
+  chmod(&moved.join("error.log"), 0o644);
+  assert!(check(owner).is_err());
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn log_inspection_rejects_unsafe_entries_without_repair() {
+  use std::os::unix::ffi::OsStrExt;
+
+  let (_dir, root) = temp_root();
+  let policy = Policy::new(false, &Role::ALL).unwrap();
+  let layout = Layout::new(&root, Role::Content);
+  let dir = layout.log();
+  for path in [layout.data(), dir.clone()] {
+    fs::create_dir_all(&path).unwrap();
+    policy.apply(&root, &path).unwrap();
+  }
+  policy.prepare_logging(&layout).unwrap();
+  let reject = || {
+    assert!(policy.check_logging(&layout, false).is_err());
+    assert!(policy.prepare_logging(&layout).is_err());
+  };
+  for mode in [0o750, 0o2700, 0o2770, 0o2751] {
+    chmod(&dir, mode);
+    reject();
+    assert_eq!(dir.metadata().unwrap().mode() & 0o7777, mode);
+  }
+  if getegid().as_raw() == 0 {
+    nix::unistd::chown(&dir, None, Some(Gid::from_raw(4000)))
+      .unwrap();
+  }
+  chmod(&dir, 0o2750);
+  let file = create(&dir, "conn_authority.log", false);
+  chmod(&file, 0o640);
+  policy.check_logging(&layout, false).unwrap();
+  if geteuid().is_root() {
+    nix::unistd::chown(&file, Some(Uid::from_raw(10001)), None)
+      .unwrap();
+    reject();
+    nix::unistd::chown(&file, Some(geteuid()), None).unwrap();
+  }
+  for mode in [0o644, 0o660, 0o4640] {
+    chmod(&file, mode);
+    reject();
+    assert_eq!(file.metadata().unwrap().mode() & 0o7777, mode);
+  }
+  chmod(&file, 0o640);
+  for name in [
+    b"error.log.1".as_slice(),
+    b"db.20260229.000001.log",
+    b"\xff.log",
+  ] {
+    let invalid = dir.join(std::ffi::OsStr::from_bytes(name));
+    fs::rename(&file, &invalid).unwrap();
+    reject();
+    chmod(&invalid, 0o600);
+    policy.check_logging(&layout, false).unwrap();
+    fs::rename(&invalid, &file).unwrap();
+    chmod(&file, 0o640);
+  }
+  let alias = dir.join("error.log");
+  fs::hard_link(&file, &alias).unwrap();
+  reject();
+  fs::remove_file(&alias).unwrap();
+  symlink(&file, &alias).unwrap();
+  reject();
+  fs::remove_file(&alias).unwrap();
+  nix::unistd::mkfifo(&alias, nix::sys::stat::Mode::S_IRUSR)
+    .unwrap();
+  reject();
+  fs::remove_file(&alias).unwrap();
+
+  for path in [
+    layout.db(),
+    layout.connect_keys().join("private"),
+    layout.log_state(),
+    layout.log_maintenance(),
+  ] {
+    fs::create_dir_all(&path).unwrap();
+    chmod(&path, 0o2750);
+    assert!(policy.check(&root, &path).is_err());
+    chmod(&path, 0o700);
+    let item = create(&path, "error.log", false);
+    chmod(&item, 0o640);
+    assert!(policy.check(&root, &item).is_err());
+    if path.starts_with(layout.log_state()) {
+      reject();
+    }
+    fs::remove_file(item).unwrap();
+  }
+  policy.check_logging(&layout, false).unwrap();
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn log_inspection_rejects_access_and_default_acls() {
+  use super::unix::{Account, Entry};
+
+  let (_dir, root) = temp_root();
+  let dir = create(&root, "log", true);
+  let file = create(&dir, "error.log", false);
+  chmod(&dir, 0o700);
+  chmod(&file, 0o600);
+  let entry = Entry::open(&dir).unwrap();
+  let owner = Account {
+    uid: geteuid(),
+    gid: getegid(),
+  };
+  let check = || entry.check_logs(Role::Authority, owner);
+  let set = |args: &[&str], path: &Path| {
+    std::process::Command::new("setfacl")
+      .args(args)
+      .arg(path)
+      .output()
+      .is_ok_and(|output| output.status.success())
+  };
+  assert!(check().is_ok());
+  // Exercise ACLs where the tool and filesystem support them.
+  if !set(&["-m", "d:u:27112:r-x"], &dir) {
+    return;
+  }
+  assert!(check().is_err());
+  assert!(set(&["-k"], &dir));
+  for path in [&dir, &file] {
+    assert!(set(&["-m", "u:27112:r--,m:---"], path));
+    assert!(check().is_err());
+    assert!(set(&["-b"], path));
+    assert!(check().is_ok());
+  }
+}
