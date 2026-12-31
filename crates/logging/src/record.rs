@@ -237,7 +237,7 @@ fn current_restricted(category: Category) -> bool {
 }
 
 #[derive(Clone)]
-pub struct Prepared(Arc<Encoded>);
+pub struct Prepared(Arc<Encoded>, Option<Timestamp>);
 
 struct Encoded {
   row: Record,
@@ -308,7 +308,22 @@ impl Prepared {
       .map(|r| r.to_line())
       .transpose()
       .map_err(|_| EmitFailure::Invalid)?;
-    Ok(Self(Arc::new(Encoded { row, full, summary })))
+    Ok(Self(Arc::new(Encoded { row, full, summary }), None))
+  }
+
+  // A reservation can predate a reduction in audit_days. The writer
+  // must honor that earlier deadline without changing the JSONL bytes.
+  #[cfg(feature = "authority-audit")]
+  pub(crate) fn retain_until(
+    mut self,
+    deadline: Timestamp,
+  ) -> Self {
+    self.1 = Some(deadline);
+    self
+  }
+
+  pub(crate) fn audit_deadline(&self) -> Option<Timestamp> {
+    self.1
   }
 
   pub fn record(&self) -> &Record {

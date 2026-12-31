@@ -1879,3 +1879,135 @@ async fn disclosure_rechecks_the_archive_hold_after_the_result_commit()
   assert_eq!(reply, Err(Code::AuditUnavailable));
   assert_eq!(archive.0.load(SeqCst), 2);
 }
+
+#[tokio::test]
+async fn changed_retention_checks_every_period_and_cannot_revive_expired_history()
+ {
+  let f = Fixture::new().await;
+  let mut cfg = *f.ctx.logger().settings();
+  cfg.audit_days = 365;
+  let logger =
+    Logger::new(Service::Authority, cfg, f.capture.clone())
+      .unwrap();
+  let long = AuditHandle::open(
+    f.db.clone(),
+    logger.clone(),
+    f.dir.path(),
+  )
+  .await
+  .unwrap();
+  let ctx = logger.root().unwrap();
+  assert!(matches!(
+    long.commit(&ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  let old = long
+    .snapshot(
+      long.destination().unwrap(),
+      &mut Batch::default(),
+    )
+    .await
+    .unwrap()
+    .into_iter()
+    .find(|r| {
+      r.record().operation == Some(Operation::LoginFinish)
+    })
+    .unwrap()
+    .record()
+    .timestamp;
+  // Restart on a distinct millisecond with the default 210 days,
+  // before delivering the existing long-lived reservation.
+  tokio::time::sleep(std::time::Duration::from_millis(2)).await;
+  let short = f.reopen().await;
+  let start = short.state().await.unwrap().0.stamp;
+  assert!(start > old);
+  short.deliver_once().await.unwrap();
+  assert!(f.capture.delivered.lock().unwrap().iter().any(
+    |r| r.record().operation == Some(Operation::LoginFinish)
+      && r.audit_deadline().is_some_and(
+        |end| end.millis() >= old.millis() + 365 * 86_400_000
+      )
+  ));
+  assert!(matches!(
+    short.commit(&f.ctx, business(), None, grant()).await,
+    Ok(Commit::Applied(_))
+  ));
+  short.deliver_once().await.unwrap();
+  let new = f
+    .capture
+    .delivered
+    .lock()
+    .unwrap()
+    .iter()
+    .find(|r| {
+      r.record().timestamp >= start
+        && r.record().operation == Some(Operation::LoginFinish)
+    })
+    .unwrap()
+    .record()
+    .timestamp;
+  // The short-lived original has been pruned from the archive.
+  f.capture
+    .delivered
+    .lock()
+    .unwrap()
+    .retain(|r| r.record().timestamp < start);
+  let later =
+    Timestamp::from_millis(new.millis() + 220 * 86_400_000)
+      .unwrap();
+  short.0.clock.store(later.millis(), SeqCst);
+  let auth = Allow(AtomicUsize::new(0));
+  let mut count = 0;
+  assert_eq!(
+    short
+      .lookup(
+        &f.ctx,
+        &request(old, old),
+        &auth,
+        &*f.capture,
+        |rows| {
+          count += rows.len();
+          Ok(())
+        }
+      )
+      .await,
+    Ok(LookupResult::Found)
+  );
+  assert_eq!(count, 1);
+  for from in [new, old] {
+    assert_eq!(
+      short
+        .lookup(
+          &f.ctx,
+          &request(from, new),
+          &auth,
+          &*f.capture,
+          |_| panic!("expired")
+        )
+        .await,
+      Ok(LookupResult::Outside)
+    );
+  }
+  let (mut state, _) = short.state().await.unwrap();
+  let boundary =
+    Timestamp::from_millis(later.millis() - 210 * 86_400_000)
+      .unwrap();
+  let live =
+    Timestamp::from_millis(boundary.millis() + 1).unwrap();
+  state.change_retention(later, 365 * DAY).unwrap();
+  let state: keys::State =
+    decode(&encode(&state).unwrap()).unwrap();
+  state.validate().unwrap();
+  assert_eq!(
+    state.check_coverage(old, new, later),
+    Err(Code::AuditExpired)
+  );
+  assert_eq!(
+    state.check_coverage(boundary, later, later),
+    Err(Code::AuditExpired)
+  );
+  let tomorrow =
+    Timestamp::from_millis(later.millis() + 86_400_000)
+      .unwrap();
+  assert!(state.check_coverage(live, later, tomorrow).is_ok());
+}

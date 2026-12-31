@@ -899,8 +899,18 @@ impl Disk {
       };
       let written = written.and_then(|_| {
         let i = self.state.active(dest).ok_or(Failure::Io)?;
-        self.state.entries[i]
-          .retain(row.timestamp, days(self.settings, dest))
+        let segment = &mut self.state.entries[i];
+        segment
+          .retain(row.timestamp, days(self.settings, dest))?;
+        if dest.audit()
+          && let Some(deadline) = item.audit_deadline()
+          && (segment.expires < deadline || self.dirty)
+        {
+          segment.expires = segment.expires.max(deadline);
+          // A receipt permits the DB to forget the reservation.
+          self.save()?;
+        }
+        Ok(())
       });
       if let Err(e) = written {
         health.failed(dest, e, !reserved);

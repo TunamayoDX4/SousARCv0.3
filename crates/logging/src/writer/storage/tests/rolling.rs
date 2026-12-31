@@ -387,3 +387,35 @@ fn a_long_window_can_span_midnight_but_not_the_retention_period()
     );
   }
 }
+
+#[cfg(feature = "authority-audit")]
+#[test]
+fn delayed_reservations_keep_their_original_deadline_across_restarts()
+ {
+  let root = paths();
+  let cfg = settings();
+  let logger = authority_logger(cfg);
+  let mut backend = open_backend(&root);
+  let disk = backend.disk.as_mut().unwrap();
+  let deadline =
+    catalog::deadline(disk.state.high, 365).unwrap();
+  let item = audit(&logger).retain_until(deadline);
+  disk.write(&item, true, &mut backend.health).unwrap();
+  let dest = Destination::Full(Category::UserSecurityOps);
+  drop(backend);
+  let mut backend = open_backend(&root);
+  let disk = backend.disk.as_mut().unwrap();
+  let i = disk.state.active(dest).unwrap();
+  assert_eq!(disk.state.entries[i].expires, deadline);
+  disk.prepare(dest, disk.state.high, MIB + 1).unwrap();
+  let name = disk.state.entries[i].name();
+  disk
+    .prune(
+      catalog::deadline(disk.state.high, 220).unwrap(),
+      &mut backend.health,
+    )
+    .unwrap();
+  assert!(disk.log.entry(&name).unwrap().is_some());
+  disk.prune(deadline, &mut backend.health).unwrap();
+  assert!(disk.log.entry(&name).unwrap().is_none());
+}

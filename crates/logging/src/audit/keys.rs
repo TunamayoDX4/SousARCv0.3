@@ -294,14 +294,116 @@ pub(super) struct State {
   pub generations: Vec<Generation>,
   pub sites: HashMap<DestinationId, u64>,
   pub local: Option<DestinationId>,
+  // The high-water mark protects key disposal, not query coverage.
   pub retention: u64,
+  #[serde(default, skip_serializing_if = "Vec::is_empty")]
+  periods: Vec<Period>,
   pub stamp: Timestamp,
   pub snapshot_until: Option<Timestamp>,
   pub mapping_revision: u64,
   pub mapping_count: u64,
 }
 
+// The start is inclusive. A constant policy needs no additional state.
+#[derive(Clone, Copy, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Period {
+  from: Timestamp,
+  seconds: u64,
+}
+
 impl State {
+  pub(super) fn retention_at(&self, at: Timestamp) -> u64 {
+    self
+      .periods
+      .iter()
+      .rev()
+      .find(|p| p.from <= at)
+      .map_or(self.retention, |p| p.seconds)
+  }
+
+  // A shorter policy can expire in the middle of a query that starts
+  // in a longer-lived period. Check the first instant of every overlap.
+  pub(super) fn check_coverage(
+    &self,
+    from: Timestamp,
+    to: Timestamp,
+    now: Timestamp,
+  ) -> Result<()> {
+    let expired = |at: Timestamp, seconds: u64| {
+      now.millis() - at.millis() >= seconds as i64 * 1000
+    };
+    if expired(from, self.retention_at(from))
+      || self.periods.iter().any(|p| {
+        from < p.from
+          && p.from <= to
+          && expired(p.from, p.seconds)
+      })
+    {
+      return Err(Code::AuditExpired);
+    }
+    Ok(())
+  }
+
+  pub(super) fn change_retention(
+    &mut self,
+    at: Timestamp,
+    seconds: u64,
+  ) -> Result<()> {
+    if self.retention_at(at) == seconds {
+      return Ok(());
+    }
+    if self.periods.is_empty() {
+      self.periods.push(Period {
+        from: self
+          .generations
+          .first()
+          .ok_or(Code::AuditIntegrity)?
+          .start,
+        seconds: self.retention,
+      });
+    }
+    let previous = std::mem::take(&mut self.periods);
+    let mut push = |from, seconds| {
+      if self
+        .periods
+        .last()
+        .is_none_or(|p| p.seconds != seconds)
+      {
+        self.periods.push(Period { from, seconds });
+      }
+    };
+    for (i, p) in previous.iter().enumerate() {
+      let end =
+        previous.get(i + 1).map_or(at, |next| next.from);
+      if p.from >= end {
+        continue;
+      }
+      // Keep old promises. On extension, only records still covered
+      // at this restart can benefit. Expired history stays expired.
+      let live = at.millis() - p.seconds as i64 * 1000 + 1;
+      if seconds <= p.seconds || live >= end.millis() {
+        push(p.from, p.seconds);
+      } else {
+        if live > p.from.millis() {
+          push(p.from, p.seconds);
+        }
+        let start =
+          Timestamp::from_millis(live.max(p.from.millis()))
+            .map_err(|_| Code::AuditIntegrity)?;
+        push(start, seconds);
+      }
+    }
+    push(at, seconds);
+    self.retention = self.retention.max(seconds);
+    if self.periods.len() == 1
+      && self.periods[0].seconds == self.retention
+    {
+      self.periods.clear();
+    }
+    Ok(())
+  }
+
   pub fn current(&self) -> Result<&Generation> {
     self.generations.last().ok_or(Code::AuditIntegrity)
   }
@@ -311,6 +413,7 @@ impl State {
       || self.sites.is_empty()
       || self.retention < DAY
       || self.retention > DAY * 3650
+      || !self.retention.is_multiple_of(DAY)
       || self
         .local
         .is_some_and(|id| !self.sites.contains_key(&id))
@@ -319,6 +422,20 @@ impl State {
       || self.current()?.start > self.stamp
     {
       return Err(Code::AuditIntegrity);
+    }
+    let mut previous = None;
+    for p in &self.periods {
+      if !(DAY..=self.retention).contains(&p.seconds)
+        || !p.seconds.is_multiple_of(DAY)
+        || p.from > self.stamp
+        || previous
+          .map_or(p.from != self.generations[0].start, |t| {
+            t >= p.from
+          })
+      {
+        return Err(Code::AuditIntegrity);
+      }
+      previous = Some(p.from);
     }
     let mut used = HashSet::new();
     for (i, g) in self.generations.iter().enumerate() {
@@ -427,14 +544,14 @@ impl AuditHandle {
           _ => self.0.keys.quarantine(slot).await?,
         }
       }
-      let retention = state.retention.max(self.0.retention);
+      state.change_retention(at, self.0.retention)?;
+      let retention = state.retention;
       for g in &mut state.generations {
         if !g.discarded {
           g.discard_after =
             g.discard_after.max(g.expires + retention);
         }
       }
-      state.retention = retention;
       state
     } else {
       if !slots.is_empty()
@@ -465,6 +582,7 @@ impl AuditHandle {
         sites: HashMap::new(),
         local: None,
         retention: self.0.retention,
+        periods: Vec::new(),
         stamp: at,
         snapshot_until: None,
         mapping_revision: 0,

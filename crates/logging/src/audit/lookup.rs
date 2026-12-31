@@ -400,11 +400,7 @@ impl AuditHandle {
     state: &State,
   ) -> Result<(Vec<Record>, Option<u64>)> {
     let now = self.now()?;
-    if request.from.millis()
-      < now.millis() - state.retention as i64 * 1000
-    {
-      return Err(Code::AuditExpired);
-    }
+    state.check_coverage(request.from, request.to, now)?;
     let deadline =
       self.validate_identity(state, request).await?;
     let mut actors = HashMap::new();
@@ -517,11 +513,7 @@ impl AuditHandle {
     }
     self.check_gaps(request.from, request.to).await?;
     let at = self.now()?;
-    if request.from.millis()
-      < at.millis() - state.retention as i64 * 1000
-    {
-      return Err(Code::AuditExpired);
-    }
+    state.check_coverage(request.from, request.to, at)?;
     let now = seconds(at)?;
     let ms = u64::try_from(at.millis())
       .map_err(|_| Code::AuditIntegrity)?;
