@@ -1,17 +1,18 @@
-use crate::{Error, LogFile, Source};
+use crate::{Error, FileState, LogFile, Target};
 use nix::{
   errno::Errno,
   fcntl::{OFlag, open, openat},
-  sys::stat::{Mode, SFlag, fstat},
+  sys::stat::{Mode, fstat},
 };
+use sousarc_log_access::{Policy, archive};
+use sousarc_log_schema::Service;
 use std::{
   fs::File,
-  os::fd::OwnedFd,
-  os::unix::fs::MetadataExt,
-  path::{Component, Path},
+  os::fd::{AsRawFd, OwnedFd},
+  path::{Component, Path, PathBuf},
   time::SystemTime,
 };
-use time::{Date, Month};
+use time::Date;
 
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd,
@@ -26,33 +27,8 @@ impl Generation {
     if name == file.name() {
       return Some(Self::Active);
     }
-    let base = file.name().strip_suffix(".log")?;
-    let suffix = name
-      .strip_prefix(base)?
-      .strip_prefix('.')?
-      .strip_suffix(".log")?;
-    let (day, number) = suffix.split_once('.')?;
-    if day.len() != 8
-      || number.len() != 6
-      || !day
-        .bytes()
-        .chain(number.bytes())
-        .all(|b| b.is_ascii_digit())
-    {
-      return None;
-    }
-    let year = day[..4].parse().ok()?;
-    let month =
-      Month::try_from(day[4..6].parse::<u8>().ok()?).ok()?;
-    let day = Date::from_calendar_date(
-      year,
-      month,
-      day[6..].parse().ok()?,
-    )
-    .ok()?;
-    let number = number.parse().ok()?;
-    (year > 0 && number > 0)
-      .then_some(Self::Dated { day, number })
+    let (day, number) = archive(file.name(), name)?;
+    Some(Self::Dated { day, number })
   }
 
   pub fn name(self, file: LogFile) -> String {
@@ -87,69 +63,29 @@ impl From<Errno> for Failure {
   }
 }
 
-pub(crate) const FLAGS: OFlag = OFlag::O_RDONLY
+const FLAGS: OFlag = OFlag::O_RDONLY
   .union(OFlag::O_NOFOLLOW)
   .union(OFlag::O_CLOEXEC)
   .union(OFlag::O_NONBLOCK);
-pub(crate) const DIRECTORY: OFlag =
-  FLAGS.union(OFlag::O_DIRECTORY);
+const DIRECTORY: OFlag = FLAGS.union(OFlag::O_DIRECTORY);
+const SEARCH: OFlag = DIRECTORY.union(OFlag::O_PATH);
 
-/// 全要素を FD 基準で開く。最初の / 以外は絶対パスを渡さない。
-pub(crate) fn root(path: &Path) -> Result<OwnedFd, Failure> {
-  if !path.is_absolute() || path.as_os_str().len() > 4096 {
-    return Err(Failure::Unreadable);
-  }
-  // Only the view root itself needs to be readable. Do not require
-  // permission to enumerate the administrator's other view roots.
-  let search = DIRECTORY | OFlag::O_PATH;
-  let mut fd = open("/", search, Mode::empty())?;
-  for component in path.components() {
+/// 検索権だけの親を列挙せず、すべての要素を FD 基準でたどる。
+fn parent(root: &Path) -> Result<OwnedFd, Failure> {
+  let mut fd = open("/", SEARCH, Mode::empty())?;
+  for component in root.components() {
     match component {
       Component::RootDir | Component::CurDir => {}
       Component::Normal(name) => {
-        fd = openat(&fd, name, search, Mode::empty())?
+        fd = openat(&fd, name, SEARCH, Mode::empty())?
       }
-      _ => return Err(Failure::Unreadable),
+      Component::ParentDir | Component::Prefix(_) => {
+        return Err(Failure::Unreadable);
+      }
     }
   }
-  Ok(openat(&fd, ".", DIRECTORY, Mode::empty())?)
-}
-
-pub(crate) fn directory(
-  source: &Source,
-) -> Result<OwnedFd, Failure> {
-  let parent = parent(source)?;
-  let fd = child(&parent, source.service.as_str(), source)?;
-  let stat = fstat(&fd)?;
-  if stat.st_uid != source.owner || stat.st_mode & 0o022 != 0 {
-    return Err(Failure::Unreadable);
-  }
-  Ok(fd)
-}
-
-pub(crate) fn parent(
-  source: &Source,
-) -> Result<OwnedFd, Failure> {
-  let mut fd = root(&source.root)?;
   for name in ["var", "log", "sousarc"] {
-    fd = child(&fd, name, source)?;
-  }
-  Ok(fd)
-}
-
-pub(crate) fn child(
-  parent: &OwnedFd,
-  name: &str,
-  source: &Source,
-) -> Result<OwnedFd, Failure> {
-  let fd = openat(parent, name, DIRECTORY, Mode::empty())?;
-  if source.publication.is_some() {
-    let stat = fstat(&fd)?;
-    if stat.st_uid != source.owner
-      || !matches!(stat.st_mode & 0o7777, 0o700 | 0o750)
-    {
-      return Err(Failure::Unreadable);
-    }
+    fd = openat(&fd, name, SEARCH, Mode::empty())?;
   }
   Ok(fd)
 }
@@ -157,55 +93,215 @@ pub(crate) fn child(
 #[derive(
   Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd,
 )]
-pub(crate) struct Identity(pub u64, pub u64);
+pub(crate) struct Identity(u64, u64);
+
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum Role {
+  Missing,
+  Denied,
+  Ready(Identity, Policy),
+}
+
+impl Role {
+  pub fn state(self) -> FileState {
+    match self {
+      Self::Missing => FileState::NotDeployed,
+      Self::Denied => FileState::Unreadable,
+      Self::Ready(..) => FileState::Ready,
+    }
+  }
+}
+
+pub(crate) struct Directory {
+  pub fd: OwnedFd,
+  pub policy: Policy,
+  pub id: Identity,
+}
+
+impl Directory {
+  fn open(
+    parent: &OwnedFd,
+    service: Service,
+  ) -> Result<Self, Failure> {
+    let fd = openat(
+      parent,
+      service.as_str(),
+      DIRECTORY,
+      Mode::empty(),
+    )?;
+    let policy =
+      Policy::from_dir(&fd).map_err(|_| Failure::Unreadable)?;
+    let stat = fstat(&fd)?;
+    Ok(Self {
+      fd,
+      policy,
+      id: Identity(stat.st_dev, stat.st_ino),
+    })
+  }
+
+  pub fn stamp(&self) -> Result<(i64, i64), Error> {
+    let stat =
+      fstat(&self.fd).map_err(|_| Error::Incomplete)?;
+    Ok((stat.st_ctime, stat.st_ctime_nsec))
+  }
+
+  pub fn open_log(
+    &self,
+    file: LogFile,
+    generation: Generation,
+  ) -> Result<(File, Info), Failure> {
+    let name = generation.name(file);
+    // 先に O_PATH で固定し、FIFO・デバイス・リンクを開く前に排除する。
+    let pinned = openat(
+      &self.fd,
+      name.as_str(),
+      OFlag::O_PATH | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC,
+      Mode::empty(),
+    )?;
+    if !self.policy.accepts(&fstat(&pinned)?) {
+      return Err(Failure::Unreadable);
+    }
+    // カーネルが保持する同じ実体を、現在の利用者の読取権で開き直す。
+    let descriptor =
+      format!("/proc/self/fd/{}", pinned.as_raw_fd());
+    let fd = open(
+      descriptor.as_str(),
+      OFlag::O_RDONLY | OFlag::O_CLOEXEC | OFlag::O_NONBLOCK,
+      Mode::empty(),
+    )
+    .map_err(|_| Failure::Unreadable)?;
+    let file = File::from(fd);
+    let info = self.inspect(&file)?;
+    Ok((file, info))
+  }
+
+  pub fn inspect(&self, file: &File) -> Result<Info, Failure> {
+    let stat = self
+      .policy
+      .check_file(file)
+      .map_err(|_| Failure::Unreadable)?;
+    let meta =
+      file.metadata().map_err(|_| Failure::Unreadable)?;
+    Ok(Info {
+      id: Identity(stat.st_dev, stat.st_ino),
+      mode: stat.st_mode,
+      gid: stat.st_gid,
+      length: stat.st_size as u64,
+      created: meta.created().ok(),
+      changed: (stat.st_ctime, stat.st_ctime_nsec),
+    })
+  }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Info {
   pub id: Identity,
+  pub mode: u32,
+  pub gid: u32,
   pub length: u64,
   pub created: Option<SystemTime>,
   pub changed: (i64, i64),
 }
 
-pub(crate) fn inspect(
-  file: &File,
-  owner: u32,
-) -> Result<Info, Failure> {
-  let stat = fstat(file)?;
-  if SFlag::from_bits_truncate(stat.st_mode) & SFlag::S_IFMT
-    != SFlag::S_IFREG
-    || stat.st_nlink != 1
-    || stat.st_uid != owner
-    || stat.st_mode & 0o022 != 0
-  {
-    return Err(Failure::Unreadable);
+impl Info {
+  pub fn unchanged(self, other: Self) -> bool {
+    self.changed == other.changed && self.length == other.length
   }
-  let meta =
-    file.metadata().map_err(|_| Failure::Unreadable)?;
-  Ok(Info {
-    id: Identity(meta.dev(), meta.ino()),
-    length: meta.len(),
-    created: meta.created().ok(),
-    changed: (meta.ctime(), meta.ctime_nsec()),
-  })
+
+  pub fn same_access(self, other: Self) -> bool {
+    self.id == other.id
+      && self.mode == other.mode
+      && self.gid == other.gid
+  }
 }
 
-pub(crate) fn open_log(
-  dir: &impl std::os::fd::AsFd,
-  source: &Source,
-  file: LogFile,
-  generation: Generation,
-) -> Result<(File, Info), Failure> {
-  let name = generation.name(file);
-  let fd = openat(dir, name.as_str(), FLAGS, Mode::empty())?;
-  let file = File::from(fd);
-  let info = inspect(&file, source.owner)?;
-  if source.publication.is_some()
-    && !matches!(fstat(&file)?.st_mode & 0o7777, 0o400 | 0o440)
-  {
-    return Err(Failure::Unreadable);
+/// 配備済みの役割と固定名の集合。権限は読取時に再検査する。
+#[derive(Clone)]
+pub struct Deployment {
+  root: PathBuf,
+  roles: Vec<(Service, Role)>,
+}
+
+impl Deployment {
+  pub fn open(root: impl AsRef<Path>) -> Result<Self, Error> {
+    let root = root.as_ref();
+    if root.as_os_str().is_empty()
+      || root.components().any(|c| c == Component::ParentDir)
+    {
+      return Err(Error::Denied);
+    }
+    let root = if root.is_absolute() {
+      root.to_owned()
+    } else {
+      std::env::current_dir()
+        .map_err(|_| Error::Denied)?
+        .join(root)
+    };
+    let mut deployment = Self {
+      root,
+      roles: Vec::new(),
+    };
+    let parent = deployment.parent()?;
+    for &service in Service::ALL {
+      let (role, _) = Self::directory(&parent, service);
+      if role != Role::Missing {
+        deployment.roles.push((service, role));
+      }
+    }
+    if deployment.roles.is_empty() {
+      return Err(Error::NotDeployed);
+    }
+    if !deployment
+      .roles
+      .iter()
+      .any(|(_, role)| matches!(role, Role::Ready(..)))
+    {
+      return Err(Error::Denied);
+    }
+    Ok(deployment)
   }
-  Ok((file, info))
+
+  pub fn role_state(&self, service: Service) -> FileState {
+    self
+      .roles
+      .iter()
+      .find(|(s, _)| *s == service)
+      .map_or(FileState::NotDeployed, |(_, role)| role.state())
+  }
+
+  pub fn targets(&self) -> impl Iterator<Item = Target> + '_ {
+    self.roles.iter().flat_map(|&(service, _)| {
+      let source = match service {
+        Service::Authority => 1,
+        Service::Content => 2,
+      };
+      LogFile::all(service).into_iter().map(move |file| {
+        Target {
+          source,
+          service,
+          file,
+        }
+      })
+    })
+  }
+
+  pub(crate) fn parent(&self) -> Result<OwnedFd, Error> {
+    parent(&self.root).map_err(|e| match e {
+      Failure::Missing => Error::NotDeployed,
+      Failure::Unreadable => Error::Denied,
+    })
+  }
+
+  pub(crate) fn directory(
+    parent: &OwnedFd,
+    service: Service,
+  ) -> (Role, Option<Directory>) {
+    match Directory::open(parent, service) {
+      Ok(dir) => (Role::Ready(dir.id, dir.policy), Some(dir)),
+      Err(Failure::Missing) => (Role::Missing, None),
+      Err(Failure::Unreadable) => (Role::Denied, None),
+    }
+  }
 }
 
 pub(crate) fn generations(
