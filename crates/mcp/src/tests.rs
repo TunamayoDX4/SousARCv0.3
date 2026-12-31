@@ -41,6 +41,9 @@ impl Service for Catalog {
       Some("Bearer upstream") => {
         Err(StatusCode::BAD_GATEWAY.into_response())
       }
+      Some("Bearer unavailable") => {
+        Err(StatusCode::SERVICE_UNAVAILABLE.into_response())
+      }
       _ => Err(StatusCode::UNAUTHORIZED.into_response()),
     }
   }
@@ -160,6 +163,7 @@ async fn logged_rpc_outcomes_are_independent_of_http_status() {
     let input = json!({"jsonrpc":"2.0","id":"K09_PRIVATE_rpc","method":"tools/call","params":{"name":"K09_PRIVATE_tool"}});
     assert_eq!(respond(&Catalog, request("K09_PRIVATE_bearer", input.clone())).await.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(respond(&Catalog, request("upstream", input.clone())).await.status(), StatusCode::BAD_GATEWAY);
+    assert_eq!(respond(&Catalog, request("unavailable", input.clone())).await.status(), StatusCode::SERVICE_UNAVAILABLE);
     let reply = rpc("reader", input).await;
     assert_eq!(reply["error"]["code"], -32602);
     let reply = rpc("reader", json!({"jsonrpc":"2.0","id":2,"method":"tools/list"})).await;
@@ -175,13 +179,20 @@ async fn logged_rpc_outcomes_are_independent_of_http_status() {
       .iter()
       .all(|row| row.projection == Projection::Full)
   );
-  assert!(
-    rows
-      .iter()
-      .any(|row| row.category == Category::UserSecurityOps
+  let failures = rows
+    .iter()
+    .filter(|row| {
+      row.category == Category::UserSecurityOps
         && row.level == Level::Error
-        && row.outcome == Some(Outcome::Unknown))
-  );
+    })
+    .collect::<Vec<_>>();
+  assert_eq!(failures.len(), 2);
+  for row in failures {
+    assert_eq!(row.operation, Some(Operation::AccessCheck));
+    assert_eq!(row.stage, Some(Stage::Verify));
+    assert_eq!(row.outcome, Some(Outcome::Unknown));
+    assert_eq!(row.code, Some(Code::UpstreamTransport));
+  }
   assert!(
     rows
       .iter()

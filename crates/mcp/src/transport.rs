@@ -146,6 +146,13 @@ async fn access(stage: Stage, status: StatusCode) {
   let Some(ctx) = LogContext::current() else {
     return;
   };
+  // Authority records credential verification and Book visibility
+  // separately. Only Content needs the upstream verification result.
+  if stage == Stage::Verify
+    && ctx.service() == sousarc_logging::Service::Authority
+  {
+    return;
+  }
   let (level, outcome, code) = match status {
     StatusCode::BAD_GATEWAY
     | StatusCode::GATEWAY_TIMEOUT

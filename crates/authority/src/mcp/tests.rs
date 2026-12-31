@@ -296,6 +296,134 @@ async fn issue_checks_reject_before_any_reserved_grant() {
   );
 }
 
+async fn mcp_checks(
+  fixture: &Fixture,
+  app: &Router,
+  bearer: &str,
+  status: StatusCode,
+) -> Vec<sousarc_logging::Record> {
+  use sousarc_logging::Event;
+  fixture.capture.0.lock().unwrap().clear();
+  let ping = r#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+  let response = send(app, mcp_post(bearer), ping).await;
+  assert_eq!(response.status(), status);
+  if status == StatusCode::UNAUTHORIZED {
+    assert_eq!(
+      response.headers()[header::WWW_AUTHENTICATE],
+      "Bearer realm=\"sousarc-mcp\""
+    );
+  }
+  let items = fixture.capture.0.lock().unwrap();
+  let mut checks = Vec::new();
+  for item in items.iter() {
+    for line in [Some(item.full()), item.summary()]
+      .into_iter()
+      .flatten()
+    {
+      assert!(
+        !line
+          .windows(bearer.len())
+          .any(|bytes| bytes == bearer.as_bytes())
+      );
+    }
+    let row = item.record();
+    if row.operation == Some(Operation::AccessCheck) {
+      assert_eq!(row.event, Event::SecurityOperation);
+      assert!(row.actor_hash.is_none() && row.key_id.is_none());
+      checks.push(row.clone());
+    }
+  }
+  if !status.is_success() {
+    let http = items
+      .iter()
+      .map(|item| item.record())
+      .find(|row| {
+        row.event == Event::HttpResponse
+          && row.status == Some(status.as_u16())
+      })
+      .unwrap();
+    assert!(
+      checks.iter().all(|row| row.span_id == http.span_id)
+    );
+  }
+  checks
+}
+
+#[tokio::test]
+async fn legacy_mcp_logs_invalid_bearer_once() {
+  use sousarc_logging::{Level, Outcome};
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(true))));
+  let invalid = format!("sarc_mcp_{ALICE_TOKEN}");
+  let checks = mcp_checks(
+    &fixture,
+    &app,
+    &invalid,
+    StatusCode::UNAUTHORIZED,
+  )
+  .await;
+  assert_eq!(checks.len(), 1);
+  assert_eq!(checks[0].stage, Some(Stage::Verify));
+  assert_eq!(checks[0].outcome, Some(Outcome::Denied));
+  assert_eq!(checks[0].level, Level::Info);
+  assert_eq!(checks[0].code, Some(Code::AuthDenied));
+}
+
+#[tokio::test]
+async fn legacy_mcp_logs_local_lookup_failure_once() {
+  use sousarc_logging::{Level, Outcome};
+  let fixture = Fixture::new().await;
+  let app = fixture.app(stub(Arc::new(AtomicBool::new(true))));
+  let token = issue_grant(&app).await;
+  // A malformed stored lookup fails the local read.
+  let entries = fixture
+    .store
+    .scan("auth/search-delegation/bearer/")
+    .await
+    .unwrap();
+  assert_eq!(entries.len(), 1);
+  let mut batch = Batch::default();
+  batch
+    .writes
+    .push((entries[0].0.clone(), Some(b"{".to_vec())));
+  assert!(fixture.store.commit(batch).await.unwrap());
+  let checks = mcp_checks(
+    &fixture,
+    &app,
+    &token,
+    StatusCode::SERVICE_UNAVAILABLE,
+  )
+  .await;
+  assert_eq!(checks.len(), 1);
+  assert_eq!(checks[0].stage, Some(Stage::Verify));
+  assert_eq!(checks[0].outcome, Some(Outcome::Failure));
+  assert_eq!(checks[0].level, Level::Error);
+  assert_eq!(checks[0].code, Some(Code::AuthUnavailable));
+}
+
+#[tokio::test]
+async fn legacy_mcp_distinguishes_credentials_from_book_visibility()
+ {
+  use sousarc_logging::Outcome;
+  let fixture = Fixture::new().await;
+  let visible = Arc::new(AtomicBool::new(true));
+  let app = fixture.app(stub(visible.clone()));
+  let token = issue_grant(&app).await;
+  for (status, outcome) in [
+    (StatusCode::OK, Outcome::Success),
+    (StatusCode::NOT_FOUND, Outcome::Denied),
+  ] {
+    visible.store(status == StatusCode::OK, Ordering::Relaxed);
+    let checks =
+      mcp_checks(&fixture, &app, &token, status).await;
+    assert_eq!(checks.len(), 2);
+    assert_eq!(checks[0].stage, Some(Stage::Verify));
+    assert_eq!(checks[0].outcome, Some(Outcome::Success));
+    assert_eq!(checks[1].stage, Some(Stage::Lookup));
+    assert_eq!(checks[1].outcome, Some(outcome));
+  }
+}
+
 #[tokio::test]
 async fn delegation_requires_browser_session_and_rechecks_book_and_logout()
  {

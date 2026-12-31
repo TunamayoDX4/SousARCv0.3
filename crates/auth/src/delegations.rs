@@ -462,6 +462,7 @@ impl Auth {
   ) -> Result<(ExternalAccess, Uuid), StatusCode> {
     self
       .access(Operation::AccessCheck, async move |auth| {
+        auth.stage(Stage::Verify);
         auth.check_delegated_search_user(headers).await
       })
       .await

@@ -23,6 +23,7 @@ use config::Mailer;
 use records::{
   Account, Session, account_key, load, session_key,
 };
+use sousarc_logging::{Operation, Stage};
 use sousarc_store::SharedStore;
 use std::sync::Arc;
 use tokio::sync::Semaphore;
@@ -163,15 +164,20 @@ impl Auth {
     &self,
     headers: &HeaderMap,
   ) -> Result<User, StatusCode> {
-    if self.1.is_none() {
-      return self
-        .access(
-          sousarc_logging::Operation::AuthMe,
-          async |auth| auth.check_user(headers).await,
-        )
-        .await;
+    // The public /me route already owns its session observation.
+    if self.1.is_some() {
+      return self.check_user(headers).await;
     }
-    self.check_user(headers).await
+    self
+      .access(Operation::AuthMe, async |auth| {
+        let result = auth.check_user(headers).await;
+        if result.is_err() {
+          auth.classify(Operation::AccessCheck);
+          auth.stage(Stage::Verify);
+        }
+        result
+      })
+      .await
   }
 
   async fn check_user(

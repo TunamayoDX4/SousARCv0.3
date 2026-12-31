@@ -262,18 +262,20 @@ mod test_support;
 mod reference_sources_tests {
   use super::*;
   use axum::{
+    Router,
     body::Body,
     http::{Method, header},
     middleware,
   };
   use serde_json::json;
   use sousarc_store::Batch;
+  use std::sync::Arc;
   use tower::ServiceExt;
 
-  #[tokio::test]
-  async fn browser_query_requires_cookie_origin_and_csrf() {
-    const ORIGIN: &str = "https://localhost:8443";
-    const COOKIE: &str = "__Host-sousarc-session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+  const ORIGIN: &str = "https://localhost:8443";
+  const COOKIE: &str = "__Host-sousarc-session=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+  async fn browser_app() -> (tempfile::TempDir, Router) {
     const SESSION: &str = "auth/session/DwBzhbb51LfusnSGBa_hqYSgo7-j8BTQnip4TOnlzRo";
     let dir = tempfile::tempdir().unwrap();
     let store =
@@ -298,10 +300,71 @@ mod reference_sources_tests {
       (SESSION.into(), Some(json!({"id":"alice","generation":0,"expires":4_000_000_000u64}).to_string().into_bytes())),
     ]);
     assert!(store.commit(batch).await.unwrap());
-    let app = sousarc_documents::router(store, 1024)
-      .route_layer(middleware::from_fn_with_state(
-        auth, authorize,
-      ));
+    let docs =
+      sousarc_documents::router(store, 1024).route_layer(
+        middleware::from_fn_with_state(auth.clone(), authorize),
+      );
+    let app = Router::new()
+      .nest("/api/v1/auth", auth.router())
+      .nest("/api/v1", docs);
+    (dir, app)
+  }
+
+  #[tokio::test]
+  async fn protected_session_denial_is_distinct_from_public_session_check()
+   {
+    let (_dir, app) = browser_app().await;
+    let capture = Arc::new(test_support::Capture::default());
+    let logger = test_support::logger(capture.clone());
+    let app =
+      sousarc_transport::observation::wrap(app, logger, "");
+    for (path, cookie, status, denied) in [
+      ("/api/v1/workshops", "", StatusCode::UNAUTHORIZED, true),
+      ("/api/v1/workshops", COOKIE, StatusCode::OK, false),
+      ("/api/v1/auth/me", "", StatusCode::UNAUTHORIZED, false),
+    ] {
+      capture.0.lock().unwrap().clear();
+      let req = Request::get(path)
+        .header(header::COOKIE, cookie)
+        .body(Body::empty())
+        .unwrap();
+      let reply = app.clone().oneshot(req).await.unwrap();
+      assert_eq!(reply.status(), status);
+      let items = capture.0.lock().unwrap();
+      let mut rows = items.iter().map(|item| item.record());
+      assert!(
+        !rows
+          .clone()
+          .any(|row| row.operation == Some(Operation::AuthMe))
+      );
+      let mut checks = rows.clone().filter(|row| {
+        row.operation == Some(Operation::AccessCheck)
+      });
+      let check = checks.next();
+      assert_eq!(check.is_some(), denied);
+      assert!(checks.next().is_none());
+      if let Some(check) = check {
+        assert_eq!(check.event, Event::SecurityOperation);
+        assert_eq!(check.stage, Some(Stage::Verify));
+        assert_eq!(check.level, Level::Info);
+        assert_eq!(check.outcome, Some(Outcome::Denied));
+        assert_eq!(check.code, Some(Code::AuthDenied));
+        assert!(
+          check.actor_hash.is_none() && check.key_id.is_none()
+        );
+      }
+      if status == StatusCode::UNAUTHORIZED {
+        assert!(
+          rows.any(|row| row.event == Event::HttpResponse
+            && row.status == Some(401))
+        );
+      }
+    }
+  }
+
+  #[tokio::test]
+  async fn browser_query_requires_cookie_origin_and_csrf() {
+    let (_dir, app) = browser_app().await;
     for (cookie, origin, csrf, status) in [
       ("", ORIGIN, "1", StatusCode::UNAUTHORIZED),
       (
@@ -315,7 +378,7 @@ mod reference_sources_tests {
     ] {
       let req = Request::builder()
         .method(Method::QUERY)
-        .uri("/reference-sources")
+        .uri("/api/v1/reference-sources")
         .header(header::COOKIE, cookie)
         .header(header::ORIGIN, origin)
         .header("x-sousarc-csrf", csrf)
