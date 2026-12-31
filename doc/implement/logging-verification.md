@@ -2,6 +2,29 @@
 
 対象は [SousARC v0.3 のログ運用](logging.md)。[仕様の受入表](../research/server-logging/spec/acceptance.md) の項目ごとに、何を観測したか、再確認には何が必要かを記録する。調査時のコミットは `23918149557b229ae0aa2b879bd8af96aab9e591`。工程と受け渡しは [分担記録](logging-assignment.md) を参照。
 
+<a id="direct-check"></a>
+## 配備ルートからの直接閲覧
+
+対象は [閲覧の境界と受入条件](logging-direct.md)。検査には一時配備と合成データを使った。運用中の配備先、実際の利用者のデータは使用していない。[再検証の入口](#再検証の入口)
+
+### 書き込みと保守
+
+- サーバーの統合版 `b4f3665` で両役割の `view-logs` と `--view-root` を除いた。旧構文の終了値は 2。引数に含めた値は標準出力と標準エラーに現れない。本人照会と鍵操作の承認は存続する。
+- 共有の [権限検査](../../crates/log-access/src/lib.rs) と [書き込み試験](../../crates/logging/src/writer/storage/tests/shared.rs) で、通常の所有者限定ログ、委任後の既存 0600 と新規 0640、保存世代、切替中の権限変更、ACL、リンク、保守時の中継を確認した。`umask 0077` で書き込みの通常構成62件と監査機能付き98件が成功。保留指定の大容量本人照会2件も別途成功した。
+- この版から署名した両サーバーの配備を外部通信のない Linux コンテナに複製した。役割ごとに切替間隔を1秒、保存数を3に設定し、Content に専用グループを設定。サービスは閲覧グループに所属させず、`umask 0077` で起動した。別 UID は Content の原本を読み取れたが書き込みはできず、Authority の原本も読めなかった。未認証の HTTPS 要求90件の後、両役割に各6本の固定名と各6本の保存世代があり、全24本が指定した UID と権限に一致した。再起動後、さらに全世代の委任を解除して再起動した後にも HTTP 401 を確認した。
+- [ブラウザー試験](../../web/tests/e2e/logging.spec.ts) では Fjall と PostgreSQL 18 のそれぞれで既定・全分類 TRACE・分類別設定を各3回確認し、18件すべて成功した。
+
+### 原本の直接読み取り
+
+- 別 UID の Reader で上記の両サーバーを約40ミリ秒ごとに追従した。139回の確認で Authority の6本はいずれも読取不能、Content の原本は追記を反映した。世代の入れ替えで2回再走査し、いずれも復帰した。回数は切替のタイミングにより変わる。
+- 合成した 1,200,001 行（392,400,479 バイト）の末尾にエラーを置いた。Release の Reader で「直近」を開くと4,096件中の先頭にエラーがあり、未走査の先頭部分は391,060,935バイトだった。システムコールを別途記録すると、この原本からの読み取りは164回、バッファ内の行境界の探索を含めて1,343,488バイトだった。
+- [直近・全世代の試験](../../crates/log-reader/tests/reader.rs) に行の長さと続行の回帰試験を追加した。改行前に16,384バイトに達した末尾で両方向の判定が異なっていたため、終端の LF を含む上限判定を共通化した。行の長さ、1回の読取量、行数上限を変えた333通りで、先頭からの走査と末尾からの走査の件数、位置、破損理由が一致した。
+- 追従中に衝突のある ID だけで保持上限に達すると、続行しても次の行に進めなかった。保持区間を切り替え、衝突の診断を残したまま次の有効行を取り込めることを確認した。別の試験では、読取不能の役割も含め固定名と保存世代の合計16,384件を読み、1件超過で上限を検出し、役割を指定して再度開けた。
+
+### 旧版の検証記録の読み方
+
+以下は変更前の記録で、当時の閲覧用プロセス、閲覧許可、複写と失効の試験を含む。旧実装は `7f49036` で参照できる。旧版の測定値は直接閲覧時の性能を示すものではない。
+
 ## 検証の境界
 
 - Linux の一時配備に署名した実行ファイルを置き、合成データで両サーバー、保守、閲覧用プロセス、TUI を起動した。開発用の同一 UID と、隔離コンテナの管理者、サービス、閲覧者を分けた構成の両方を調べた。実運用のアカウント、鍵、DB、ストレージは使用していない。
@@ -25,7 +48,7 @@
 | Q10 本人照会 | [割当てと照会](../../crates/logging/src/audit/tests.rs)、[配送待ちの結合試験](../../crates/log-checks/tests/e2e/audit.rs)、[承認と失効](../../crates/authority/src/admin/local/tests.rs) | 同名再登録、期限、別人、未配送、開示直前の失効を確認した。ID 変更と削除の旧割当ては合成バッチで試験した。v0.3 にはこの2操作の公開 API がない。 |
 | Q11 監査の永続性 | [実 DB と子プロセス](../../crates/log-checks/tests/e2e/restart.rs)、[書込中断](../../crates/logging/src/writer/storage/tests/interruption.rs)、[故障注入](../../crates/logging/src/writer/storage/tests.rs) | 業務確定の直前・直後と同期受領の比較削除前・後で終了した。確定前は成功なし、確定後は同じ ID で再配送した。途中の行は閉じた区画に保存し、抜粋の同期前に停止しても再送時に同じ ID を使った。 |
 | Q12 容量と停止 | [キュー](../../crates/logging/src/writer/queue/tests.rs)、[保存先](../../crates/logging/src/writer/storage/tests.rs)、[監視](../../crates/logging/src/writer/health.rs) | ERROR の予備枠、監査の待機、満杯、短い書込、同期失敗、改名の中断、日次切替、停止猶予を検査した。未失効の監査原本を容量不足で消さず、失敗した出力先と健康な出力先を区別した。 |
-| Q13 閲覧 | [原本の突合](../../crates/logging/tests/transfer.rs)、[Reader](../../crates/log-reader/tests/)、[疑似端末](../../crates/logs/tests/pty.py)、[別 UID](../../web/tests/logging.permissions.ts) | 編集できない閲覧権限での検索16通り、色と色なし、詳細・参照、権限変更、途中行・不正行、4,097件目の再開、幅変更と中断後の端末復元を確認した。仮名だけが異なる衝突も除去前に検出した。 |
+| Q13 閲覧 | 原本の突合（旧版）、[Reader](../../crates/log-reader/tests/)、[疑似端末](../../crates/logs/tests/pty.py)、[別 UID](../../web/tests/logging.permissions.ts) | 編集できない閲覧権限での検索16通り、色と色なし、詳細・参照、権限変更、途中行・不正行、4,097件目の再開、幅変更と中断後の端末復元を確認した。仮名だけが異なる衝突も除去前に検出した。 |
 | Q14 周辺の診断 | [移行](../../crates/ssdf-migrate/)、[配備と検査](../../crates/installer/)、[開発用ツール](../../crates/xtask/)、[Web](../../web/tests/) | 例外、偽の子プロセス、署名エラー、ブラウザー試験、検索試験と測定出力を確認した。変換結果と明示的なビルド情報は用途に応じた検査を経て返す。ホストの journal や外部 CI の既存記録はこの試験の範囲外。 |
 | Q15 文書・画像・ジョブ | [記録箇所](../../crates/documents/LOGGING.md)、[画像](../../crates/images/)、[中継の境界](../../crates/content/src/logging_tests.rs) | 変更の確定とクライアントへの配送、認可と資源操作を区別した。再送、編集競合、切断、回収、配送再試行、RPC の失敗も検査した。 |
 | Q16 配布と移行 | [署名と互換性](../../crates/installer/README.md)、[インストーラ](../../scripts/test-installer.sh)、[システム配備](../../scripts/test-system-deployment.sh) | 新規、旧設定、片側更新、ツールの明示更新、署名と権限の異常、実行物の復元を検査した。未対応の役割が残る構成でのツール追加を拒否した。 |
@@ -36,8 +59,8 @@
 - **停止後の排他**　同時起動した子プロセスに複製された FD が残る間に再起動すると、ロックが残る場合があった。所有者が FD を閉じる前に明示解除し、再現試験で修正前の120回中7回の失敗に対し、修正後は240回中0回だった。
 - **履歴が多い本人照会**　全原本の累計に適用していた保持上限を、未配送と照合候補に適用した。先に未配送を読み、固定した全原本を検査し、対象の ID の全コピーを比較する。再走査で別の行の参照を最上位の ID と誤認しないよう、JSON の項目順とエスケープを変えた試験も追加した。保持上限や制限時間を超えると開示しない。
 - **保護された管理操作**　起動手順とブラウザー試験では所有者のログイン ID を保護ファイルに移した。旧スクリプト用の入力と保護ファイルを同時に指定した場合も、引数を診断に再掲しない。本人照会では旧割当ての範囲と承認を検査し、結果を引き渡す直前にも再検査した。
-- **受け渡しと検索の上限**　原本の検査、閲覧許可の範囲と Reader の画面に保持する件数を分離した。64 MiB での切替、期間外・許可外にある同一 ID の衝突、4,096件での中断と続きの取得を試験した。上限と実測の詳細は [受け渡しの検証](../../crates/logging/src/writer/transfer/README.md) を参照。
-- **走査中の追記**　閲覧用ファイルを組み立てる途中に追記されると、次の更新時刻を現在分の失効と判定し、公開に失敗する場合があった。走査開始後の行を次の更新に回し、現在分の有効期限を独立に確認するよう変更した。[走査中の追記を再現する試験](../../crates/logging/src/writer/transfer/source/tests.rs) を修正後に31回繰り返した。全回で追記は次回の更新に含まれた。
+- **受け渡しと検索の上限**　原本の検査、閲覧許可の範囲と Reader の画面に保持する件数を分離した。64 MiB での切替、期間外・許可外にある同一 ID の衝突、4,096件での中断と続きの取得を試験した。当時の上限と実測は `git show 7f49036:crates/logging/src/writer/transfer/README.md` で確認できる。
+- **走査中の追記**　閲覧用ファイルを組み立てる途中に追記されると、次の更新時刻を現在分の失効と判定し、公開に失敗する場合があった。走査開始後の行を次の更新に回し、現在分の有効期限を独立に確認するよう変更した。当時の走査中の追記を再現する試験を修正後に31回繰り返した。全回で追記は次回の更新に含まれた。
 - **平常時の出力量**　[実要求の試験](../../web/tests/e2e/logging.spec.ts) を既定設定と TRACE の2通りで実行する。既定設定では通常の本人情報取得に INFO を追加せず、DEBUG と TRACE を出さない。接続確立は要求ごとの件数と分ける。遅延の警告は対象外とし、登録や変更などの監査と失敗の出力をどちらの設定でも確認する。
 
 ## 独立監査と再検証
@@ -51,7 +74,7 @@
 - **保守時の出力**　[Authority の保守](../../crates/authority/src/startup_tests/integration.rs) で、出力段階を制限すると `seed-sprites` 3回で6件のうち1件、稼働中の `reindex` で2件のうち1件しか残らなかった。開始と終了だけを例外にし、単独時の成功・失敗と稼働中の Fjall・PostgreSQL の各結果を確認した。失敗時には終了と同じ ID の抜粋が1件ある。
 - **保守の受け渡し領域**　[異常項目の試験](../../crates/logging/tests/maintenance.rs) で、空の子ディレクトリがあると通常行と抜粋を両方失っていた。安全に大きさを数えられる場合に限って、異常の通知、通常行と抜粋、既存の引き渡しの回収を両立した。リンク、他人が書ける子、内容のある子は拒否する。Windows では通常の一覧から除くロックファイルも含めて空を判定する。[Windows の試験](../../crates/logging/src/writer/windows/tests.rs) はクロスビルドのみ。
 - **並行試験の起動**　全機能試験で合成 CLI の正常系が1回失敗した。[捕捉器](../../crates/log-checks/src/process.rs) で作成直後の実行ファイルを書込用に開き、起動前の `ETXTBSY` で同じ失敗を再現した。この場合に限り、捕捉期限内で再試行する。起動後の終了値や出力は検査を1回だけ行う。修正後の捕捉と構文検査は20回連続で成功した。
-- **期限切れの再表示と追従**　[公開範囲の検査](../../crates/log-reader/src/publication.rs) を [受け渡し](../../crates/logging/tests/transfer.rs) と [TUI](../../crates/logs/tests/pty.rs) で共用する。修正前は公開が2件から1件に変わった後も旧詳細を開けた。署名した `1dc14ac` の Content と TUI を使い、保存30日の区画を用意した後、設定を1日に短縮。30日境界まで約5.5秒の合成行を3つの疑似端末で開き、別の行を追記した。5回とも追従画面は選択を維持し、期限後は静止・休止・追従の全画面で残った行を表示した。画面を開き直しても旧行は現れず、終了後は公開領域と作業領域が消えた。保持2件のとき時刻順に2・3・1が届く試験では3と2を保持した。
+- **期限切れの再表示と追従**　当時の受け渡しと TUI で公開範囲の検査を共用した。修正前は公開が2件から1件に変わった後も旧詳細を開けた。署名した `1dc14ac` の Content と TUI を使い、保存30日の区画を用意した後、設定を1日に短縮。30日境界まで約5.5秒の合成行を3つの疑似端末で開き、別の行を追記した。5回とも追従画面は選択を維持し、期限後は静止・休止・追従の全画面で残った行を表示した。画面を開き直しても旧行は現れず、終了後は公開領域と作業領域が消えた。保持2件のとき時刻順に2・3・1が届く試験では3と2を保持した。
 - **構文検査と比較値**　[構文検査](../../crates/xtask/src/check_log_output/) は `main` の戻り型とその別名、モジュール・ブロック単位の名前解決、比較値と動的な失敗文を検査する。強化直後の `99a9b0d` で検査対象は4,269箇所。漏洩の実測数ではない。比較をテスト専用の [2マクロ](../../crates/test-assertions/src/lib.rs) に集約し、個別の比較は真偽でも検査した。変更前後で199ファイル、8,998式を照合し、表記に差が残った7式を個別に確認した。23パッケージの試験用依存だけに追加し、通常・ビルド時の依存に含まれないことを検証した。[合成試験](../../crates/log-checks/tests/comparison.rs) では比較の両辺を順に1回ずつ評価し、意図した失敗時に位置は残し両辺を再掲しなかった。検査は構文解析であり、型やマクロ展開を全て証明するものではない。実出力の捕捉試験も継続する。
 - **認証の照会と起動時の準備**　`45f4672` でブラウザー試験56件の原本と抜粋10,796行を調べたところ、認証に関する照会246件が `component.ready` に入っていた。このうち222件は未ログイン時のセッション確認が追加で出す INFO だった。`6b9acfb` で [認証設定・セッション・OAuth 公開情報の照会](../../crates/auth/src/observation.rs#L211) を `resource.operation` に分類し、[JSONL 仕様](../research/server-logging/spec/schema.md) と [許可する操作の検査](../../crates/log-schema/tests/wire.rs) を合わせた。[認証の回帰試験](../../crates/auth/src/tests.rs#L2311) と Fjall の[ブラウザー試験](../../web/tests/e2e/logging.spec.ts#L138)の既定・詳細設定は、修正前にいずれも誤分類で失敗した。HTTP の 401 は残し、成功と未ログイン時のセッション判定は DEBUG、429 は WARN、503 は ERROR にした。
 - **未ログイン時の Content の監査行**　`6b9acfb` で未ログインのまま `GET /api/v1/auth/me` を100回実行すると、Content は HTTP 応答に加え、利用者の権限を拒否したとする `access.check` を100件（38,600バイト）出していた。`3187cc2` で [中継時に決めた操作](../../crates/content/src/main.rs#L430) を [拒否の判定](../../crates/content/src/operations.rs#L299) に引き継いだ。[Rust](../../crates/content/src/logging_tests.rs#L929) と [ブラウザー](../../web/tests/e2e/logging.spec.ts#L141) の試験が修正前に失敗し、修正後は成功した。除外はこの経路の GET・HEAD で Authority から受け取った 401 に限る。403、別メソッド、似た経路、別の保護対象での拒否は除外しない。
@@ -70,7 +93,7 @@
 | ブラウザー全体 | Chromium で2ワーカー、計908件中899件成功、失敗0件、スキップ9件。Fjall は450件成功、4件スキップ。PostgreSQL は449件成功、5件スキップ。外部公開を使う [CIMD](../../web/tests/e2e/oauth-cimd.spec.ts#L32) が両 DB 各4件、[Chromium・Fjall に限定した文書リンク](../../web/tests/e2e/document-links.spec.ts#L194) が PostgreSQL で1件。試験用サーバーの一時データはメモリー上に置き、DB はそれぞれの実装を利用した。 |
 | 署名と導入 | Linux の個別配備とシステム配備で `authority`、`content`、`all`、アーカイブの検証、インストーラとシステム配備の試験が成功。準備・実行後に署名元の作業コピーに差分なし。 |
 | 片側ずつの更新 | `2391814` で導入し、未対応の役割が残る更新での `--with-logs` を拒否することを確認。今回、先に Authority を更新したときは新形式33行、Content を先に更新したときは22行。接続や再試行によって行数は変動する。新旧の組で登録、認証、プロフィール更新、再起動を試し、相手での確定を推測せずに記録した。どちらも残りの役割と閲覧ツールを更新後に `verify --with-logs` が成功した。 |
-| 管理と閲覧 | 別 UID の管理者・サービス・閲覧者で本人照会、鍵交代、公開の停止と作業領域の撤去を確認。署名したプログラムで期限と追従の試験を再度5回行い、3画面とも毎回失効した行を除外した。[閲覧側](../../crates/logs/README.md) と [提供側](../../crates/logging/src/writer/transfer/README.md) に記載した許可例でも、Content の接続エラーの詳細と端末の復元を確認した。 |
+| 管理と閲覧 | 別 UID の管理者・サービス・閲覧者で本人照会、鍵交代、公開の停止と作業領域の撤去を確認。署名したプログラムで期限と追従の試験を再度5回行い、3画面とも毎回失効した行を除外した。閲覧側と提供側の当時の文書に記載した許可例でも、Content の接続エラーの詳細と端末の復元を確認した。 |
 | 他の対象 OS | `x86_64-pc-windows-gnu` と `x86_64-apple-darwin` で全機能・全ターゲットの `cargo check` が成功。Windows 向けは `sousarc-logging` の単体試験実行物も生成。どちらも実行していない。 |
 
 ### ブラウザー操作と12ファイルの照合
@@ -121,7 +144,7 @@ MCP の変更後に両 DB 各3回で、Content の同じ要求・スパンに属
 
 ### 実装と試験を対応させる箇所
 
-- [Authority の出力初期化](../../crates/authority/src/main.rs#L204) と [監査の開始](../../crates/authority/src/server.rs#L213)、[Content の出力初期化](../../crates/content/src/server.rs#L58) を起点に、[相関情報](../../crates/logging/src/context.rs#L67) と [出力型](../../crates/logging/src/record.rs#L62) までたどれる。[両役割の実ファイル試験](../../crates/log-checks/tests/e2e.rs#L147) と [ブラウザー試験](../../web/tests/e2e/logging.spec.ts#L129) で書込結果を、[Reader の検索](../../crates/log-reader/src/reader.rs#L491) と [端末試験](../../crates/logs/tests/pty.rs) で閲覧結果を検査した。
+- [Authority の出力初期化](../../crates/authority/src/main.rs#L190) と [監査の開始](../../crates/authority/src/server.rs#L213)、[Content の出力初期化](../../crates/content/src/server.rs#L40) を起点に、[相関情報](../../crates/logging/src/context.rs#L67) と [出力型](../../crates/logging/src/record.rs#L62) までたどれる。[両役割の実ファイル試験](../../crates/log-checks/tests/e2e.rs) と [ブラウザー試験](../../web/tests/e2e/logging.spec.ts#L129) で書込結果を、[Reader の検索](../../crates/log-reader/src/reader.rs) と [端末試験](../../crates/logs/tests/pty.rs) で閲覧結果を検査した。
 - [出力検査](../../crates/xtask/src/check_log_output.rs#L28) の[許可条件](../../crates/xtask/src/check_log_output/approval.rs#L21)は、パス・モジュール・関数シグネチャ・構文上の式の組み合わせで決まる。検査器の一時コピーで許可に一致した組のダイジェストだけを数え、[許可表](../../crates/xtask/src/check_log_output/approved.tsv) と突き合わせた。71用途、136ファイル、769組のうち試験用入出力 `fixture-io` は399組。計804回の一致で769組がすべて使われた。同じ関数内の同一式は複数回一致し得る。件数には試験データや業務上のファイル操作も含み、ログの行数や出力先の数を表すものではない。
 - `graphify update .` 後は18,088ノード、48,738辺、586コミュニティ。辺の内訳は `EXTRACTED` が46,543、`INFERRED` が2,195、参照先のない辺は0。調査時の版に対して追加・変更した Rust ファイル405本はすべてグラフ内にファイルの記録があった。推定の関連を実行時の到達や網羅性の根拠には使わない。
 
@@ -133,8 +156,8 @@ MCP の変更後に両 DB 各3回で、Content の同じ要求・スパンに属
 | --- | --- |
 | [設定](../../crates/config/src/tests.rs) と [対話編集](../../crates/installer/src/settings/draft/tests.rs) | 旧設定、片方の項目だけの指定、両役割の独立した変更を確認した。ゼロ秒、負の保持数、範囲外の整数、配列や未知の項目を拒否した。 |
 | [原本の切替と削除](../../crates/logging/src/writer/storage/tests/rolling.rs) | UTC の境界、サイズ超過、出力のない時間帯、停止時の最終診断、再起動時の保持数変更を検査した。削除中の中断、同名ファイルとの衝突、時計の逆行、照会中の保留も再現した。監査原本を保護したまま、古いエラー抜粋だけを削除できた。 |
-| [閲覧用の複写](../../crates/logging/src/writer/transfer/source/tests.rs) | 公開直前の切替と、改名から次の管理情報の保存までの間を再現した。古い複写を公開せずに再照合した。3回とも切り替わって照合できない場合は公開を中止した。 |
-| [追記との競合](../../crates/logging/src/writer/transfer/source/rows.rs) | 追記中のファイルが伸びる場合と、長さに先立って変更時刻が進む場合を検査した。読み取り開始時の終端まで照合し、同じ長さのまま内容を変更した場合は公開を拒否した。閉鎖済みの同名ファイルは変更時刻だけが変わった場合も拒否した。 |
+| 閲覧用の複写（旧版） | 公開直前の切替と、改名から次の管理情報の保存までの間を再現した。古い複写を公開せずに再照合した。3回とも切り替わって照合できない場合は公開を中止した。 |
+| 追記との競合（旧版） | 追記中のファイルが伸びる場合と、長さに先立って変更時刻が進む場合を検査した。読み取り開始時の終端まで照合し、同じ長さのまま内容を変更した場合は公開を拒否した。閉鎖済みの同名ファイルは変更時刻だけが変わった場合も拒否した。 |
 
 初回の並行試験で切替中に閲覧が停止し、切替を再照合するように変更した後にも追記中の停止を1回観測した。両方の修正を含む上記の版で、次の確認を行った。
 
@@ -144,12 +167,11 @@ MCP の変更後に両 DB 各3回で、Content の同じ要求・スパンに属
 - Rust のワークスペース試験は通常構成と全機能構成でそれぞれ1,369件成功、失敗0件、対象外25件。対象外のうち PostgreSQL 18 を使う16件と大量の履歴を扱う4件は別途成功した。途中の版で一度失敗したインストーラの `fake_systemctl_observes_only_show_and_selected_units` は単独での再実行と最終版の両構成で成功した。初回の失敗原因は特定できていない。
 - `cargo fmt`、`cargo xtask check-log-output`、両構成の Clippy を通した。設定・起動・ログの関連4クレートでは Windows GNU と macOS 向けの `cargo check` も通した。実行試験は Linux で行った。
 
-Linux で切替と閲覧の回帰試験を再実行するには、リポジトリのルートで次のコマンドを使う。
+現行版で切替と直接閲覧の回帰試験を実行するには、リポジトリのルートで次のコマンドを使う。
 
 ```sh
 cargo test --locked -p sousarc-logging --all-features --lib writer::storage::tests::rolling
-cargo test --locked -p sousarc-logging --all-features --lib writer::transfer::source::tests
-cargo test --locked -p sousarc-logging --all-features --test transfer idle_ticks_roll_real_jsonl_and_withdraw_the_old_generation
+cargo test --locked -p sousarc-log-access -p sousarc-log-reader -p sousarc-logs
 ```
 
 <a id="release-check"></a>
@@ -234,8 +256,7 @@ RUST_LOG=trace RUST_BACKTRACE=full RUST_LIB_BACKTRACE=1 \
 cargo clippy --locked --workspace --all-features --all-targets --no-deps -- -D warnings
 cargo test --locked -p sousarc-logging --features authority-audit --lib \
   large_local_lookup -- --ignored --test-threads=1
-cargo test --locked -p sousarc-logging --features log-view --test transfer \
-  -- --ignored --test-threads=1
+cargo test --locked -p sousarc-log-access -p sousarc-log-reader -p sousarc-logs
 ```
 
 - 大容量試験には一時ディレクトリの空きと高速なストレージを確保する。原本の生成も含む。PostgreSQL と S3 を使う保留試験の一覧は `cargo test --locked --workspace -- --ignored --list` で確認し、専用の空 DB とローカルの試験用エンドポイントを用意して対象を1件ずつ `--ignored --exact` で実行する。子プロセス専用のテストは親から呼び出す。実行環境の変数を表示しない。
@@ -250,7 +271,7 @@ npm --silent --prefix web run test:e2e -- logging.spec.ts --workers=1 --repeat-e
 
 ## 再現上の制限と出荷前の確認
 
-- サーバー書込と鍵保管の Windows・macOS 版はクロスコンパイルで確認した。Windows の NTFS、ACL・所有者と再解析ポイント、macOS のアクセス制御、両環境での排他・切替・再起動は実機で検証する必要がある。macOS はコンパイル検査まで。Linux 向けの閲覧用受け渡し・ローカル管理と TUI を他の OS で利用できるとは判定していない。
+- サーバー書込と鍵保管の Windows・macOS 版はクロスコンパイルで確認した。Windows の NTFS、ACL・所有者と再解析ポイント、macOS のアクセス制御、両環境での排他・切替・再起動は実機で検証する必要がある。macOS はコンパイル検査まで。Linux 向けのログ閲覧グループ・ローカル管理と TUI を他の OS で利用できるとは判定していない。
 - 実際の複数配送先をまたぐ照会、障害復旧時の別ファイルシステムへの原本復元、バックアップの破棄、既存 journal の処理は運用先ごとに確認する。Linux のローカル照会は単一配送先専用。対応表の区間、承認・保持、原本、未配送の整合が取れない場合は開示しない。
 - 外部に公開する CIMD トンネル、実際の SMTP や S3 サービス、実物の認証器は使用していない。公開・実配備・実ユーザーの本人照会を伴う構成は別途検証する。性能の合格基準は運用先の利用規模、応答時間と保存量から決める。
-- Graphify の抽出では、ワークスペースだけを定義するルートの `Cargo.toml` は従来から0ノードになる。`cargo metadata --locked --no-deps --format-version 1` で28パッケージを確認した。テスト用の比較マクロはファイルのノードだけなので、[定義](../../crates/test-assertions/src/lib.rs#L6) と [認識条件の試験](../../crates/log-checks/tests/safety.rs#L428) を直接照合した。
+- Graphify の抽出では、ワークスペースだけを定義するルートの `Cargo.toml` は従来から0ノードになる。`cargo metadata --locked --no-deps --format-version 1` で当時の28パッケージを確認した。テスト用の比較マクロはファイルのノードだけなので、[定義](../../crates/test-assertions/src/lib.rs#L6) と [認識条件の試験](../../crates/log-checks/tests/safety.rs#L428) を直接照合した。
