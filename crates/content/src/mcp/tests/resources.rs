@@ -1,6 +1,8 @@
 use super::*;
 use axum::{Router, body::to_bytes};
-use sousarc_logging::{Operation, Outcome, Stage};
+use sousarc_logging::{
+  Code, Event, Level, Operation, Outcome, Stage,
+};
 use sousarc_mcp::{SUPPORTED_VERSIONS, VERSION_HEADER};
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 use std::sync::{
@@ -398,7 +400,7 @@ async fn only_a_complete_session_response_renews_the_lease() {
   assert_eq!(f.state.touches.load(SeqCst), 2);
   id.push('a');
   let (error, _) = f
-    .request("images", "tools/call", params, json!(id))
+    .request("images", "tools/call", params.clone(), json!(id))
     .await;
   assert!(error["result"]["isError"] == true);
   assert!(
@@ -408,6 +410,27 @@ async fn only_a_complete_session_response_renews_the_lease() {
       .contains("smaller")
   );
   assert_eq!(f.state.touches.load(SeqCst), 2);
+
+  // Exceed the renderer's own budget before the RPC envelope is added.
+  f.state.size.store(LIMIT / 2, SeqCst);
+  let (logger, sink) = crate::logging_tests::capture();
+  let error = logger
+    .root()
+    .unwrap()
+    .scope(f.images("tools/call", params))
+    .await;
+  assert!(error["result"]["isError"] == true);
+  assert_eq!(f.state.touches.load(SeqCst), 2);
+  let rows = sink.rows();
+  let mut results = rows.iter().filter(|r| {
+    r.event == Event::ResourceOperation
+      && r.operation == Some(Operation::McpCall)
+  });
+  let result = results.next().unwrap();
+  assert!(results.next().is_none());
+  assert_eq!(result.level, Level::Warn);
+  assert_eq!(result.stage, Some(Stage::Body));
+  assert_eq!(result.code, Some(Code::LimitExceeded));
 }
 
 #[tokio::test]

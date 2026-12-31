@@ -211,8 +211,9 @@ impl Service for Upstream {
         match result {
           Ok(()) => {
             if let Some(partial) = partial {
-              partial
-                .emit(sousarc_logging::Operation::DocumentRead);
+              partial.record(
+                sousarc_logging::Operation::DocumentRead,
+              );
             }
             Ok(())
           }

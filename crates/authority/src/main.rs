@@ -269,6 +269,7 @@ mod reference_sources_tests {
   };
   use serde_json::json;
   use sousarc_store::Batch;
+  use sousarc_test_assertions::assert_eq_redacted as assert_eq;
   use std::sync::Arc;
   use tower::ServiceExt;
 

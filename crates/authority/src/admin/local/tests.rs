@@ -429,7 +429,7 @@ async fn local_query_discloses_only_the_selected_fact_once() {
   assert!(!f.area.join(".result").exists());
   drop(ledger);
   let staging = f.area.join(".result");
-  fs::write(&staging, b"existing").unwrap();
+  fixture_json(&staging, &json!([]), 0o600);
   let mut staged = other.clone();
   staged["id"] = json!(Uuid::now_v7());
   let ledger = f.ledger(&staged);
@@ -438,7 +438,7 @@ async fn local_query_discloses_only_the_selected_fact_once() {
     lookup(&ledger, &store, &audit, &ctx, &writer).await,
     Err(DENIED)
   );
-  assert!(fs::read(staging).unwrap() == b"existing");
+  assert!(fs::read(staging).unwrap() == b"[]");
   assert!(fs::read(&path).unwrap() == bytes);
   writer.shutdown(Duration::from_secs(5)).await.unwrap();
   let full = f.records("user_security_ops.log");

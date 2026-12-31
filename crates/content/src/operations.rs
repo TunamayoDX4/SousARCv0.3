@@ -313,7 +313,7 @@ pub(super) async fn finish(
     && let Some(partial) =
       response.extensions_mut().remove::<Partial>()
   {
-    partial.emit(op);
+    partial.record(op);
     return;
   }
   let audit = op.is_security() || op.is_account();
@@ -412,7 +412,7 @@ pub(super) struct LocalFailure(pub Stage, pub Code);
 pub(super) struct Partial;
 
 impl Partial {
-  pub(super) fn emit(self, op: Operation) {
+  pub(super) fn record(self, op: Operation) {
     if let Some(ctx) =
       LogContext::current().filter(|ctx| !ctx.is_restricted())
     {
