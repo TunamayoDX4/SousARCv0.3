@@ -268,10 +268,13 @@ impl Spool {
         super::storage::recognize(Service::Authority, &name)
         && !dest.audit()
       {
-        let entry =
-          self.log.entry(&name)?.ok_or(Failure::Io)?;
+        #[cfg(target_os = "linux")]
+        let len = self.log.log_bytes(&name)?;
+        #[cfg(not(target_os = "linux"))]
+        let len =
+          self.log.entry(&name)?.ok_or(Failure::Io)?.len;
         operational = operational
-          .checked_add(entry.len)
+          .checked_add(len)
           .ok_or(Failure::Capacity)?;
       }
     }

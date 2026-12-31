@@ -59,7 +59,7 @@
 //! 各区画は `generation` 順の読取専用 FD と取得時の終端を持つ。
 //! 全列の保留は30秒。監査専用は容量に応じて30〜180秒。
 //! 開示前に `snapshot.check()`、権限、論理期限を
-//! 再検査する。閲覧用の複写には許可された項目だけを渡す。
+//! 再検査する。
 
 use crate::{
   Category, EmitFailure, Logger, LoggingSettings, Service,
@@ -73,9 +73,6 @@ use std::{
   sync::Arc,
   time::{Duration, Instant},
 };
-
-#[cfg(feature = "log-view")]
-pub mod transfer;
 
 mod health;
 pub use health::Status;
@@ -363,8 +360,10 @@ pub struct Writer {
 
 impl Writer {
   /// Synchronous startup before accepting requests. Both
-  /// role directories must already exist, owned by the
-  /// effective user with mode 0700. Pass validated settings.
+  /// role directories must already exist and belong to the
+  /// effective user. On Unix both default to 0700. Linux
+  /// also permits 2750 with a nonzero GID for logs only.
+  /// Pass validated settings.
   pub fn open(
     service: Service,
     settings: LoggingSettings,

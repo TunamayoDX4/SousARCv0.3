@@ -18,6 +18,7 @@ use std::{
   sync::{Arc, Weak},
   time::{Duration, Instant},
 };
+#[cfg(not(target_os = "linux"))]
 use time::{Date, macros::format_description};
 
 pub(super) mod catalog;
@@ -77,30 +78,37 @@ pub(super) fn recognize(
 ) -> Option<Destination> {
   destinations(service).find(|dest| {
     let fixed = dest.file_name();
-    if name == fixed {
-      return true;
-    }
-    let Some(stem) = name
-      .strip_prefix(fixed.trim_end_matches(".log"))
-      .and_then(|s| s.strip_prefix('.'))
-      .and_then(|s| s.strip_suffix(".log"))
-    else {
-      return false;
-    };
-    let Some((date, serial)) = stem.split_once('.') else {
-      return false;
-    };
-    date.len() == 8
-      && date.bytes().all(|b| b.is_ascii_digit())
-      && Date::parse(
-        date,
-        format_description!("[year][month][day]"),
-      )
-      .is_ok()
-      && serial.len() == 6
-      && serial.bytes().all(|b| b.is_ascii_digit())
-      && serial != "000000"
+    name == fixed || archive(fixed, name)
   })
+}
+
+#[cfg(target_os = "linux")]
+fn archive(fixed: &str, name: &str) -> bool {
+  sousarc_log_access::archive(fixed, name).is_some()
+}
+
+#[cfg(not(target_os = "linux"))]
+fn archive(fixed: &str, name: &str) -> bool {
+  let Some(stem) = name
+    .strip_prefix(fixed.trim_end_matches(".log"))
+    .and_then(|s| s.strip_prefix('.'))
+    .and_then(|s| s.strip_suffix(".log"))
+  else {
+    return false;
+  };
+  let Some((date, serial)) = stem.split_once('.') else {
+    return false;
+  };
+  date.len() == 8
+    && date.bytes().all(|b| b.is_ascii_digit())
+    && Date::parse(
+      date,
+      format_description!("[year][month][day]"),
+    )
+    .is_ok()
+    && serial.len() == 6
+    && serial.bytes().all(|b| b.is_ascii_digit())
+    && serial != "000000"
 }
 
 fn now() -> Result<Timestamp> {
@@ -154,6 +162,9 @@ impl Backend {
     maintenance: bool,
     mut health: Health,
   ) -> Result<Self> {
+    #[cfg(target_os = "linux")]
+    let mut log = Directory::open_log(log, service)?;
+    #[cfg(not(target_os = "linux"))]
     let mut log = Directory::open(log)?;
     let data = Directory::open(data)?;
     if log.id()? == data.id()? {
@@ -400,6 +411,8 @@ impl Disk {
           .get(fixed)
           .is_some_and(|e| e.id == s.id && e.len == s.length)
         {
+          #[cfg(target_os = "linux")]
+          self.log.verify(fixed, s.id, s.length)?;
           self.log.rename(fixed, &name)?;
           entry = existing.remove(fixed);
         }
@@ -518,16 +531,27 @@ impl Disk {
     Ok(index)
   }
 
+  fn verify_active(&self, index: usize) -> Result<()> {
+    let s = &self.state.entries[index];
+    let name = s.dest.file_name();
+    #[cfg(target_os = "linux")]
+    {
+      let file = self.files.get(&s.dest).ok_or(Failure::Io)?;
+      self.log.verify_open(name, file, s.id, s.length)
+    }
+    #[cfg(not(target_os = "linux"))]
+    self.log.verify(name, s.id, s.length)
+  }
+
   fn sync(&mut self, dest: Destination) -> Result<()> {
     let index = self.state.active(dest).ok_or(Failure::Io)?;
-    let s = &self.state.entries[index];
-    self.log.verify(dest.file_name(), s.id, s.length)?;
+    self.verify_active(index)?;
     let file = self.files.get_mut(&dest).ok_or(Failure::Io)?;
     file
       .flush()
       .and_then(|_| file.sync_all())
       .map_err(|_| Failure::Sync)?;
-    self.log.verify(dest.file_name(), s.id, s.length)
+    self.verify_active(index)
   }
 
   fn finish_rotation(
@@ -585,7 +609,7 @@ impl Disk {
         if s.length == 0 && rolling != RollingPolicy::default()
         {
           if bytes != 0 {
-            self.log.verify(dest.file_name(), s.id, 0)?;
+            self.verify_active(index)?;
             self.state.start_empty(index, at)?;
             self.save()?;
           }
@@ -818,9 +842,9 @@ impl Disk {
     durable: bool,
   ) -> Result<()> {
     let dest = line.destination();
+    self.verify_active(index)?;
     let s = &mut self.state.entries[index];
     let name = dest.file_name();
-    self.log.verify(name, s.id, s.length)?;
     let file = self.files.get_mut(&dest).ok_or(Failure::Io)?;
     let result = write_line(file, s, line, durable);
     if result == Err(Failure::Fragment)
@@ -831,7 +855,7 @@ impl Disk {
     }
     result?;
     if durable {
-      self.log.verify(name, s.id, s.length)?;
+      self.verify_active(index)?;
     }
     Ok(())
   }
@@ -970,18 +994,21 @@ impl Disk {
     let at = now()?;
     self.clock(at, health);
     for dest in destinations(self.service) {
-      let check = self.prepare(dest, at, 0).and_then(|_| {
-        if stopping {
-          self.sync(dest)
-        } else {
-          self
-            .files
-            .get_mut(&dest)
-            .ok_or(Failure::Io)?
-            .flush()
-            .map_err(|_| Failure::Sync)
-        }
-      });
+      let check =
+        self.prepare(dest, at, 0).and_then(|_index| {
+          if stopping {
+            self.sync(dest)
+          } else {
+            #[cfg(target_os = "linux")]
+            self.verify_active(_index)?;
+            self
+              .files
+              .get_mut(&dest)
+              .ok_or(Failure::Io)?
+              .flush()
+              .map_err(|_| Failure::Sync)
+          }
+        });
       if let Err(e) = check {
         health.failed(dest, e, false);
         result = Err(e);

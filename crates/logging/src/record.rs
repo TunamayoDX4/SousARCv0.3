@@ -4,10 +4,7 @@ use std::{num::NonZeroU16, time::Duration};
 /// For a second pass only. The caller must have validated every
 /// original and must verify equality of the bytes across both
 /// passes. A link's ID is never a substitute for the outer ID.
-#[cfg(any(
-  feature = "authority-audit",
-  all(feature = "log-view", target_os = "linux")
-))]
+#[cfg(feature = "authority-audit")]
 pub(crate) fn reread_event_id(
   line: &[u8],
 ) -> Result<LogEventId, Code> {
