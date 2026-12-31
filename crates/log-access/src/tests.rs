@@ -48,6 +48,15 @@ fn only_explicit_delegation_allows_group_read() {
   assert!(shared.shared());
   assert!(shared.check_file(&old).is_ok());
   assert!(fstat(&old).unwrap().st_mode & 0o7777 == 0o600);
+  // A private file is acceptable for reading after delegation. A newly
+  // created file must inherit the expected group before chmod is allowed.
+  let wrong = Policy {
+    gid: shared.gid().wrapping_add(1).max(1),
+    ..shared
+  };
+  let unshared = private(root.path(), "unshared");
+  assert!(wrong.initialize_file(&unshared).is_err());
+  assert!(fstat(&unshared).unwrap().st_mode & 0o7777 == 0o600);
   let fresh = private(root.path(), "fresh");
   let mut stat = shared.initialize_file(&fresh).unwrap();
   assert!(
@@ -98,9 +107,16 @@ fn acl_masks_cannot_grant_access() {
     return;
   }
   assert!(Policy::from_dir(&dir).is_err());
+  let pinned = |path: &std::path::Path| {
+    open(path, OFlag::O_PATH | OFlag::O_NOFOLLOW, Mode::empty())
+      .unwrap()
+  };
+  assert!(Policy::from_dir(&pinned(root.path())).is_err());
   assert!(set("u:27112:r--,m:---", &root.path().join("log")));
   assert!(policy.accepts(&fstat(&file).unwrap()));
   assert!(policy.check_file(&file).is_err());
+  let log = pinned(&root.path().join("log"));
+  assert!(policy.check_file(&log).is_err());
   assert!(policy.initialize_file(&file).is_err());
 }
 
