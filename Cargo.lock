@@ -4212,8 +4212,6 @@ dependencies = [
  "blake3",
  "nix",
  "regex",
- "serde",
- "serde_json",
  "sousarc-log-access",
  "sousarc-log-schema",
  "sousarc-test-assertions",
