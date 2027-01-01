@@ -3891,6 +3891,7 @@ dependencies = [
  "sousarc-fjall",
  "sousarc-logging",
  "sousarc-model",
+ "sousarc-oauth-ui",
  "sousarc-postgres",
  "sousarc-startup",
  "sousarc-store",
@@ -3990,6 +3991,7 @@ dependencies = [
  "sousarc-logging",
  "sousarc-mcp",
  "sousarc-model",
+ "sousarc-oauth-ui",
  "sousarc-search",
  "sousarc-ssdf",
  "sousarc-startup",
@@ -4296,6 +4298,18 @@ version = "0.3.0"
 dependencies = [
  "serde",
  "uuid",
+]
+
+[[package]]
+name = "sousarc-oauth-ui"
+version = "0.3.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "mime",
+ "sha2 0.10.9",
+ "sousarc-log-schema",
+ "sousarc-test-assertions",
 ]
 
 [[package]]

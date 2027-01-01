@@ -751,4 +751,22 @@ diagnostics! {
   HookFailed => "HOOK_FAILED",
     "確定通知の配送に失敗",
     "配送予約と次回試行を確認";
+  CimdMethodInvalid => "CIMD_METHOD_INVALID",
+    "CIMD の認証方式に不正な値がある",
+    "方式名の空欄や空白、制御文字を確認";
+  CimdMethodConflict => "CIMD_METHOD_CONFLICT",
+    "CIMD の希望方式が対応一覧に含まれない",
+    "単数形と対応方式の一覧を照合";
+  CimdMethodUnsupported => "CIMD_METHOD_UNSUPPORTED",
+    "認可サーバーと CIMD に共通の認証方式がない",
+    "両者の対応一覧と公開クライアント方式の可否を確認";
+  CimdSecret => "CIMD_SECRET",
+    "CIMD に禁止された共有秘密または認証方式がある",
+    "公開情報から秘密情報を除き、漏えい時は失効を確認";
+  CimdIdMismatch => "CIMD_ID_MISMATCH",
+    "CIMD の識別子が要求と一致しない",
+    "公開した文書の識別子と取得元 URL を照合";
+  OauthRedirectMismatch => "OAUTH_REDIRECT_MISMATCH",
+    "認可要求の戻り先が未登録",
+    "登録 URI と要求の経路、配置先、ポートを照合";
 }

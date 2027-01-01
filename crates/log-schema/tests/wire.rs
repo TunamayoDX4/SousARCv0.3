@@ -130,7 +130,7 @@ fn labels_and_diagnostics_agree_with_published_tables() {
   for op in Operation::ALL {
     assert_eq!(op.is_resource(), allowed.contains(&json!(op)));
   }
-  assert_eq!(Code::ALL.len(), 73);
+  assert_eq!(Code::ALL.len(), 79);
   for c in Code::ALL {
     assert!(DICTIONARY.contains(&format!(
       "| `{c}` | {} | {} |",

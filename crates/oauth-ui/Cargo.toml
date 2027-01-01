@@ -1,0 +1,15 @@
+[package]
+name = "sousarc-oauth-ui"
+version.workspace = true
+edition.workspace = true
+publish = false
+
+[dependencies]
+axum.workspace = true
+base64 = "0.22"
+mime = "0.3"
+sha2.workspace = true
+sousarc-log-schema.workspace = true
+
+[dev-dependencies]
+sousarc-test-assertions.workspace = true

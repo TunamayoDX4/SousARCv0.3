@@ -1,6 +1,8 @@
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 #[path = "management_tests.rs"]
 mod management_tests;
+#[path = "method_tests.rs"]
+mod method_tests;
 
 use super::*;
 use crate::{

@@ -9,6 +9,7 @@ path = "src/main.rs"
 
 [dependencies]
 sousarc-logging.workspace = true
+sousarc-oauth-ui.workspace = true
 http-body = "1"
 sousarc-config.workspace = true
 sousarc-mcp = { path = "../mcp" }
