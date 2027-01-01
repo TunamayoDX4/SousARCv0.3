@@ -167,7 +167,17 @@ impl Tab {
 }
 
 impl Draft {
+  #[cfg(test)]
   pub(crate) fn new(sources: Vec<Source>) -> Result<Self> {
+    Self::from_sources(sources, false)
+  }
+
+  // Creation starts from defaults, but the source still holds the original
+  // bytes for conflict checks and retries.
+  pub(super) fn from_sources(
+    sources: Vec<Source>,
+    from_template: bool,
+  ) -> Result<Self> {
     ensure!(
       !sources.is_empty(),
       "設定の編集対象がありません。"
@@ -187,7 +197,7 @@ impl Draft {
       );
       let initial = source
         .original
-        .as_ref()
+        .as_ref().filter(|_|!from_template)
         .map(|text| -> Result<_> {
           let doc = text.parse::<DocumentMut>().map_err(|_| {
             let label = Tab::Role(role).label();
@@ -583,7 +593,8 @@ impl Form for Draft {
         path.remove(&mut output);
       }
       let changes = apply_changes(&mut output, &doc);
-      let text = if changes.is_empty()
+      let text = if file.initial.is_some()
+        && changes.is_empty()
         && warnings.confirm.is_empty()
         && let Some(original) = &file.source.original
       {

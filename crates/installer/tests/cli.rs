@@ -80,3 +80,63 @@ fn failed_help_write_returns_failure_once() {
     !text.contains("Private") && !text.contains("backtrace")
   );
 }
+
+#[test]
+fn config_conflicts_apply_to_the_whole_batch() {
+  use std::fs;
+  let tmp = tempfile::tempdir().unwrap();
+  let run = |args: &[&str]| {
+    installer()
+      .current_dir(tmp.path())
+      .args([
+        "config",
+        "create",
+        "--dir",
+        "draft",
+        "--defaults",
+      ])
+      .args(args)
+      .output()
+      .unwrap()
+  };
+  assert!(run(&[]).status.success());
+  let dir = tmp.path().join("draft");
+  let a = dir.join("authority-server.toml");
+  let c = dir.join("content-server.toml");
+  let defaults = fs::read(&a).unwrap();
+  fs::remove_file(&c).unwrap();
+  fs::File::options()
+    .write(true)
+    .open(&a)
+    .unwrap()
+    .set_len(0)
+    .unwrap();
+  assert!(!run(&[]).status.success());
+  assert!(run(&["--on-conflict", "cancel"]).status.success());
+  assert!(!c.exists() && a.metadata().unwrap().len() == 0);
+  assert!(run(&["--on-conflict", "backup"]).status.success());
+  assert!(c.exists() && fs::read(&a).unwrap() == defaults);
+  let backups = || {
+    fs::read_dir(&dir)
+      .unwrap()
+      .flatten()
+      .map(|e| e.path())
+      .filter(|p| p.is_dir())
+      .collect::<Vec<_>>()
+  };
+  let previous = backups();
+  assert!(previous.len() == 1);
+  assert!(
+    previous[0]
+      .join(a.file_name().unwrap())
+      .metadata()
+      .unwrap()
+      .len()
+      == 0
+  );
+  assert!(!previous[0].join(c.file_name().unwrap()).exists());
+  assert!(
+    run(&["--on-conflict", "overwrite"]).status.success()
+  );
+  assert!(backups() == previous);
+}

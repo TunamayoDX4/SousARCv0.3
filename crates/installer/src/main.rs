@@ -56,6 +56,12 @@ fn main() -> ExitCode {
   );
   match result {
     Ok(Ok(code)) => code,
+    Ok(Err(error))
+      if error
+        .is::<sousarc_installer::conflict::Cancelled>() =>
+    {
+      ExitCode::SUCCESS
+    }
     Ok(Err(error)) => Diagnostic::new(stage, &error).report(),
     Err(error) => error.report("sousarc-installer"),
   }
@@ -80,10 +86,11 @@ fn run(stage: &mut Stage) -> Result<ExitCode> {
     menu::run(root, true, command(), perform)?;
     return Ok(ExitCode::SUCCESS);
   }
-  let task: Task = match diagnostic::parse(command()) {
-    Ok(task) => task,
-    Err(code) => return Ok(code),
-  };
+  let (task, choice): (Task, _) =
+    match diagnostic::parse(command()) {
+      Ok(task) => task,
+      Err(code) => return Ok(code),
+    };
   *stage = task.stage();
   if let Task::Deploy { options, .. }
   | Task::Update { options, .. } = &task
@@ -94,6 +101,7 @@ fn run(stage: &mut Stage) -> Result<ExitCode> {
       "ビルド種別は配布物の作成時に指定します。"
     );
   }
+  let _choice = choice.map(sousarc_installer::conflict::select);
   perform(&task, &mut Submission::default())?;
   Ok(ExitCode::SUCCESS)
 }

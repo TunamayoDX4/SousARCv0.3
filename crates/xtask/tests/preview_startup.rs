@@ -276,7 +276,12 @@ impl Fixture {
       Path::new(env!("CARGO_BIN_EXE_xtask")),
       mode,
     );
-    command.args(["preview", action]);
+    command.args([
+      "preview",
+      action,
+      "--on-conflict",
+      "backup",
+    ]);
     let relative =
       self.deployment.strip_prefix(self.root()).unwrap();
     if relative != Path::new(".sousarc/dev") {

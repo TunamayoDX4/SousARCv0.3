@@ -272,8 +272,7 @@ pub(crate) fn check_output_paths(
   let paths =
     Role::ALL.map(|role| Layout::new(&dir, role).config());
   for path in &paths {
-    check_path(path)?;
-    check_absent(path)?;
+    regular_file_exists(path)?;
   }
   Ok(paths)
 }
@@ -329,7 +328,9 @@ pub(crate) fn write(
   content: &Table,
 ) -> Result<()> {
   let dir = standalone_root(dir)?;
-  check_output_paths(&dir)?;
+  let mut outputs = check_output_paths(&dir)?.to_vec();
+  outputs.extend(certs::local_outputs(&dir, certificates));
+  let plan = crate::conflict::Plan::files(&outputs)?;
   // Stay on the destination filesystem, even when the root itself has
   // yet to be created. Publish only after every file is prepared.
   let mut ancestor = dir.as_path();
@@ -353,34 +354,37 @@ pub(crate) fn write(
   }
   let configs = files.len();
   files.extend(certs::stage_local_choices(
-    &dir,
     stage.path(),
     certificates,
   )?);
-  publish(stage.path(), &dir, &files, |published| {
-    if certificates.https == certificates.internal {
-      return Ok(());
-    }
-    let mut external = Vec::new();
-    for field in TLS_FIELDS {
-      if certificates.mode(field) == Certificates::Existing {
-        let spec = field.spec();
-        let settings = match spec.role {
-          Role::Authority => authority,
-          Role::Content => content,
-        };
-        let path = settings[spec.role.name()][spec.key]
-          .as_str()
-          .context("証明書のパスがありません。")?;
-        external.push(
-          Layout::new(&dir, spec.role).config_dir().join(path),
-        );
+  plan.replace(|| {
+    publish(stage.path(), &dir, &files, |published| {
+      if certificates.https == certificates.internal {
+        return Ok(());
       }
-    }
-    certs::check_separation(
-      published[configs..].iter().cloned(),
-      &external,
-    )
+      let mut external = Vec::new();
+      for field in TLS_FIELDS {
+        if certificates.mode(field) == Certificates::Existing {
+          let spec = field.spec();
+          let settings = match spec.role {
+            Role::Authority => authority,
+            Role::Content => content,
+          };
+          let path = settings[spec.role.name()][spec.key]
+            .as_str()
+            .context("証明書のパスがありません。")?;
+          external.push(
+            Layout::new(&dir, spec.role)
+              .config_dir()
+              .join(path),
+          );
+        }
+      }
+      certs::check_separation(
+        published[configs..].iter().cloned(),
+        &external,
+      )
+    })
   })?;
   if certificates.https == Certificates::Generate {
     crate::diagnostic::Progress::PublicTls.send()?;
@@ -966,7 +970,7 @@ mod tests {
   }
 
   #[test]
-  fn a_partial_tls_set_is_diagnosed_without_generating_files()
+  fn partial_development_tls_is_staged_only_for_managed_paths()
   -> Result<()> {
     let scratch = tempfile::tempdir()?;
     let existing = scratch.path().join("deployment");
@@ -976,20 +980,18 @@ mod tests {
     fs::create_dir_all(first.parent().unwrap())?;
     fs::write(&first, "existing certificate")?;
     let stage = tempfile::tempdir_in(scratch.path())?;
-    let error =
-      stage_defaults(&existing, stage.path(), &Role::ALL, true)
-        .unwrap_err();
-    assert!(
-      error
-        .to_string()
-        .contains("Incomplete development TLS set")
-    );
-    assert!(!error.to_string().contains("client.key"));
+    stage_defaults(&existing, stage.path(), &Role::ALL, true)?;
     assert_eq!(
       fs::read_to_string(first)?,
       "existing certificate"
     );
-    assert_eq!(fs::read_dir(stage.path())?.count(), 0);
+    assert!(
+      Layout::new(stage.path(), Role::Content)
+        .tls()
+        .join("client.pem")
+        .is_file()
+    );
+    let stage = tempfile::tempdir_in(scratch.path())?;
     let (authority, content) = tables()?;
     assert!(
       write(
@@ -1011,8 +1013,7 @@ mod tests {
     assert!(
       !Layout::new(&existing, Role::Content).config().exists()
     );
-    // A partial set is also an error when the requested role already
-    // has its configuration.
+    // Do not generate a managed set for an unrecognized configuration.
     let installed = Layout::new(&existing, Role::Authority);
     fs::write(installed.config(), "operator settings")?;
     let error = stage_defaults(

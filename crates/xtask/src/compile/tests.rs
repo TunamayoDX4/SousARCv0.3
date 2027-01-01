@@ -317,6 +317,9 @@ fn stage_authority_only_and_web_only() {
 
 #[test]
 fn standalone_native_and_tests_never_execute_harnesses() {
+  let _choice = sousarc_installer::conflict::select(
+    sousarc_installer::conflict::Choice::Overwrite,
+  );
   let workspace = fixture();
   let root = workspace.path();
   let package = root.join("crates/authority");
@@ -424,6 +427,9 @@ fn standalone_native_and_tests_never_execute_harnesses() {
 #[test]
 fn standalone_logs_uses_only_the_requested_profile_and_output()
 {
+  let _choice = sousarc_installer::conflict::select(
+    sousarc_installer::conflict::Choice::Overwrite,
+  );
   let workspace = fixture();
   let root = workspace.path();
   let out = root.join("compiled");

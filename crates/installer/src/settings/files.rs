@@ -1,12 +1,9 @@
 //! Read and commit standalone TOML files. Deployments use their own
 //! publication transaction, but compare the same source snapshots.
 use super::{Revision, Source};
-use crate::{
-  RollbackFailed, check_absent, config, display, parent,
-  staging,
-};
+use crate::{RollbackFailed, config, display, parent, staging};
 use anyhow::{Context, Result, bail, ensure};
-use sousarc_layout::{Layout, Role, absolute_root, check_path};
+use sousarc_layout::{Layout, Role, absolute_root};
 use std::{
   fs::{self, File},
   io::Write,
@@ -91,12 +88,11 @@ pub(super) fn create(
     .iter()
     .map(|&role| {
       let path = config_path(&root, role, flat);
-      check_path(&path)?;
-      check_absent(&path)?;
+      let original = read(&path)?;
       Ok(Source {
         role,
         path,
-        original: None,
+        original,
       })
     })
     .collect()
@@ -197,6 +193,7 @@ struct Staged<'a> {
   change: &'a Revision,
   dir: TempDir,
   temp: Option<NamedTempFile>,
+  previous: PathBuf,
 }
 
 impl<'a> Staged<'a> {
@@ -239,6 +236,7 @@ impl<'a> Staged<'a> {
     temp.as_file().sync_all()?;
     Ok(Self {
       change,
+      previous: dir.path().join("previous"),
       dir,
       temp: Some(temp),
     })
@@ -250,11 +248,13 @@ impl<'a> Staged<'a> {
     let temp =
       self.temp.take().context("設定は既に配置済みです。")?;
     if src.original.is_some() {
-      fs::hard_link(
-        &src.path,
-        self.dir.path().join("previous"),
-      )?;
-      temp.persist(&src.path)?;
+      fs::hard_link(&src.path, &self.previous)?;
+      if let Err(error) = temp.persist(&src.path) {
+        // A permanent backup must not leave a second link to the live TOML.
+        fs::remove_file(&self.previous)
+          .context(RollbackFailed)?;
+        return Err(error.into());
+      }
     } else {
       temp.persist_noclobber(&src.path)?;
     }
@@ -268,7 +268,7 @@ impl<'a> Staged<'a> {
       "配置直後に設定が変更されました。"
     );
     if src.original.is_some() {
-      fs::rename(self.dir.path().join("previous"), &src.path)?;
+      fs::rename(&self.previous, &src.path)?;
     } else {
       fs::remove_file(&src.path)?;
     }
@@ -276,25 +276,39 @@ impl<'a> Staged<'a> {
   }
 }
 
+#[cfg(test)]
 pub(super) fn save(files: &[Revision]) -> Result<()> {
-  commit(files, || Ok(()))
+  commit(files, false, || Ok(()))
 }
 
-fn commit(
+pub(super) fn commit(
   files: &[Revision],
+  create: bool,
   check: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
+  let mut plan = crate::conflict::Plan::files(
+    &files
+      .iter()
+      .filter(|f| create || f.changed())
+      .map(|f| f.source.path.clone())
+      .collect::<Vec<_>>(),
+  )?;
   let mut dirs = Vec::new();
   let mut staged = Vec::new();
   let mut installed = 0;
   let result = (|| -> Result<()> {
     for file in files {
       file.source.check_current()?;
-      if file.changed() {
+      if create || file.changed() {
         staged.push(Staged::prepare(file, &mut dirs)?);
       }
     }
     for change in &mut staged {
+      let dest = &change.change.source.path;
+      if plan.check(dest)? {
+        change.previous =
+          plan.previous(dest, change.previous.clone())?;
+      }
       change.install().with_context(|| {
         format!(
           "設定を保存できません {}",
@@ -305,7 +319,9 @@ fn commit(
     }
     check()
   })();
-  let Err(error) = result else { return Ok(()) };
+  let Err(error) = result else {
+    return plan.finish();
+  };
   let mut failed = false;
   for file in staged[..installed].iter_mut().rev() {
     if file.restore().is_err() {
@@ -343,20 +359,31 @@ mod tests {
 
   #[test]
   fn both_paths_conflicts_and_restoration() -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let tmp = tempfile::tempdir()?;
     let root = tmp.path().join("root");
     let new =
       changes(create(&root, false, &Role::ALL)?, "initial");
-    assert!(commit(&new, || bail!("test failure")).is_err());
+    assert!(
+      commit(&new, false, || bail!("test failure")).is_err()
+    );
     assert!(!root.exists());
     save(&new)?;
-    assert!(create(&root, false, &Role::ALL).is_err());
+    assert!(
+      create(&root, false, &Role::ALL)?
+        .iter()
+        .all(|s| s.original.is_some())
+    );
     let files = existing(&root, None)?;
     assert_eq!(files.len(), 2);
     let first = files[0].path.clone();
     let second = files[1].path.clone();
     let pair = changes(files, "next");
-    assert!(commit(&pair, || bail!("test failure")).is_err());
+    assert!(
+      commit(&pair, false, || bail!("test failure")).is_err()
+    );
     assert_eq!(fs::read_to_string(&first)?, "initial");
     assert_eq!(fs::read_to_string(&second)?, "initial");
     fs::write(&second, "concurrent change")?;
@@ -382,6 +409,9 @@ mod tests {
   #[test]
   fn failed_public_url_save_restores_both_original_files()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     use crate::settings::{
       Form, Tab, draft::Draft, operations,
     };
@@ -398,7 +428,7 @@ mod tests {
     )?;
     let review = draft.review()?;
     operations::validate(&review.files)?;
-    let error = commit(&review.files, || {
+    let error = commit(&review.files, false, || {
       for revision in &review.files {
         assert!(revision.changed());
         assert_eq!(
@@ -442,6 +472,9 @@ mod tests {
   #[test]
   fn edit_preserves_permissions_and_refuses_links() -> Result<()>
   {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     use std::os::unix::fs::{
       MetadataExt, PermissionsExt, symlink,
     };

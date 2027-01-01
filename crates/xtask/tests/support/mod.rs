@@ -145,7 +145,14 @@ done
   ) -> Output {
     fs::write(self.root().join("mode"), format!("{mode}\n"))
       .unwrap();
-    let output = self.command().args(args).output().unwrap();
+    let mut cmd = self.command();
+    cmd.args(args);
+    if matches!(args.first(), Some(&"update" | &"dev-build"))
+      && !args.contains(&"--on-conflict")
+    {
+      cmd.args(["--on-conflict", "overwrite"]);
+    }
+    let output = cmd.output().unwrap();
     for stream in [&output.stdout, &output.stderr] {
       let text = String::from_utf8_lossy(stream);
       assert!(!text.contains("SENSITIVE_"));

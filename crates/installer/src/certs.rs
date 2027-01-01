@@ -53,29 +53,29 @@ fn generate_files(
   destinations: &[PathBuf],
   generate: impl FnOnce(&Path) -> Result<()>,
 ) -> Result<()> {
-  for dest in destinations {
-    check_absent(dest)?;
-  }
+  let plan = crate::conflict::Plan::files(destinations)?;
   let stage = crate::staging::stage_in(dir)?;
   generate(stage.path())?;
   for dest in destinations {
     fs::create_dir_all(crate::parent(dest))?;
   }
-  for (index, dest) in destinations.iter().enumerate() {
-    if let Err(error) = publish(stage.path(), dest) {
-      let mut failed = false;
-      for path in destinations[..index].iter().rev() {
-        failed |= fs::remove_file(path).is_err();
+  plan.replace(|| {
+    for (index, dest) in destinations.iter().enumerate() {
+      if let Err(error) = publish(stage.path(), dest) {
+        let mut failed = false;
+        for path in destinations[..index].iter().rev() {
+          failed |= fs::remove_file(path).is_err();
+        }
+        if failed {
+          return Err(error.context(RollbackFailed));
+        }
+        return Err(error).with_context(|| {
+          format!("Publish {}", crate::display::path(dest))
+        });
       }
-      if failed {
-        return Err(error.context(RollbackFailed));
-      }
-      return Err(error).with_context(|| {
-        format!("Publish {}", crate::display::path(dest))
-      });
     }
-  }
-  Ok(())
+    Ok(())
+  })
 }
 
 fn publish(scratch: &Path, dest: &Path) -> Result<()> {
@@ -136,12 +136,11 @@ pub(crate) fn stage_development(
   {
     return Ok(Vec::new());
   }
-  ensure!(
-    count == 0,
-    "Incomplete development TLS set. Restore the original missing files."
-  );
-
   if !generate_when_absent {
+    ensure!(
+      count == 0,
+      "Incomplete development TLS set. Restore the original missing files."
+    );
     return Ok(Vec::new());
   }
 
@@ -152,7 +151,7 @@ pub(crate) fn stage_development(
 
 // gen-config may supply just one suite and point at operator-managed
 // files for the other. In that case the nine localhost names are not
-// the inventory. Never issue a replacement for an incomplete identity.
+// the inventory. Reuse a complete configured set.
 fn configured_tls_present(root: &Path) -> Result<bool> {
   for role in Role::ALL {
     let path = Layout::new(root, role).config();
@@ -191,24 +190,39 @@ pub(crate) fn check_separation(
   Ok(())
 }
 
-pub(crate) fn stage_local_choices(
+fn local_groups(
+  choices: crate::config::TlsChoices,
+) -> &'static [(Role, &'static [&'static str])] {
+  use crate::config::Certificates::{Existing, Generate};
+  match (choices.internal, choices.https) {
+    (Existing, Existing) => &[],
+    (Generate, Generate) => &DEPLOYED,
+    (Generate, Existing) => &INTERNAL,
+    (Existing, Generate) => &[HTTPS],
+  }
+}
+
+pub(crate) fn local_outputs(
   existing: &Path,
+  choices: crate::config::TlsChoices,
+) -> Vec<PathBuf> {
+  local_groups(choices)
+    .iter()
+    .flat_map(|&(role, names)| {
+      let tls = Layout::new(existing, role).tls();
+      names.iter().map(move |name| tls.join(name))
+    })
+    .collect()
+}
+
+pub(crate) fn stage_local_choices(
   stage: &Path,
   choices: crate::config::TlsChoices,
 ) -> Result<Vec<PathBuf>> {
-  use crate::config::Certificates::{Existing, Generate};
-  let files = match (choices.internal, choices.https) {
-    (Existing, Existing) => return Ok(Vec::new()),
-    (Generate, Generate) => &DEPLOYED[..],
-    (Generate, Existing) => &INTERNAL[..],
-    (Existing, Generate) => std::slice::from_ref(&HTTPS),
-  };
-  for &(role, names) in files {
-    for name in names {
-      let path = Layout::new(existing, role).tls().join(name);
-      check_path(&path)?;
-      check_absent(&path)?;
-    }
+  use crate::config::Certificates::Generate;
+  let files = local_groups(choices);
+  if files.is_empty() {
+    return Ok(Vec::new());
   }
   stage_tls(stage, files, |dir| {
     if choices.https == Generate {
@@ -232,6 +246,7 @@ fn stage_tls(
     for name in names {
       let dest = tls.join(name);
       check_path(&dest)?;
+      check_absent(&dest)?;
       destinations.push(dest);
     }
   }

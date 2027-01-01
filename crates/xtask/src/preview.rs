@@ -275,6 +275,7 @@ impl Preview {
         classified(&error, "既存の開発用配備の検査、ビルドまたは署名に失敗しました。"),
         "cargo xtask verify --dest DIR の結果、Cargo と npm のビルド出力を確認してください。",
       ).with_target(crate::display::path(&self.root)))?;
+    let mut review = pending.review()?;
     let units = self.states()?;
     for ((name, unit), active) in
       UNITS.into_iter().zip(&units).zip(previous)
@@ -292,9 +293,14 @@ impl Preview {
     self.check_unit_environments(&units, &settings)?;
     self.check_running_binaries(&units)?;
     let base = self.probe_base(&settings)?;
-    let backup = self.backup(&pending)?;
-    sousarc_installer::diagnostic::Progress::PreviewBackup
-      .send()?;
+    let backup = if review.take_external_backup() {
+      let path = self.backup(&pending)?;
+      sousarc_installer::diagnostic::Progress::PreviewBackup
+        .send()?;
+      path
+    } else {
+      self.root.clone()
+    };
     if let Err(error) = self.stop_all() {
       return report_failure(
         error,
@@ -302,7 +308,7 @@ impl Preview {
       );
     }
     let mut stop_failed = false;
-    let result = pending.install(|| {
+    let result = pending.install_reviewed(review, || {
       let check = self
         .start_selected([true, true], &settings)
         .and_then(|()| self.check_https(base));
@@ -316,7 +322,7 @@ impl Preview {
         Err(artifact_failure(
           "プレビュー成果物の復元",
           &backup,
-          "旧成果物を自動で復元できませんでした。バックアップを確認してください。",
+          "旧成果物を自動で復元できませんでした。退避先または .deploy.* の復旧記録を確認してください。",
         ).into())
       } else {
         (if stop_failed { self.stop_all() } else { Ok(()) })
