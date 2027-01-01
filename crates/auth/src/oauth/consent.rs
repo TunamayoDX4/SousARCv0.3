@@ -10,14 +10,15 @@ use axum::{
     OriginalUri, Query,
     rejection::{FormRejection, QueryRejection},
   },
-  response::Html,
 };
 use sousarc_logging::Stage;
 use sousarc_model::external::{GrantTarget, TargetKind};
+use sousarc_oauth_ui::{Screen, escape, page};
 use std::{collections::HashMap, sync::Mutex};
 use url::Url;
 
 const CONSENT_TTL: u64 = 600;
+const ARROW: &str = r#"<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg>"#;
 
 #[derive(Deserialize)]
 pub(super) struct Authorization {
@@ -75,20 +76,6 @@ impl Browser {
   }
 }
 
-fn escape(text: &str) -> String {
-  text
-    .replace('&', "&amp;")
-    .replace('<', "&lt;")
-    .replace('>', "&gt;")
-    .replace('"', "&quot;")
-    .replace('\'', "&#39;")
-}
-fn page(title: &str, body: String) -> Response {
-  // Browsers suppress Origin on form POSTs under no-referrer. Send only
-  // the origin (never the authorization query) when this document navigates.
-  Html(format!("<!doctype html><html lang=\"ja\"><meta charset=utf-8><meta name=referrer content=strict-origin><meta name=viewport content=\"width=device-width, initial-scale=1\"><title>{title} · SousARC</title><main><h1>{title}</h1>{body}</main></html>")).into_response()
-}
-
 pub(super) async fn authorize(
   RequestOAuth(s): RequestOAuth,
   OriginalUri(uri): OriginalUri,
@@ -142,9 +129,16 @@ pub(super) async fn authorize(
       );
       s.auth.stage(Stage::Pending);
       return Ok(page(
+        Screen::Login,
         "SousARC にログイン",
-        format!(
-          "<p>ログインしてから、この画面で連携の対象と権限を確認してください。</p><p><a href=\"{}\" target=_blank rel=\"noopener noreferrer\">SousARC を開いてログイン（新しいタブ）</a></p><p><a href=\"{}\">ログイン済みのアカウントで続ける</a></p>",
+        &format!(
+          r#"<p class="sub">連携に使うアカウントを確認します。ログイン後は、開いたタブで連携先と権限を確認してください。</p>
+<div class="actions">
+  <a class="call primary" href="{}" target="_blank" rel="noopener noreferrer">ログインする（新しいタブ）<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m-1-6-9 9m-1-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/></svg></a>
+  <a class="call" href="{}">ログイン済みのアカウントで続ける{ARROW}</a>
+</div>
+<p class="hint">新しいタブでのログインと同意画面への自動復帰には JavaScript が必要です。</p>
+<p class="tip">ここではまだアクセス権は付与されません。連携に心当たりがない場合は、このタブを閉じてください。</p>"#,
           escape(&home),
           escape(&return_to)
         ),
@@ -160,7 +154,7 @@ pub(super) async fn authorize(
   let refresh = client.refresh();
   let renewal = if refresh {
     format!(
-      "<dt>継続アクセス</dt><dd>このクライアントは、最長{}日間、再度の同意なしにアクセスを更新できます。</dd>",
+      "<dt>継続アクセス</dt><dd>最長{}日間、再度の同意なしにアクセスを更新できます。</dd>",
       tokens::RENEWAL_DAYS
     )
   } else {
@@ -171,31 +165,52 @@ pub(super) async fn authorize(
     (_, true) => "文書の書き込み",
     _ => "文書の読み取り",
   };
-  let batch_text = if scopes.batch_export {
-    "、文書の一括取得"
-  } else {
-    ""
-  };
   let image_text = if scopes.images {
-    "、画像の読み取り（原本・縮小版）"
+    "<br>画像の読み取り（原本・縮小版）"
   } else {
     ""
   };
+  let batch_text = if scopes.batch_export {
+    "<br>文書の一括取得"
+  } else {
+    ""
+  };
+  let resource = if path == MCP { "MCP" } else { "REST" };
   let nonce = token::<32>()?;
+  // The first submit button is the implicit Enter target. Disable it
+  // so both decisions require explicit activation, even without CSS.
   let body = format!(
-    r#"<p>アカウント <bdi>{}</bdi> で、次のクライアントにアクセスを許可します。</p>
-<dl><dt>連携先</dt><dd><bdi>{}</bdi></dd><dt>登録済みの戻り先</dt><dd><bdi>{}</bdi></dd><dt>アクセス先</dt><dd>{mount}{path}</dd><dt>要求された権限</dt><dd>{}{image_text}{batch_text}</dd>{renewal}</dl>
-<form method="post" action="{authorize_path}">
-<input type="hidden" name="consent" value="{}">
-<p><label>対象の種類 <select name="kind"><option value="book">Book</option><option value="workshop">Workshop</option></select></label></p>
-<p><label>対象の UUID <input name="key" required maxlength="36" autocomplete="off" spellcheck="false"></label></p>
-<button type="submit" name="decision" value="allow">この対象へのアクセスを許可</button>
-<button type="submit" name="decision" value="deny" formnovalidate>拒否</button></form>"#,
-    escape(&browser.account.user.id),
-    escape(client_url.as_str()),
-    escape(&redirect.origin().ascii_serialization()),
-    scope_text,
-    nonce
+    r#"<p class="sub">アカウント <bdi>{account}</bdi> で連携します。アプリが申告した名前と、連携先のアドレスを確認してください。</p>
+<dl class="data">
+  <dt>連携先</dt><dd><strong><bdi>{name}</bdi></strong><br><bdi>{identifier}</bdi></dd>
+  <dt>登録済みの戻り先</dt><dd><bdi>{origin}</bdi></dd>
+  <dt>アクセス先</dt><dd>{resource}　<bdi>{resource_path}</bdi></dd>
+  <dt>要求された権限</dt><dd><strong>{scope_text}</strong>{image_text}{batch_text}</dd>
+  {renewal}
+</dl>
+<form method="post" action="{action}">
+  <input type="hidden" name="consent" value="{consent}">
+  <button type="submit" disabled hidden></button>
+  <fieldset>
+    <legend>許可する対象</legend>
+    <div class="fields">
+      <label>対象の種類<select name="kind"><option value="book">Book</option><option value="workshop">Workshop</option></select></label>
+      <label>対象の UUID<input name="key" required maxlength="36" autocomplete="off" spellcheck="false" aria-describedby="uuid-hint"></label>
+    </div>
+    <p class="hint" id="uuid-hint">UUID は小文字・ハイフン付きで入力してください。</p>
+  </fieldset>
+  <div class="actions split">
+    <button class="call primary" type="submit" name="decision" value="allow">この対象へのアクセスを許可</button>
+    <button class="call" type="submit" name="decision" value="deny" formnovalidate>拒否</button>
+  </div>
+</form>"#,
+    account = escape(&browser.account.user.id),
+    name = escape(&client.client_name),
+    identifier = escape(client_url.as_str()),
+    origin = escape(&redirect.origin().ascii_serialization()),
+    resource_path = escape(&format!("{mount}{path}")),
+    action = escape(&authorize_path),
+    consent = escape(&nonce)
   );
   let mut pending =
     s.consents.0.lock().map_err(|_| Error::Service)?;
@@ -231,7 +246,7 @@ pub(super) async fn authorize(
     },
   );
   s.auth.stage(Stage::Accepted);
-  Ok(page("外部連携の許可", body))
+  Ok(page(Screen::Consent, "外部連携の許可", &body))
 }
 
 #[derive(Deserialize)]
@@ -313,6 +328,7 @@ pub(super) async fn decide(
     .ok_or(Error::Forbidden)?;
   let mut callback = Url::parse(&pending.request.redirect)
     .map_err(|_| Error::Client)?;
+  let allowed = target.is_some();
   if let Some(target) = target {
     let mut batch = Batch::default();
     browser.session.check(&mut batch);
@@ -352,6 +368,28 @@ pub(super) async fn decide(
     .append_pair("iss", s.auth.public_base());
   // A CSP form-action 'self' can block an HTTP redirect on the form POST.
   // Finish with a new, script-free document navigation and an accessible link.
-  let callback = escape(callback.as_str());
-  Ok(Html(format!(r#"<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta http-equiv="refresh" content="0;url={callback}"><title>連携先に戻る · SousARC</title></head><body><main><a rel="noreferrer" href="{callback}">連携先に戻る</a></main></body></html>"#)).into_response())
+  let (screen, title, message) = if allowed {
+    (
+      Screen::Allowed(callback.as_str()),
+      "アクセスを許可しました",
+      "連携先で接続の完了を確認してください。",
+    )
+  } else {
+    (
+      Screen::Denied(callback.as_str()),
+      "連携を拒否しました",
+      "この操作による新しいアクセス権は付与されません。",
+    )
+  };
+  Ok(page(
+    screen,
+    title,
+    &format!(
+      r#"<p class="sub">{message}</p>
+<p class="fact">自動で切り替わらない場合は、下のボタンから <bdi>{}</bdi> に戻ってください。</p>
+<div class="actions"><a class="call primary" rel="noreferrer" href="{}">連携先に戻る{ARROW}</a></div>"#,
+      escape(&callback.origin().ascii_serialization()),
+      escape(callback.as_str())
+    ),
+  ))
 }

@@ -43,21 +43,21 @@ p { text-wrap:pretty }
 .hint,.tip,.foot,dt { font-size:.875rem }
 .hint { margin-top:.55rem }
 .tip { margin-top:1.25rem; border-top:1px solid var(--rule); padding-top:1rem }
-.actions { display:grid; gap:.75rem; margin-top:1.5rem }
+.actions { display:grid; grid-template-columns:minmax(0,1fr); gap:.75rem; margin-top:1.5rem }
 .call { cursor:pointer; font-family:inherit; min-height:3.1rem; justify-content:center; font-size:1rem; text-align:center; background:var(--paper); color:var(--green); line-height:1.5; font-weight:640; padding:.72rem .75rem; text-decoration:none; border:1px solid var(--edge); border-radius:.55rem }
 .call:hover { background:var(--wash) }
 .primary { background:var(--button); border-color:var(--button); color:var(--on) }
 .primary:hover { background:var(--hover); border-color:var(--hover) }
 dl { display:grid; grid-template-columns:7.6rem minmax(0,1fr); gap:.5rem .55rem; align-items:baseline }
 dt { color:var(--muted); font-weight:520 }
-dd { font-size:.94rem }
+dd { min-width:0; font-size:.94rem }
 .data,details { border:1px solid var(--rule); border-radius:.65rem; overflow:hidden; margin-top:1.15rem }
 .data { padding:1rem; background:var(--hint) }
 .data strong { font-weight:670 }
 fieldset { padding:0; border:none; margin:1.15rem 0 0; min-inline-size:0 }
 legend { padding:0; font-weight:670 }
 .fields { display:grid; gap:.8rem; grid-template-columns:8rem minmax(0,1fr); margin-top:.6rem }
-label { display:grid; gap:.35rem; font-size:.9rem; font-weight:620 }
+label { display:grid; grid-template-columns:minmax(0,1fr); min-width:0; gap:.35rem; font-size:.9rem; font-weight:620 }
 select,input { width:100%; min-width:0; background:var(--paper); font:inherit; font-weight:400; line-height:1.6; color:var(--ink); border:1px solid var(--edge); border-radius:.4rem; padding:.5rem; min-height:2.75rem }
 input { font-size:.84rem }
 .split { grid-template-columns:minmax(0,1fr) auto }

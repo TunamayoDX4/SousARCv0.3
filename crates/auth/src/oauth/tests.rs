@@ -3,6 +3,8 @@ use sousarc_test_assertions::assert_eq_redacted as assert_eq;
 mod management_tests;
 #[path = "method_tests.rs"]
 mod method_tests;
+#[path = "screen_tests.rs"]
+mod screen_tests;
 
 use super::*;
 use crate::{
@@ -16,6 +18,9 @@ use crate::{
 use axum::{
   body::{Body, to_bytes},
   http::Request,
+};
+use screen_tests::{
+  assert_login, consent_nonce, result_callback,
 };
 use sousarc_model::external::TargetKind;
 use tempfile::TempDir;
@@ -184,6 +189,18 @@ impl BrowserTest {
     cookie: Option<&str>,
     origin: Option<&str>,
   ) -> (StatusCode, String) {
+    self
+      .call_with_limit(path, params, cookie, origin, 32 * 1024)
+      .await
+  }
+  async fn call_with_limit(
+    &self,
+    path: &str,
+    params: Option<&[(&str, &str)]>,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+    limit: usize,
+  ) -> (StatusCode, String) {
     let mut req = Request::builder().uri(path);
     if let Some(c) = cookie {
       req = req
@@ -215,9 +232,15 @@ impl BrowserTest {
         == "no-referrer"
     );
     let status = response.status();
-    let body =
-      to_bytes(response.into_body(), 32 * 1024).await.unwrap();
-    (status, String::from_utf8(body.into()).unwrap())
+    let (parts, body) = response.into_parts();
+    let body = to_bytes(body, limit).await.unwrap();
+    let body = String::from_utf8(body.into()).unwrap();
+    if status == StatusCode::OK
+      && path.starts_with("/oauth/authorize")
+    {
+      screen_tests::assert_style(&parts.headers, &body);
+    }
+    (status, body)
   }
   async fn nonce(&self) -> String {
     let (status, html) = self
@@ -230,11 +253,8 @@ impl BrowserTest {
       .await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains(CLIENT));
-    assert!(
-      html.contains("name=referrer content=strict-origin")
-    );
     assert!(html.contains("文書の読み取りと書き込み"));
-    between(&html, "name=\"consent\" value=\"", "\"").into()
+    consent_nonce(&html).into()
   }
   async fn authorize(&self) -> String {
     let n = self.nonce().await;
@@ -251,11 +271,7 @@ impl BrowserTest {
       )
       .await;
     assert_eq!(status, StatusCode::OK);
-    let callback = Url::parse(
-      &between(&html, "noreferrer\" href=\"", "\"")
-        .replace("&amp;", "&"),
-    )
-    .unwrap();
+    let callback = result_callback(&html, true);
     assert!(
       callback.origin()
         == Url::parse(CALLBACK).unwrap().origin()
@@ -404,8 +420,7 @@ async fn metadata_login_consent_and_session_binding() {
   }
   let uri = f.authorize_uri();
   let (_, login) = f.call(&uri, None, None, None).await;
-  assert!(login.contains("/?oauth_return="));
-  assert!(!login.contains("name=\"consent\""));
+  assert_login(&login, "", &uri);
   for bad in [
     uri.replace("S256", "plain"),
     format!("{uri}&resource=elsewhere"),
@@ -453,6 +468,18 @@ async fn metadata_login_consent_and_session_binding() {
     .await;
   assert_eq!(status, 200);
   assert!(body.contains("error=access_denied"));
+  let callback = result_callback(&body, false);
+  assert_eq!(
+    callback.as_str(),
+    format!(
+      "{CALLBACK}&{}",
+      form(&[
+        ("error", "access_denied"),
+        ("state", "s/&"),
+        ("iss", ORIGIN),
+      ])
+    )
+  );
   assert_eq!(
     f.call(
       "/oauth/authorize",
@@ -523,26 +550,25 @@ async fn mounted_discovery_login_and_consent() {
     f.authorize_uri_for(&format!("{issuer}{MCP}"), Some(READ));
   let (_, login) = f.call(&uri, None, None, None).await;
   let return_to = format!("/apps/arc{uri}");
-  assert_eq!(
-    between(&login, "href=\"", "\""),
-    format!(
-      "/apps/arc/?{}",
-      form(&[("oauth_return", &return_to)])
-    )
-  );
-  assert!(login.contains(&format!(
-    r#"href="{}""#,
-    return_to.replace('&', "&amp;")
-  )));
+  assert_login(&login, "/apps/arc", &return_to);
 
   let (_, page) =
     f.call(&uri, None, Some(&f.cookie), None).await;
   assert!(
     page.contains(r#"action="/apps/arc/oauth/authorize""#)
   );
-  assert!(page.contains("/apps/arc/api/v1/mcp"));
-  let nonce = between(&page, "name=\"consent\" value=\"", "\"");
-  let deny = [("consent", nonce), ("decision", "deny")];
+  assert!(
+    page.contains("MCP　<bdi>/apps/arc/api/v1/mcp</bdi>")
+  );
+  assert!(page.contains("文書の読み取り"));
+  assert!(!page.contains("書き込み"));
+  let nonce = consent_nonce(&page);
+  let deny = [
+    ("consent", nonce),
+    ("decision", "deny"),
+    ("kind", "book"),
+    ("key", ""),
+  ];
   assert_eq!(
     f.call(
       "/oauth/authorize",
@@ -563,15 +589,14 @@ async fn mounted_discovery_login_and_consent() {
     )
     .await;
   assert_eq!(status, 200);
-  let callback = between(&html, "noreferrer\" href=\"", "\"")
-    .replace("&amp;", "&");
+  let callback = result_callback(&html, false);
   assert!(
     callback
+      .as_str()
       .starts_with(&format!("{CALLBACK}&error=access_denied&"))
   );
   assert!(
-    Url::parse(&callback)
-      .unwrap()
+    callback
       .query_pairs()
       .any(|(k, v)| k == "iss" && v == issuer)
   );
@@ -613,13 +638,7 @@ async fn mounted_grants_bind_code_refresh_and_access_to_the_public_resource()
     let uri = f.authorize_uri_for(&target, Some(READ));
     let (_, page) =
       f.call(&uri, None, Some(&f.cookie), None).await;
-    let code = f
-      .approve(between(
-        &page,
-        "name=\"consent\" value=\"",
-        "\"",
-      ))
-      .await;
+    let code = f.approve(consent_nonce(&page)).await;
     let rejected = [
       (&f, format!("{ORIGIN}{path}"), "invalid_target"),
       (&f, format!("{issuer}{other}"), "invalid_grant"),
@@ -1051,6 +1070,7 @@ async fn renewal_needs_declaration_at_consent_and_exchange() {
     .await
     .1;
   assert!(!body.contains("継続アクセス"));
+  assert!(!body.contains("最長30日間"));
   let code_only = f.authorize().await;
   let (status, access) =
     f.exchange(&exchange(&renewable)).await;
@@ -1116,7 +1136,7 @@ async fn mcp_grants_are_read_only_and_audience_bound() {
   let (status, page) =
     f.call(&uri, None, Some(&f.cookie), None).await;
   assert_eq!(status, 200);
-  let nonce = between(&page, "name=\"consent\" value=\"", "\"");
+  let nonce = consent_nonce(&page);
   let code = f.approve(nonce).await;
   let mut p = exchange(&code);
   p.iter_mut().find(|(k, _)| *k == "resource").unwrap().1 =
@@ -1182,13 +1202,7 @@ async fn image_scope_requires_document_read_and_is_audience_bound()
       f.call(&uri, None, Some(&f.cookie), None).await;
     assert_eq!(status, 200);
     assert!(page.contains("画像の読み取り（原本・縮小版）"));
-    let code = f
-      .approve(between(
-        &page,
-        "name=\"consent\" value=\"",
-        "\"",
-      ))
-      .await;
+    let code = f.approve(consent_nonce(&page)).await;
     // The code cannot be exchanged with an injected scope or a different audience.
     let mut params = exchange(&code);
     params
@@ -1378,14 +1392,10 @@ async fn image_scope_obeys_client_ceiling_at_consent_exchange_and_refresh()
   f.remember(allowed.clone());
   let (_, page) =
     f.call(&uri, None, Some(&f.cookie), None).await;
-  let code = f
-    .approve(between(&page, "name=\"consent\" value=\"", "\""))
-    .await;
+  let code = f.approve(consent_nonce(&page)).await;
   let (_, page) =
     f.call(&uri, None, Some(&f.cookie), None).await;
-  let pending = f
-    .approve(between(&page, "name=\"consent\" value=\"", "\""))
-    .await;
+  let pending = f.approve(consent_nonce(&page)).await;
   let (status, pair) = f.exchange(&exchange(&code)).await;
   assert_eq!(status, 200);
   let h = bearer(pair["access_token"].as_str().unwrap());
@@ -1462,9 +1472,7 @@ async fn legacy_oauth_code_and_indexed_grant_cannot_gain_image_or_batch_scope()
   assert_eq!(status, 200);
   assert!(!page.contains("画像の読み取り"));
   assert!(!page.contains("文書の一括取得"));
-  let code = f
-    .approve(between(&page, "name=\"consent\" value=\"", "\""))
-    .await;
+  let code = f.approve(consent_nonce(&page)).await;
   let store = &f.auth.0.store;
   let mut batch = Batch::default();
   for (key, raw) in
@@ -1598,13 +1606,7 @@ async fn batch_scope_requires_consent_read_and_client_support()
       f.call(&uri, None, Some(&f.cookie), None).await;
     assert_eq!(status, 200);
     assert!(page.contains("文書の一括取得"));
-    let code = f
-      .approve(between(
-        &page,
-        "name=\"consent\" value=\"",
-        "\"",
-      ))
-      .await;
+    let code = f.approve(consent_nonce(&page)).await;
     let params = for_resource(exchange(&code), resource);
 
     let mut restricted = metadata();
