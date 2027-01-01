@@ -1,6 +1,6 @@
 # SousARC v0.3 の OAuth（CIMD）修正方針
 
-**実装後の記録**　[実装と検証結果](implementation.md) に実際の画面、確認した接続経路と未確認の範囲をまとめた。設定と問い合わせ対応には [接続手順](../../implement/external-api.md#oauthクライアントを接続する) と [ログの確認手順](../../implement/logging.md#oauth-inquiry) を使用する。
+**実装後の記録**　[実装と検証結果](implementation.md) に実際の画面と接続経路をまとめた。[master への統合前の再確認](implementation.md#acceptance) には、認可サーバーが応答しないときの案内と試験範囲も記載した。設定と問い合わせ対応には [接続手順](../../implement/external-api.md#oauthクライアントを接続する) と [ログの確認手順](../../implement/logging.md#oauth-inquiry) を使用する。
 
 2027年1月1日、基点 `8fe42ba1` の実装と公開先 `https://www.tmdx4-lab.jp/sousarcv3` を調査した。ここにある画面と修正案は実装前のもの。本体と配備設定は変更していない。
 
