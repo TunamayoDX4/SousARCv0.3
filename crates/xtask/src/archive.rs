@@ -32,7 +32,9 @@ pub(crate) fn create(
   let workspace = absolute_root(workspace)?;
   let out = absolute_root(&args.out)?;
   compile::check_location(&workspace, &out)?;
-  crate::check_absent(&out)?;
+  let review = sousarc_installer::conflict::Plan::files(
+    std::slice::from_ref(&out),
+  )?;
   let parent = out
     .parent()
     .context("出力先の親ディレクトリがありません。")?;
@@ -79,7 +81,7 @@ pub(crate) fn create(
 
   let mut archive = NamedTempFile::new_in(stage.path())?;
   pack(archive.as_file_mut(), &root, &executables)?;
-  let digest = publish(archive, &workspace, &out)?;
+  let digest = publish(archive, &workspace, &out, review)?;
   sousarc_installer::diagnostic::Progress::Archive {
     archive: sousarc_installer::diagnostic::Fingerprint::new(
       &digest,
@@ -96,6 +98,7 @@ fn publish(
   mut archive: NamedTempFile,
   workspace: &Path,
   out: &Path,
+  review: sousarc_installer::conflict::Plan,
 ) -> Result<String> {
   let file = archive.as_file_mut();
   file.sync_all()?;
@@ -106,8 +109,11 @@ fn publish(
   // the filesystem decide the race for the final file name.
   sousarc_layout::check_path(out)?;
   compile::check_location(workspace, out)?;
-  archive.persist_noclobber(out).with_context(|| {
-    format!("インストーラを公開できません {}", out.display())
+  review.replace(|| {
+    archive.persist_noclobber(out).with_context(|| {
+      format!("インストーラを公開できません {}", out.display())
+    })?;
+    Ok(())
   })?;
   Ok(format!("{:x}", hash.finalize()))
 }
@@ -231,6 +237,19 @@ fn main() {}
     assert!(create(root, &args).is_err());
     assert_eq!(fs::read(&args.out)?, bytes);
     assert_eq!(fs::read_dir(root.join("dist"))?.count(), 1);
+    {
+      use sousarc_installer::conflict::{Choice, select};
+      let _choice = select(Choice::Backup);
+      create(root, &args)?;
+      let backup = fs::read_dir(root.join("dist"))?
+        .flatten()
+        .find(|e| e.path().is_dir())
+        .unwrap();
+      assert!(
+        fs::read(backup.path().join("installer.tar.gz"))?
+          == bytes
+      );
+    }
 
     let mut tar = tar::Archive::new(GzDecoder::new(&bytes[..]));
     let mut files = BTreeMap::new();
@@ -301,7 +320,14 @@ fn main() {}
     let out = root.join("archive.tar.gz");
     let mut archive = NamedTempFile::new_in(root)?;
     pack(archive.as_file_mut(), &tree, &[])?;
-    let digest = publish(archive, root, &out)?;
+    let digest = publish(
+      archive,
+      root,
+      &out,
+      sousarc_installer::conflict::Plan::files(
+        std::slice::from_ref(&out),
+      )?,
+    )?;
     assert_eq!(
       digest,
       format!("{:x}", Sha256::digest(fs::read(out)?))
@@ -344,8 +370,11 @@ fn main() {}
     let out = root.join("archive.tar.gz");
     let mut archive = NamedTempFile::new_in(root)?;
     archive.write_all(b"new")?;
+    let review = sousarc_installer::conflict::Plan::files(
+      std::slice::from_ref(&out),
+    )?;
     fs::write(&out, "existing")?;
-    assert!(publish(archive, root, &out).is_err());
+    assert!(publish(archive, root, &out, review).is_err());
     assert_eq!(fs::read_to_string(out)?, "existing");
     Ok(())
   }

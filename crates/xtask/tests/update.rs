@@ -409,6 +409,24 @@ fn preparation_contains_only_public_artifacts_and_a_pinnable_index()
     assert!(!path.exists());
   }
   p.fail(&args);
+  let mut repeat = args.to_vec();
+  repeat.extend(["--on-conflict", "backup"]);
+  p.run(&repeat, "second", true);
+  let saved = fs::read_dir(p.root())
+    .unwrap()
+    .flatten()
+    .find(|f| {
+      f.file_name()
+        .to_string_lossy()
+        .starts_with(".sousarc-backup.")
+    })
+    .unwrap()
+    .path()
+    .join("bundle");
+  assert!(
+    fs::read(saved.join("sousarc-bundle.json")).unwrap()
+      != fs::read(root.join("sousarc-bundle.json")).unwrap()
+  );
   p.fail(&["deploy", "--from", "bundle", "--dest", "other"]);
   assert!(!p.root().join("other").exists());
 }
@@ -583,7 +601,7 @@ fn extracted_archives_supply_offline_install_and_selective_update()
       .current_dir(root)
       .env("PATH", "/nonexistent")
       .args(args)
-      .args(["--dest", "app"])
+      .args(["--dest", "app", "--on-conflict", "overwrite"])
       .output()
       .unwrap();
     assert_eq!(output.status.success(), expect_success);
@@ -1034,4 +1052,45 @@ fn development_restores_the_viewer_only_when_building_a_server()
   p.run(&["dev-build", "servers"], "refreshed", true);
   assert_eq!(fs::read(&files[0]).unwrap(), b"logs:refreshed");
   p.ok(&["verify", "--with-logs", "--dest", DEFAULT_ROOT]);
+}
+
+#[test]
+fn redeployment_reviews_artifacts_together_and_preserves_runtime_state()
+ {
+  let p = Project::new();
+  let root = p.root().join("again");
+  let c = Layout::new(&root, Role::Content);
+  let deploy = ["deploy", "--dest", "again"];
+  p.ok(&deploy);
+  let page = c.frontend().join("index.html");
+  let original = fs::read(&page).unwrap();
+  let marker = c.db().join("marker");
+  fs::File::create_new(&marker).unwrap();
+  let run = |choice, mode| {
+    let mut args = deploy.to_vec();
+    args.extend(["--on-conflict", choice]);
+    p.run(&args, mode, true)
+  };
+  run("cancel", "cancelled");
+  assert_eq!(fs::read(&page).unwrap(), original);
+  run("backup", "second");
+  assert_eq!(fs::read(&page).unwrap(), b"second");
+  let saved = fs::read_dir(c.frontend().parent().unwrap())
+    .unwrap()
+    .flatten()
+    .find(|e| {
+      e.file_name()
+        .to_string_lossy()
+        .starts_with(".sousarc-backup.")
+    })
+    .unwrap()
+    .path()
+    .join(c.frontend().file_name().unwrap())
+    .join("index.html");
+  assert_eq!(fs::read(&saved).unwrap(), original);
+  run("overwrite", "third");
+  assert_eq!(fs::read(page).unwrap(), b"third");
+  assert_eq!(fs::read(saved).unwrap(), original);
+  assert!(marker.is_file());
+  p.ok(&["verify", "--dest", "again"]);
 }

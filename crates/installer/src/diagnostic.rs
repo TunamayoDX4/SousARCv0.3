@@ -99,7 +99,8 @@ pub enum Cause {
   BuildProcess,
   InvalidOutput,
   Checks(usize),
-  PartialCertificates,
+  Conflict,
+  OutputChanged,
   Http(u16),
   UnknownWrite,
   ApiRead,
@@ -142,7 +143,8 @@ impl fmt::Display for Cause {
       Self::ApiWrite => f.write_str("作成・編集・再送の検証に失敗しました。"),
       Self::ApiTimeout => f.write_str("HTTPS の応答がタイムアウトしました。"),
       Self::ApiConnection => f.write_str("HTTPS 接続に失敗しました。"),
-      Self::PartialCertificates => f.write_str("証明書の組が不完全です。不足分を復元してください。"),
+      Self::Conflict => f.write_str("既存ファイルの置換には確認が必要です。"),
+      Self::OutputChanged => f.write_str("確認後に出力先が変更されました。対象を確認し直してください。"),
       Self::Checks(count) => write!(f, "検証に失敗しました（{count} 項目）。"),
     }
   }
@@ -211,6 +213,15 @@ impl fmt::Display for Diagnostic<'_> {
       } else {
         f.write_str("操作を完了できませんでした。")?;
       }
+      let remedy = match self.error.downcast_ref::<Cause>() {
+        Some(Cause::Conflict) => {
+          "対話端末で選択するか、--on-conflict backup（退避）または --on-conflict overwrite（上書き）を指定してください。"
+        }
+        Some(Cause::OutputChanged) => {
+          "出力先を確認し、最初からやり直してください。"
+        }
+        _ => remedy,
+      };
       write!(f, "\n修正　{remedy}")?;
     }
     if self.error.is::<RollbackFailed>() {
@@ -291,10 +302,25 @@ impl GeneratedHelp {
   }
 }
 
+pub(crate) fn with_conflict_option(
+  command: Command,
+) -> Command {
+  use crate::conflict::Choice;
+  use clap::builder::EnumValueParser;
+  let option = clap::Arg::new("on-conflict")
+    .long("on-conflict")
+    .global(true)
+    .value_name("ACTION")
+    .value_parser(EnumValueParser::<Choice>::new())
+    .help("Replace existing outputs (default: ask on a terminal, otherwise refuse)");
+  command.arg(option)
+}
+
 /// Never render argv[0], clap errors or errors returned by a custom parser.
 pub fn parse<T: FromArgMatches>(
   command: Command,
-) -> Result<T, ExitCode> {
+) -> Result<(T, Option<crate::conflict::Choice>), ExitCode> {
+  let command = with_conflict_option(command);
   let program = match command.get_name() {
     "sousarc-installer" => Program::Installer,
     "cargo xtask" => Program::Xtask,
@@ -315,7 +341,12 @@ pub fn parse<T: FromArgMatches>(
       }
       _ => program.invalid(),
     })?;
-  T::from_arg_matches(&matches).map_err(|_| program.invalid())
+  let choice = matches
+    .get_one::<crate::conflict::Choice>("on-conflict")
+    .copied();
+  T::from_arg_matches(&matches)
+    .map(|task| (task, choice))
+    .map_err(|_| program.invalid())
 }
 
 pub fn stage<T>(result: Result<T>, stage: Stage) -> Result<T> {
@@ -362,6 +393,8 @@ pub enum Progress<'a> {
   PublicTls,
   DevCertificates,
   KeyPair,
+  Backup(u128),
+  Cancelled,
   Compiled,
   Index(Fingerprint<'a>),
   Bundle(Fingerprint<'a>),
@@ -396,6 +429,11 @@ impl Progress<'_> {
     use Progress::*;
     let mut out = io::stdout().lock();
     match self {
+      Cancelled => writeln!(out, "キャンセルしました。")?,
+      Backup(id) => writeln!(
+        out,
+        "各対象の親ディレクトリの .sousarc-backup.{id}/ に退避しました。"
+      )?,
       Installed(role) => writeln!(
         out,
         "{}  サーバー・ビルド情報・設定を配置しました。",

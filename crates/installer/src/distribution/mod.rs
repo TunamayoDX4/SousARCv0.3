@@ -317,14 +317,51 @@ impl Pending {
         transaction::copy(&file, &dir.join(&item))?;
       }
     }
+    if self.logs_changed {
+      for item in
+        sousarc_layout::LogsPaths::managed(Path::new(""))
+      {
+        let file = self.dest.root.join(&item);
+        if file.try_exists()? {
+          transaction::copy(&file, &dir.join(&item))?;
+        }
+      }
+    }
     Ok(())
+  }
+
+  pub fn review(&self) -> Result<crate::conflict::Plan> {
+    let root = &self.dest.root;
+    for entry in &self.entries {
+      if !entry.replace {
+        crate::check_absent(&root.join(&entry.relative))?;
+      }
+    }
+    crate::conflict::Plan::review(
+      self
+        .entries
+        .iter()
+        .map(|entry| root.join(&entry.relative)),
+    )
   }
 
   pub fn install(
     self,
     check: impl FnOnce() -> Result<()>,
   ) -> Result<()> {
+    let plan = self.review()?;
+    self.install_reviewed(plan, check)
+  }
+
+  pub fn install_reviewed(
+    self,
+    plan: crate::conflict::Plan,
+    check: impl FnOnce() -> Result<()>,
+  ) -> Result<()> {
     let root = &self.dest.root;
+    for issuance in &self.tls {
+      issuance.stage(root, self.stage.path())?;
+    }
     // An upgrade adds private directories outside the artifact transaction.
     // A running writer may already have populated them when rollback starts.
     for &role in &self.roles {
@@ -339,6 +376,7 @@ impl Pending {
       &self.entries,
       &self.policy,
       &self.revisions,
+      plan,
       || {
         for issuance in &self.tls {
           issuance.check_published(root)?;

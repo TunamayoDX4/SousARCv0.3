@@ -105,7 +105,7 @@ Linux では [役割別のログディレクトリだけを委任](logging.md#de
 | `build [authority\|content\|logs\|wasm\|tests\|all]... [--out DIR] [--debug\|--release]` | コンパイル専用。既定は両サーバーと WASM、Linux では閲覧ツールも含む Release。`all` はテストと補助プログラムも含む。 |
 | `dev-build [all\|authority\|content\|servers\|web] [--dest DIR] [--release]` | 既定は開発用の両サービスと Web。content は Web を含み、servers は Web を除く。Linux では web 単独を除き、閲覧ツールも追加・更新する。 |
 | `deploy [all\|authority\|content] --dest DIR [--debug\|--release] [--interactive] [--internal-tls existing\|generate] [--public-https existing\|generate] [--public-host NAME]` | 既定は本番用の Release、--debug は開発用。別サービスを後から追加できる。 |
-| `keys mtls --dest DIR` | 両サーバーの配備先で、未作成の内部 TLS 一式を生成する。 |
+| `keys mtls --dest DIR` | 両サーバーの配備先で、内部 TLS 一式を生成する。再発行時は[置換方法を選択する](deploy.md#conflicts)。 |
 | `keys ed25519 --dir DIR` | 単独の Ed25519 鍵ペアを PEM 形式で生成する。 |
 | `dev-certs DIR` | localhost 開発用の公開 HTTPS と相互 TLS 一式を生成する。 |
 | `update [all\|authority\|content] --dest DIR [--release] [--interactive] [--with-logs]` | 配置済みサービスとプロファイルを引き継ぐ。Linux では対応版が揃うと同梱の閲覧ツールも追加・更新する。`--with-logs` はツールを必須にする。稼働中サービスは再起動しない。 |

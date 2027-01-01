@@ -42,7 +42,7 @@ check_denied() {
 apply() {
   local action=$1 bundle=$2
   shift 2
-  "$xtask" "$action" --dest / --from "/opt/$bundle" --sha256 "$(sha256sum "/opt/$bundle/sousarc-bundle.json" | cut -d ' ' -f 1)" "$@"
+  "$xtask" "$action" --on-conflict overwrite --dest / --from "/opt/$bundle" --sha256 "$(sha256sum "/opt/$bundle/sousarc-bundle.json" | cut -d ' ' -f 1)" "$@"
 }
 viewer=/usr/bin/sousarc-logs
 viewer_files=("$viewer" /usr/share/sousarc/info/{build-info-logs.json,manifest-logs.json,manifest-logs.json.sig})

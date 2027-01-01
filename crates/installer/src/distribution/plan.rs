@@ -125,12 +125,6 @@ impl Selection {
           "{} のプロファイルが異なります。",
           role.name()
         );
-      } else {
-        ensure!(
-          !existing.roles.contains_key(role),
-          "{} は配置済みです。update を使用してください。",
-          role.name()
-        );
       }
       *release = actual;
     }
@@ -311,11 +305,20 @@ pub(super) fn stage_installation(
       }
     }
   }
-  for issuance in &selection.tls {
-    issuance.stage(root, staged)?;
-  }
   if !fresh.is_empty() {
     initial_files(root, staged, &fresh, &mut entries)?;
+  }
+  // Reserve the complete output set before running OpenSSL. A new TLS
+  // directory is published as a unit, existing ones only file by file.
+  for issuance in &selection.tls {
+    for path in &issuance.paths {
+      if !entries
+        .iter()
+        .any(|e| Some(e.relative.as_path()) == path.parent())
+      {
+        add(&mut entries, path.clone(), true);
+      }
+    }
   }
   signature::stage_keys(root, staged, &selection.roles)?;
   if existing.roles.is_empty() {
@@ -464,9 +467,9 @@ fn initial_files(
       if present(&root.join(&tls))? {
         // A role using external TLS can already have a directory, even
         // before the other role requests its first development suite.
-        // Add only generated files and never replace existing material.
+        // Only generated files are eligible for replacement.
         for file in fs::read_dir(stage.join(&tls))? {
-          add(entries, tls.join(file?.file_name()), false);
+          add(entries, tls.join(file?.file_name()), true);
         }
       } else {
         add(entries, tls, false);
@@ -631,6 +634,9 @@ mod tests {
   #[test]
   fn update_and_verify_preserve_delegated_and_private_logs()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     use nix::unistd::{
       Gid, chown, getegid, geteuid, getgroups,
     };
@@ -741,6 +747,9 @@ mod tests {
   #[test]
   fn viewer_and_servers_roll_back_together_after_failed_verification()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let root = Scratch(tempfile::tempdir()?);
     let path = root.path();
     let files = LogsPaths::managed(path);
@@ -801,6 +810,9 @@ mod tests {
   #[test]
   fn accepted_settings_share_publication_and_rollback_with_artifacts()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let root = Scratch(tempfile::tempdir()?);
     let a = Layout::new(root.path(), Role::Authority);
     let c = Layout::new(root.path(), Role::Content);
@@ -915,6 +927,9 @@ mod tests {
   #[test]
   fn revision_roles_paths_and_current_contents_must_match()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let root = Scratch(tempfile::tempdir()?);
     let path = root.path();
     let existing = Installed::default();

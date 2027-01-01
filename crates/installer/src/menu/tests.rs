@@ -800,7 +800,7 @@ fn key_generation_requires_review_and_returns_home()
     let summary = screen(&m)?;
     assert!(
       summary.contains("指定先")
-        && summary.contains("上書きしません")
+        && summary.contains("置換前に確認します")
     );
     navigate(&mut m, &[Esc, Enter]);
     let task = press(&mut m, Enter).flatten().unwrap();

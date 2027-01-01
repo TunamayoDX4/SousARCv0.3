@@ -26,7 +26,7 @@ cargo xtask deploy --debug --dest .sousarc/local
 cargo xtask verify --dest .sousarc/local
 ```
 
-`config create` は既定で両方の設定を作ります。対象を `authority` または `content` に絞ることもできます。`--dest` は配備ルート、`--dir` はTOMLを直接保存するディレクトリを指定します。対象ファイルが既にあると中止します。端末ではエディタが開き、`--defaults` または非対話実行では既定のファイルを作成します。`--interactive` を指定すると、対話できない場合に作成を中止します。
+`config create` は既定で両方の設定を作ります。対象を `authority` または `content` に絞ることもできます。`--dest` は配備ルート、`--dir` はTOMLを直接保存するディレクトリを指定します。対象ファイルが既にある場合は、テンプレートから作り直す前に[置換方法を選びます](deploy.md#conflicts)。元の内容を編集するには `config edit` を使います。端末ではエディタが開き、`--defaults` または非対話実行では既定のファイルを作成します。`--interactive` を指定すると、対話できない場合に作成を中止します。
 
 ```sh
 cargo xtask config create authority --dir ./settings --defaults
@@ -69,7 +69,7 @@ DB・SMTP・S3の認証情報は環境変数に設定し、エディタには環
 
 - 権威側でFjallを選ぶと `var/lib/sousarc/authority/db` を使う。PostgreSQLを選ぶ場合は、接続URLを保持する環境変数の名前を入力する。既定は `SOUSARC_DATABASE_URL`。起動前に権威側で値を設定する。
 - 既存の証明書を選ぶ場合は、下表のTLS設定にPEMファイルのパスを指定する。相対パスの起点は各TOMLの所在。開発用証明書を生成した場合は両者の `tls/` に必要なファイルが入り、ブラウザーの開発用プロファイルではコンテンツ側の `tls/public-ca.pem` を信頼する。
-- `gen-config` は既存の設定ファイルが一つでもあると中止する。対話を省くとFjallと既定のTLSパスで設定ファイルだけを生成する。開発用ビルドは既定パスに証明書一式がなければ初回に発行する。一部だけが欠けた場合は元の一式を復元する。実展開での[相互TLSと公開HTTPSの自動生成](deploy.md#鍵と証明書を生成する)は別々に指定できる。
+- `gen-config` は既存の設定や生成対象の証明書がある場合に[置換方法を確認する](deploy.md#conflicts)。対話を省くとFjallと既定のTLSパスで設定ファイルだけを生成する。開発用ビルドは既定パスに証明書一式がなければ初回に発行する。既定パスに一部だけ残っている場合は置換を承認して一式を再生成できる。実展開での[相互TLSと公開HTTPSの自動生成](deploy.md#鍵と証明書を生成する)は別々に指定できる。
 - `gen-config DIR --interactive` で localhost 向けの設定を作る場合も、相互TLSと公開HTTPSの準備方法を順に選ぶ。ファイルパスを入力するのは持ち込みにしたグループだけ。標準入力から回答を渡す場合は、従来のTLSの回答の直後に、公開HTTPSの回答を1行追加する（1は持ち込み、2は自動生成）。
 
 設定を変えたら対象のサーバーを再起動する。文書の上限 `authority.max_document_bytes` と画像1枚の上限 `images.max_upload_bytes` は、どちらも1以上の値を両ファイルでそろえる。旧版でコンテンツ側だけ0にしていた場合は更新前に修正する。アカウントごとの画像容量 `images.default_user_quota_bytes` には0も指定できる。

@@ -96,7 +96,7 @@ struct Change {
   temp: Scratch,
   replace: bool,
   runtime: bool,
-  saved: bool,
+  saved: Option<PathBuf>,
   installed: bool,
 }
 
@@ -124,14 +124,17 @@ impl Change {
       temp,
       replace: entry.replace,
       runtime,
-      saved: false,
+      saved: None,
       installed: false,
     })
   }
 
-  fn install(&mut self) -> Result<()> {
+  fn install(
+    &mut self,
+    plan: &mut crate::conflict::Plan,
+  ) -> Result<()> {
     check_path(&self.dest)?;
-    if self.dest.try_exists()? {
+    if plan.check(&self.dest)? {
       ensure!(
         self.replace,
         "既存の配置を上書きできません {}",
@@ -145,15 +148,16 @@ impl Change {
         "ファイル形式の不一致 {}",
         self.dest.display()
       );
-      fs::rename(
+      let previous = plan.previous(
         &self.dest,
         self.temp.path().join("previous"),
       )?;
-      self.saved = true;
+      fs::rename(&self.dest, &previous)?;
+      self.saved = Some(previous);
     }
     // An operator may install a key between the existence check and
     // publication. Linking a new regular file never replaces a late arrival.
-    if !self.replace && self.new.is_file() {
+    if self.new.is_file() {
       fs::hard_link(&self.new, &self.dest)?;
       self.installed = true;
       fs::remove_file(&self.new)?;
@@ -185,11 +189,11 @@ impl Change {
         fs::rename(&self.dest, &self.new)?;
       }
     }
-    if self.saved {
-      fs::rename(
-        self.temp.path().join("previous"),
-        &self.dest,
-      )?;
+    if let Some(previous) = &self.saved {
+      if self.dest.symlink_metadata().is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+      }
+      fs::rename(previous, &self.dest)?;
     }
     Ok(())
   }
@@ -236,6 +240,7 @@ pub(super) fn publish(
   entries: &[Entry],
   policy: &Policy,
   revisions: &[Revision],
+  mut plan: crate::conflict::Plan,
   validate: impl FnOnce() -> Result<()>,
 ) -> Result<()> {
   let mut paths = BTreeSet::new();
@@ -271,7 +276,7 @@ pub(super) fn publish(
       {
         revision.source.check_current()?;
       }
-      change.install().with_context(|| {
+      change.install(&mut plan).with_context(|| {
         format!("配置 {}", change.dest.display())
       })?;
     }
@@ -280,7 +285,9 @@ pub(super) fn publish(
     }
     validate()
   })();
-  let Err(error) = result else { return Ok(()) };
+  let Err(error) = result else {
+    return plan.finish();
+  };
   let mut failed = false;
   for mut change in changes.into_iter().rev() {
     if change.restore().is_err() {
@@ -299,6 +306,17 @@ pub(super) fn publish(
 
 #[cfg(test)]
 mod tests {
+  fn approved(
+    root: &Path,
+    entries: &[Entry],
+  ) -> Result<crate::conflict::Plan> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
+    crate::conflict::Plan::review(
+      entries.iter().map(|e| root.join(&e.relative)),
+    )
+  }
   use super::*;
   use anyhow::bail;
   use sousarc_test_assertions::assert_eq_redacted as assert_eq;
@@ -345,6 +363,7 @@ mod tests {
       &entries,
       &policy,
       &[],
+      approved(root.path(), &entries)?,
       || {
         assert!(
           root.path().join(content.executable()).is_file()
@@ -387,6 +406,14 @@ mod tests {
       }],
       &policy,
       &[],
+      {
+        let _choice = crate::conflict::select(
+          crate::conflict::Choice::Overwrite,
+        );
+        crate::conflict::Plan::files(std::slice::from_ref(
+          &destination,
+        ))?
+      },
       || {
         fs::remove_file(&destination)?;
         bail!("PrivateValue")
@@ -466,6 +493,7 @@ mod tests {
       &entries,
       &policy,
       &[],
+      approved(root.path(), &entries)?,
       || {
         for dir in &runtime {
           fs::File::create(

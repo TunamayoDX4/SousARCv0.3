@@ -60,7 +60,7 @@ enum Task {
   Prepare {
     #[arg(value_enum, default_value = "all")]
     target: Target,
-    /// New directory in which to prepare the bundle.
+    /// Output directory for a new or replacement bundle.
     #[arg(long, value_name = "DIR")]
     out: PathBuf,
     /// Optimize the native server binaries.
@@ -112,6 +112,12 @@ fn main() -> ExitCode {
   );
   match result {
     Ok(Ok(code)) => code,
+    Ok(Err(error))
+      if error
+        .is::<sousarc_installer::conflict::Cancelled>() =>
+    {
+      ExitCode::SUCCESS
+    }
     Ok(Err(error)) => {
       if let Some(report) =
         error.downcast_ref::<check_log_output::Report>()
@@ -139,15 +145,16 @@ fn report_violations(
 fn run_cli(stage: &mut Stage) -> Result<ExitCode> {
   let interactive =
     env::args_os().nth(1).is_none() && tui::has_terminal();
-  let task = if interactive {
+  let (task, choice) = if interactive {
     *stage = Stage::Menu;
     ensure!(tui::available(), "対話端末が必要です。");
-    None
+    (None, None)
   } else {
-    let cli: Cli = match diagnostic::parse(Cli::command()) {
-      Ok(cli) => cli,
-      Err(code) => return Ok(code),
-    };
+    let (cli, choice): (Cli, _) =
+      match diagnostic::parse(Cli::command()) {
+        Ok(cli) => cli,
+        Err(code) => return Ok(code),
+      };
     *stage = match &cli.task {
       Task::Common(task) => task.stage(),
       Task::Preview { .. } => Stage::Preview,
@@ -156,11 +163,13 @@ fn run_cli(stage: &mut Stage) -> Result<ExitCode> {
       Task::CheckLogOutput => Stage::Check,
       _ => Stage::Build,
     };
-    Some(cli.task)
+    (Some(cli.task), choice)
   };
   let result = (|| -> Result<()> {
     let root = workspace(task.as_ref())?;
     if let Some(task) = &task {
+      let _choice =
+        choice.map(sousarc_installer::conflict::select);
       return execute(&root, task).map(|_| ());
     }
     menu::run(&root, false, Cli::command(), |task, state| {
@@ -326,7 +335,12 @@ fn execute(root: &Path, task: &Task) -> Result<tui::Flow> {
         dir,
         *interactive,
       );
-      if sensitive_path(dir) {
+      if sensitive_path(dir)
+        && !saved.as_ref().is_err_and(|e| {
+          e.is::<sousarc_installer::conflict::Cancelled>()
+            || e.is::<RollbackFailed>()
+        })
+      {
         saved.map_err(|_| {
           anyhow::anyhow!(
             "設定生成に失敗しました。指定先は非表示です。"
