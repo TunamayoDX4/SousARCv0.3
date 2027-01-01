@@ -249,9 +249,7 @@ async fn exchange_code(
     return reject_code_replay(&s.auth, &code).await;
   }
   let client = s.clients.get(&q.client_id).await?;
-  if !client.permits(&auth.redirect) {
-    return Err(Error::Client);
-  }
+  client.check_redirect(&auth.redirect)?;
   client.check_scope(auth.scopes)?;
   let account = current_account(
     &s.auth,
@@ -441,9 +439,10 @@ async fn rotate(
       continue;
     }
     let client = s.clients.get(&q.client_id).await?;
-    if !client.refresh() || !client.permits(&old.redirect) {
+    if !client.refresh() {
       return Err(Error::Client);
     }
+    client.check_redirect(&old.redirect)?;
     let account = current_account(
       &s.auth,
       &old.account_id,

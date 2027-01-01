@@ -484,11 +484,11 @@ macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Projection { Full
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Reason { Initial => "initial" , Scheduled => "scheduled" , Manual => "manual" , Emergency => "emergency" , } }
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Relation { CausedBy => "caused_by" , RetryOf => "retry_of" , RecoveryOf => "recovery_of" , RelatedTo => "related_to" , } }
 macro-invocation	crates/log-schema/src/labels.rs		-	labels ! { Service { Authority => "authority" , Content => "content" , } }
-macro-invocation	crates/log-schema/src/labels.rs		-	sha256:08cd141bd72bd88201c4707cab09e3c4b87448d2ff6b72258efb506f32b46657
 macro-definition	crates/log-schema/src/labels.rs		-	sha256:16db64e7af7ff46582263bef9eb6ed788c0c946381b67c009ff15eae2c7a1755
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:43d3654a5b90df4ae76b8c78b0f1efd03c0067a62986cf491bc1669b46ba95af
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:4ef648c4b9045f09567292c11bcb7117865a69f8d2617c61e4945381a2720d8c
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:636a0e06dc4cc5435077e9e4af03995a8bbcfe7524f559f070a08604b1aabe4e
+macro-invocation	crates/log-schema/src/labels.rs		-	sha256:7be6db2e8ab9cb05ed6a85fa19b123ce50e31a32144adcc92381a20e49225b3b
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:a11503b29ae3c530c42599192ef26c85a28313a097f96ad148f0c547741f8de2
 macro-definition	crates/log-schema/src/labels.rs		-	sha256:a9d74a5bdeea65eed9650e69b7678ea2973d02dd6a795378093a66d9d9888c53
 macro-invocation	crates/log-schema/src/labels.rs		-	sha256:bad0d565752aa51921d29dc95da86c89d40e704e018dce49a0257d5758f985bd

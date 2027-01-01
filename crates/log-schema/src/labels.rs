@@ -753,7 +753,7 @@ diagnostics! {
     "配送予約と次回試行を確認";
   CimdMethodInvalid => "CIMD_METHOD_INVALID",
     "CIMD の認証方式に不正な値がある",
-    "方式名の空欄や空白、制御文字を確認";
+    "各欄の型、空の一覧、方式名の空欄や空白、制御文字を確認";
   CimdMethodConflict => "CIMD_METHOD_CONFLICT",
     "CIMD の希望方式が対応一覧に含まれない",
     "単数形と対応方式の一覧を照合";

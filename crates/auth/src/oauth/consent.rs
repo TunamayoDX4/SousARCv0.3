@@ -153,16 +153,10 @@ pub(super) async fn authorize(
     .get(&q.client_id)
     .await
     .map_err(Failure::metadata)?;
-  if !client.permits(&q.redirect_uri) {
-    return Err(Failure::at(
-      Error::RedirectMismatch,
-      Step::Client,
-      Reason::RedirectMismatch,
-    ));
-  }
-  client.check_scope(scopes).map_err(|e| {
-    Failure::at(e, Step::Client, Reason::ScopeInvalid)
-  })?;
+  client
+    .check_redirect(&q.redirect_uri)
+    .map_err(Failure::metadata)?;
+  client.check_scope(scopes).map_err(Failure::metadata)?;
   let refresh = client.refresh();
   let renewal = if refresh {
     format!(
@@ -209,7 +203,7 @@ pub(super) async fn authorize(
       <label>対象の種類<select name="kind"><option value="book">Book</option><option value="workshop">Workshop</option></select></label>
       <label>対象の UUID<input name="key" required maxlength="36" autocomplete="off" spellcheck="false" aria-describedby="uuid-hint"></label>
     </div>
-    <p class="hint" id="uuid-hint">UUID は小文字・ハイフン付きで入力してください。</p>
+    <p class="hint" id="uuid-hint">対象の UUIDv7 を小文字・ハイフン付きで入力してください。</p>
   </fieldset>
   <div class="actions split">
     <button class="call primary" type="submit" name="decision" value="allow">この対象へのアクセスを許可</button>

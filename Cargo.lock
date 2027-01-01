@@ -4310,6 +4310,7 @@ dependencies = [
  "sha2 0.10.9",
  "sousarc-log-schema",
  "sousarc-test-assertions",
+ "tokio",
 ]
 
 [[package]]

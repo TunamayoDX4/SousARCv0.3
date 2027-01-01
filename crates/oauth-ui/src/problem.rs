@@ -6,7 +6,10 @@ mod tests;
 pub use accept::prefers_html;
 
 use crate::{Screen, escape, page};
-use axum::{http::StatusCode, response::Response};
+use axum::{
+  http::{HeaderValue, StatusCode, header},
+  response::Response,
+};
 use sousarc_log_schema::TraceId;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -69,6 +72,25 @@ struct Guidance {
 }
 
 impl Problem<'_> {
+  /// Keep the protocol status, response extensions (including audit
+  /// decisions), and any existing Vary fields on either representation.
+  pub fn present(&self, html: bool, response: &mut Response) {
+    debug_assert!(response.status() == self.status);
+    if html {
+      let (parts, body) = self.render().into_parts();
+      *response.body_mut() = body;
+      let headers = response.headers_mut();
+      headers.remove(header::CONTENT_LENGTH);
+      headers.insert(
+        header::CONTENT_TYPE,
+        parts.headers[header::CONTENT_TYPE].clone(),
+      );
+    }
+    response
+      .headers_mut()
+      .append(header::VARY, HeaderValue::from_static("Accept"));
+  }
+
   fn guidance(&self) -> Guidance {
     use Reason::*;
     match self.reason {
@@ -131,7 +153,7 @@ impl Problem<'_> {
       RedirectMismatch => Guidance {
         code: "redirect_mismatch",
         title: "アプリへの戻り先を確認できませんでした",
-        summary: "連携のあとにアプリへ安全に戻れるか確認できませんでした。",
+        summary: "アプリが指定した戻り先が、登録されている戻り先と一致しませんでした。",
         action: "アプリの提供元に、下の問い合わせ情報をお伝えください。",
         check: "戻り先 URL と CIMD の登録値の照合",
       },
@@ -201,7 +223,7 @@ impl Problem<'_> {
     }
   }
 
-  pub fn render(&self) -> Response {
+  fn render(&self) -> Response {
     let guidance = self.guidance();
     let step = self.step.label();
     let inquiry = self

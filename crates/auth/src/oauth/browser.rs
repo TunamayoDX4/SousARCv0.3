@@ -36,8 +36,6 @@ impl Failure {
 
   pub(super) fn metadata(error: Error) -> Self {
     let reason = match error {
-      Error::ClientAuth(_) => Reason::ClientAuthMethod,
-      Error::Client => Reason::MetadataUnverified,
       Error::Service => Reason::MetadataUnavailable,
       _ => error.reason(),
     };
@@ -64,9 +62,8 @@ impl Error {
       Self::Busy => Reason::Busy,
       Self::Service => Reason::Unavailable,
       Self::Unknown => Reason::ResultUnknown,
-      Self::Client | Self::ClientAuth(_) => {
-        Reason::MetadataUnverified
-      }
+      Self::Client => Reason::MetadataUnverified,
+      Self::ClientAuth(_) => Reason::ClientAuthMethod,
       Self::RedirectMismatch => Reason::RedirectMismatch,
       Self::Request
       | Self::ResponseType

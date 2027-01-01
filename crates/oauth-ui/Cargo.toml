@@ -13,3 +13,4 @@ sousarc-log-schema.workspace = true
 
 [dev-dependencies]
 sousarc-test-assertions.workspace = true
+tokio.workspace = true

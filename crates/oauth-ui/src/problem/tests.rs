@@ -4,11 +4,6 @@ use axum::{
   http::{HeaderMap, HeaderValue, header},
 };
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
-use std::{
-  future::Future,
-  pin::pin,
-  task::{Context, Poll, Waker},
-};
 
 fn accepts(lines: &[&str]) -> bool {
   let mut headers = HeaderMap::new();
@@ -55,7 +50,7 @@ fn accept_uses_quality_after_specificity() {
     ("text/html;q=0.001,*/*;q=0.", true),
     ("text/html;q=1.,APPLICATION/JSON", false),
   ] {
-    assert!(accepts(&[value]) == html, "Accept {value}");
+    assert_eq!(accepts(&[value]), html);
   }
 }
 
@@ -131,7 +126,7 @@ fn malformed_accept_falls_back_to_json_even_with_html() {
     "text/html;=value",
     "text/html;foo=a;Foo=b",
   ] {
-    assert!(!accepts(&["text/html", bad]), "Accept {bad}");
+    assert!(!accepts(&["text/html", bad]));
   }
   let mut headers = HeaderMap::new();
   headers.insert(
@@ -145,7 +140,7 @@ fn malformed_accept_falls_back_to_json_even_with_html() {
   assert!(!prefers_html(&headers));
 }
 
-fn html(problem: &Problem<'_>) -> String {
+async fn html(problem: &Problem<'_>) -> String {
   let response = problem.render();
   assert_eq!(response.status(), problem.status);
   assert_eq!(
@@ -153,15 +148,8 @@ fn html(problem: &Problem<'_>) -> String {
     "text/html; charset=utf-8"
   );
   assert!(!response.headers().contains_key(header::LOCATION));
-  // The page is a single in-memory body and needs no async runtime.
-  let mut bytes =
-    pin!(to_bytes(response.into_body(), 64 * 1024));
-  let mut context = Context::from_waker(Waker::noop());
-  let Poll::Ready(Ok(bytes)) =
-    bytes.as_mut().poll(&mut context)
-  else {
-    panic!("expected an in-memory error page");
-  };
+  let bytes =
+    to_bytes(response.into_body(), 64 * 1024).await.unwrap();
   let body = String::from_utf8(bytes.to_vec()).unwrap();
   assert!(body.contains(r#"<section class="panel error""#));
   assert!(body.contains(
@@ -188,8 +176,8 @@ fn html(problem: &Problem<'_>) -> String {
   body
 }
 
-#[test]
-fn diagnostics_show_only_public_details() {
+#[tokio::test]
+async fn diagnostics_show_only_public_details() {
   let trace = "0123456789abcdef0123456789abcdef";
   let mut problem = Problem {
     step: Step::Client,
@@ -199,7 +187,7 @@ fn diagnostics_show_only_public_details() {
     mount: "/docs",
     inquiry: Some(trace.parse().unwrap()),
   };
-  let body = html(&problem);
+  let body = html(&problem).await;
   assert!(body.contains("連携先の確認"));
   assert!(body.contains("連携を開始できませんでした"));
   assert!(
@@ -228,13 +216,13 @@ fn diagnostics_show_only_public_details() {
   }
   problem.inquiry = None;
   problem.mount = "";
-  let body = html(&problem);
+  let body = html(&problem).await;
   assert!(!body.contains("問い合わせ ID"));
   assert!(!body.contains(trace));
 }
 
-#[test]
-fn guidance_matches_reason_and_recovery_action() {
+#[tokio::test]
+async fn guidance_matches_reason_and_recovery_action() {
   use Reason::*;
   use StatusCode as Status;
   use Step::*;
@@ -399,11 +387,12 @@ fn guidance_matches_reason_and_recovery_action() {
       error,
       mount: "/docs",
       inquiry: None,
-    });
+    })
+    .await;
     assert!(body.contains(&format!(
       "<dt>理由コード</dt><dd><code>{code}</code></dd>"
     )));
-    assert!(body.contains(action), "{code}");
+    assert!(body.contains(action));
     assert!(!body.contains("問い合わせ ID"));
     assert_eq!(
       body.contains("前の画面に戻り"),

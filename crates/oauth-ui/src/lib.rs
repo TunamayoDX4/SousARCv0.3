@@ -9,27 +9,6 @@ use base64::{Engine, engine::general_purpose::STANDARD};
 use sha2::{Digest, Sha256};
 use std::sync::LazyLock;
 
-impl problem::Problem<'_> {
-  /// Keep the protocol status, response extensions (including audit
-  /// decisions), and any existing Vary fields on either representation.
-  pub fn present(&self, html: bool, response: &mut Response) {
-    debug_assert!(response.status() == self.status);
-    if html {
-      let (parts, body) = self.render().into_parts();
-      *response.body_mut() = body;
-      let headers = response.headers_mut();
-      headers.remove(header::CONTENT_LENGTH);
-      headers.insert(
-        header::CONTENT_TYPE,
-        parts.headers[header::CONTENT_TYPE].clone(),
-      );
-    }
-    response
-      .headers_mut()
-      .append(header::VARY, HeaderValue::from_static("Accept"));
-  }
-}
-
 const CSP: &str = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
 // Browsers normalize CRLF before hashing a style element.
 static STYLE: LazyLock<String> = LazyLock::new(|| {

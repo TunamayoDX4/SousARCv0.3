@@ -138,7 +138,14 @@ impl Client {
     }
     self.validate_auth()
   }
-  pub(super) fn permits(&self, uri: &str) -> bool {
+  pub(super) fn check_redirect(&self, uri: &str) -> Result<()> {
+    if self.permits(uri) {
+      Ok(())
+    } else {
+      Err(Error::RedirectMismatch)
+    }
+  }
+  fn permits(&self, uri: &str) -> bool {
     if self.redirect_uris.iter().any(|s| s == uri) {
       return true;
     }
@@ -631,21 +638,10 @@ fn metadata_error(
       _ => Error::Client,
     };
   }
-  // Serde detects duplicate fields before reading their values, so the
-  // path points at the enclosing object. Match only fixed field names.
-  let message = error.inner().to_string();
-  let duplicate = message.split(" at line ").next();
-  match duplicate {
-    Some(
-      "duplicate field `token_endpoint_auth_method`"
-      | "duplicate field `token_endpoint_auth_methods_supported`",
-    ) => Error::ClientAuth(Invalid),
-    Some(
-      "duplicate field `client_secret`"
-      | "duplicate field `client_secret_expires_at`",
-    ) => Error::ClientAuth(Secret),
-    _ => Error::Client,
-  }
+  // A duplicate key fails at the object level, before its value is
+  // decoded. Treat it as a malformed document without parsing or
+  // formatting the decoder's (potentially sensitive) error text.
+  Error::Client
 }
 
 #[cfg(test)]
@@ -759,9 +755,6 @@ mod tests {
       r#""token_endpoint_auth_methods_supported":["none",1]"#,
       r#""token_endpoint_auth_methods_supported":["none",null]"#,
       r#""token_endpoint_auth_methods_supported":["none",{}]"#,
-      r#""token_endpoint_auth_method":"none","token_endpoint_auth_method":"none""#,
-      r#""token_endpoint_auth_methods_supported":["none"],"token_endpoint_auth_methods_supported":["none"]"#,
-      r#""token_endpoint_auth_method":"none","token_endpoint_auth_\u006dethod":"private_key_jwt""#,
     ] {
       check_auth(&document(fields), Some(Invalid));
     }
@@ -772,12 +765,23 @@ mod tests {
       r#""client_secret_expires_at":null"#,
       r#""client_secret_expires_at":0"#,
       r#""client_secret_expires_at":false"#,
-      r#""client_secret":null,"client_secret":null"#,
-      r#""client_secret_expires_at":0,"client_secret_expires_at":0"#,
     ] {
       check_auth(&document(fields), Some(Secret));
     }
     for raw in [
+      document(
+        r#""token_endpoint_auth_method":"none","token_endpoint_auth_method":"none""#,
+      ),
+      document(
+        r#""token_endpoint_auth_methods_supported":["none"],"token_endpoint_auth_methods_supported":["none"]"#,
+      ),
+      document(
+        r#""token_endpoint_auth_method":"none","token_endpoint_auth_\u006dethod":"private_key_jwt""#,
+      ),
+      document(r#""client_secret":null,"client_secret":null"#),
+      document(
+        r#""client_secret_expires_at":0,"client_secret_expires_at":0"#,
+      ),
       document(r#""token_endpoint_auth_method":"none","x":"#),
       document(
         r#""token_endpoint_auth_methods_supported":["none",]"#,

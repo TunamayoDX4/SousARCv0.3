@@ -402,6 +402,46 @@ mod audited {
   }
 
   #[tokio::test]
+  async fn changed_redirect_is_diagnosed_at_exchange_and_refresh()
+   {
+    let (f, fixture, _) = setup().await;
+    let code = f.authorize().await;
+    let pair = f.issue().await;
+    let token = pair["refresh_token"].as_str().unwrap();
+    let mut changed = metadata();
+    changed["redirect_uris"] =
+      json!(["https://tools.example.org/new"]);
+    f.remember(changed);
+    for (op, form) in [
+      (Operation::OauthExchange, exchange(&code)),
+      (Operation::OauthRefresh, refresh(token)),
+    ] {
+      let ctx = fixture.logger.root().unwrap();
+      let trace = ctx.trace_id();
+      let (status, body) = ctx.scope(f.exchange(&form)).await;
+      assert_eq!(status, 400);
+      assert_eq!(body, json!({"error":"invalid_client"}));
+      let rows = fixture.rows().await;
+      let denied = operation(&rows, op)
+        .into_iter()
+        .find(|row| row.trace_id == trace)
+        .unwrap();
+      assert_eq!(denied.outcome, Some(Outcome::Denied));
+      assert_eq!(
+        denied.code,
+        Some(Code::OauthRedirectMismatch)
+      );
+    }
+    fixture.check_private(&[
+      CLIENT, CALLBACK, &code, token, VERIFIER,
+    ]);
+    // A failed metadata check must not spend either credential.
+    f.remember(metadata());
+    assert_eq!(f.exchange(&exchange(&code)).await.0, 200);
+    assert_eq!(f.exchange(&refresh(token)).await.0, 200);
+  }
+
+  #[tokio::test]
   async fn a_lost_commit_reply_never_prompts_resubmission_or_hides_the_unknown_outcome()
    {
     for html in [true, false] {
