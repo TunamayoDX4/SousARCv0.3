@@ -231,19 +231,37 @@ OAuth は公開 URL を基準とする /oauth/authorize、/oauth/token、/oauth/
   "client_name": "文書閲覧クライアント",
   "redirect_uris": ["https://app.example.org/oauth/callback"],
   "token_endpoint_auth_method": "none",
+  "token_endpoint_auth_methods_supported": ["none"],
   "grant_types": ["authorization_code", "refresh_token"]
 }
 ```
 
 2. MCP は 401 の `resource_metadata`、REST はリソース基点のパスを `/.well-known/oauth-protected-resource` に続けた URL からメタデータを取得します。`authorization_servers` の発行者 URL も、オリジンとパスの間に `/.well-known/oauth-authorization-server` を挿入して認可・トークン・失効の各 URL を調べます。[3経路の具体例と REST の注意点](public-url.md#oauth-と検出)を参照してください。
-3. 認可URLをブラウザで開きます。`response_type=code`、上記の `client_id`、登録した `redirect_uri`、対象の完全な `resource`、`scope`、`state`、PKCEの `code_challenge` と `code_challenge_method=S256` を渡します。利用者がログインし、対象の種類とUUIDを指定して権限を確認するとコールバックに戻ります。
+3. 認可URLをブラウザで開きます。`response_type=code`、上記の `client_id`、登録した `redirect_uri`、対象の完全な `resource`、`scope`、`state`、PKCEの `code_challenge` と `code_challenge_method=S256` を渡します。利用者は新しいタブでログインするか、ログイン済みのアカウントで続行します。アプリ、戻り先、権限を確認し、Book または Workshop の UUIDv7 を指定して許可するとコールバックに戻ります。拒否するときは UUID を省略でき、登録済みの戻り先に `error=access_denied` が返ります。
 4. クライアントが `state` と `iss` を照合し、トークンURLにフォーム形式で `grant_type=authorization_code`、`code`、`client_id`、`redirect_uri`、`resource`、元の `code_verifier` を送ります。認可コードの有効期間は5分、アクセストークンは最長15分です。更新時は応答の新しい更新トークンを保存してください。クライアントの接続を解除するときは失効URLに `client_id` と `token` を送ります。
 
 仕様の参照版はOAuth 2.1のドラフト17、CIMDのドラフト03です。リソースの指定と検出にはRFC 8707・9728を使います。[OAuth 2.1](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-v2-1-17)・[CIMD](https://datatracker.ietf.org/doc/html/draft-ietf-oauth-client-id-metadata-document-03)・[RFC 8707](https://www.rfc-editor.org/rfc/rfc8707)・[RFC 9728](https://www.rfc-editor.org/rfc/rfc9728)
 
 ネイティブアプリまたはクライアントのバックエンドでトークン交換とAPI呼び出しを行います。ブラウザの同一オリジン検証はSousARC自身の画面を対象にしています。
 
+SousARC が使うクライアント認証方式は `none` です。[CIMD 草案03 §5](https://www.ietf.org/archive/id/draft-ietf-oauth-client-id-metadata-document-03.html#section-5) に従い、複数方式に対応するアプリは一覧に `none` を含めてください。希望方式の `token_endpoint_auth_method` も載せる場合、その値を一覧に含めます。たとえば希望方式が `private_key_jwt` で一覧が `["none", "private_key_jwt"]` なら、SousARC は `none` を選びます。一覧がない旧形式では単数形の `none` または省略を受け付けます。
+
+PKCE S256 は必須です。公開文書には `client_secret`、`client_secret_expires_at` や共有秘密を使う方式を含めないでください。交換・更新・失効時には HTTP の `Authorization`、クライアント秘密、署名付きアサーションを送らないでください。
+
 MCPでは `documents:read` を使います。RESTでは `documents:read` と `documents:write` を個別に指定できます。どちらも一括取得には `documents:read documents:batch-read`、画像本体を読むには `documents:read images:read` の同意が必要です。既存のOAuth接続を更新しても同意の範囲は広がりません。CIMDで `scope` を宣言した場合、その範囲内で利用者が同意した権限を使います。更新にはCIMDの `grant_types` に `refresh_token` が必要です。数値ループバックアドレスを登録したネイティブアプリは、OSが割り当てたポートを指定できます。
+
+### OAuth の接続に失敗したとき
+
+`/oauth/authorize` を直接開くと、接続に必要な情報がありません。連携アプリの設定から接続を始めてください。エラー画面では「次にできること」に従ってください。問い合わせるときは発生時刻と「問い合わせ情報を表示」の内容だけを共有します。アドレスバーの URL、Cookie、認可コード、トークンは共有しないでください。
+
+| 理由コードの例 | 確認先 |
+| --- | --- |
+| `client_auth_method` | アプリの提供元と SousARC の管理者が、公開文書の希望方式と一覧、両者の共通方式を確認します。アカウント設定の変更は不要です。 |
+| `redirect_mismatch` | アプリの提供元が、認可要求の戻り先と公開文書の登録値を確認します。未登録の戻り先への転送は行いません。 |
+| `target_unverified` | 同意画面に戻り、対象の種類と UUID を確認します。 |
+| `result_unknown` | 再送を避け、管理者が [問い合わせ ID で処理結果を照合](logging.md#oauth-inquiry) するまで待ってください。 |
+
+認可の GET・POST でその場で返すエラーは、`Accept` で HTML が優先されれば日本語の画面になります。`application/json`、`*/*` 単独、指定なしでは従来の JSON を返します。どちらも HTTP 状態は同じです。検出・交換・更新・失効の応答形式は変わりません。
 
 ### MCPツール
 

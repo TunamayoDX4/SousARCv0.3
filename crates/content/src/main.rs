@@ -27,6 +27,9 @@ use sousarc_layout::{Layout, Role};
 use sousarc_logging::{Code, Operation, Stage};
 #[cfg(test)]
 use sousarc_model::external::default_max_relation_hops;
+use sousarc_oauth_ui::problem::{
+  Problem, Reason, Step, prefers_html,
+};
 
 use sousarc_transport::{
   document_request_limit, startup_runtime,
@@ -185,9 +188,61 @@ async fn proxy(
   req: Request,
 ) -> Response {
   let op = operations::proxy(req.method(), req.uri().path());
+  let authorize = (req.uri().path() == "/oauth/authorize"
+    && matches!(*req.method(), Method::GET | Method::POST))
+  .then(|| {
+    (
+      up.public_path.clone(),
+      req.method() == Method::POST,
+      prefers_html(req.headers()),
+    )
+  });
   let mut response = forward(up, req).await;
+  // A relayed status is never enough to diagnose an OAuth failure.
+  // Only adapt the proxy's own errors, before recording the rejection.
+  if let Some((mount, post, html)) = authorize
+    && response
+      .extensions()
+      .get::<operations::Relayed>()
+      .is_none()
+  {
+    present_local_error(&mut response, &mount, post, html);
+  }
   operations::finish(op, &mut response).await;
   response
+}
+
+fn present_local_error(
+  response: &mut Response,
+  mount: &str,
+  post: bool,
+  html: bool,
+) {
+  let status = response.status();
+  let (error, reason) = match status {
+    StatusCode::BAD_REQUEST | StatusCode::PAYLOAD_TOO_LARGE => {
+      ("invalid_request", Reason::RequestInvalid)
+    }
+    // The authority may have committed a grant before the link failed.
+    StatusCode::BAD_GATEWAY if post => {
+      ("unavailable", Reason::ResultUnknown)
+    }
+    StatusCode::BAD_GATEWAY => {
+      ("unavailable", Reason::Unavailable)
+    }
+    _ => return,
+  };
+  Problem {
+    step: Step::Relay,
+    reason,
+    status,
+    error,
+    mount,
+    inquiry: sousarc_logging::LogContext::current()
+      .and_then(|ctx| ctx.inquiry_id()),
+  }
+  .present(html, response);
+  sousarc_oauth_ui::protect(response);
 }
 
 async fn forward(up: Upstream, req: Request) -> Response {
@@ -455,6 +510,11 @@ async fn forward(up: Upstream, req: Request) -> Response {
     }
   }
   if oauth {
+    for value in
+      response.response.headers().get_all(header::VARY)
+    {
+      builder = builder.header(header::VARY, value);
+    }
     for name in [
       header::LOCATION,
       header::CONTENT_SECURITY_POLICY,

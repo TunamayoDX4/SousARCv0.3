@@ -8,6 +8,7 @@
 
 | 知りたいこと | 調査資料 |
 | --- | --- |
+| ChatGPT 連携でログイン後に `invalid_client` が出る原因と OAuth 画面の改善案 | [修正方針と分担](research/oauth-cimd/README.md) ・ [8画面の見本](research/oauth-cimd/mock.html) ・ [再現手順と検証結果](research/oauth-cimd/verification.md) |
 | Content と Authority のログを設計し、実装を分担するには | [実装仕様案](research/server-logging/spec/README.md) ・ [担当別の作業と統合順](research/server-logging/spec/work.md) ・ [既存出力の監査](research/server-logging/spec/server-output.md) ・ [受入試験](research/server-logging/spec/acceptance.md) ・ [先行調査](research/server-logging/README.md) |
 | ドメイン直下と `/sousarcv3/` などの指定パスで同じ Web 配布物を使うには | [指定パスでの公開と移行手順](implement/public-url.md) ・ [設定項目](implement/config.md) ・ [設計時の調査](research/public-url/README.md) |
 | YubiKey で登録・ログインを試し、診断ログを保存するには | [実機での操作手順](research/fido2/preflight.md) ・ [実装方針と自動試験](research/fido2/implementation.md) |

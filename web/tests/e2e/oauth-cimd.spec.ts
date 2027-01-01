@@ -1,4 +1,4 @@
-import { expect, type APIRequestContext } from '@playwright/test'
+import { expect, type APIRequestContext, type Page } from '@playwright/test'
 import { createHash, randomBytes } from 'node:crypto'
 import { once } from 'node:events'
 import { createServer } from 'node:http'
@@ -17,6 +17,22 @@ const imageModes = tunnel ? [false, true] : [process.env.SOUSARC_TEST_CIMD_IMAGE
 for (const publicPath of [undefined, mount]) {
   test.describe(publicPath ?? '直下', () => {
     test.use({ publicPath })
+    test.describe('OAuth のブラウザー表示', () => {
+      test.use({
+        javaScriptEnabled: false, viewport: { width: 320, height: 700 },
+        colorScheme: publicPath ? 'dark' : 'light',
+      })
+      test('中継後もスタイル、再開先、問い合わせ ID と JSON の互換性を保つ', async ({ page, request }, info) => {
+        const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
+          emailDelivery: false, publicPath,
+        })
+        try {
+          await checkBrowserPages(page, request, service.base, publicPath ?? '')
+        } finally {
+          await service.close()
+        }
+      })
+    })
     test('OAuth の交換と更新で別配置を拒否し、未知のトークンへの失効要求を受け付ける', async ({ request }, info) => {
       const service = await startHarness(info.project.name as Parameters<typeof startHarness>[0], {
         emailDelivery: false, publicPath,
@@ -36,6 +52,80 @@ for (const publicPath of [undefined, mount]) {
       }
     })
   })
+}
+
+// No session is established, so none of these requests needs a public client document.
+async function checkBrowserPages(page: Page, request: APIRequestContext, base: string, mount: string) {
+  const endpoint = base + '/oauth/authorize'
+  const forged = 'a'.repeat(32)
+  await page.setExtraHTTPHeaders({ 'X-Request-ID': forged })
+  async function visit(suffix: string, status: number) {
+    const response = await page.goto(endpoint + suffix)
+    expect(response?.status()).toBe(status)
+    const headers = await response!.allHeaders()
+    expect(headers['content-type']).toBe('text/html; charset=utf-8')
+    expect(headers['cache-control']).toContain('no-store')
+    expect(headers['referrer-policy']).toBe('no-referrer')
+    const style = await page.locator('style').textContent()
+    const digest = createHash('sha256').update(style!).digest('base64')
+    expect(headers['content-security-policy']).toContain("style-src 'sha256-" + digest + "'")
+    expect(headers['content-security-policy']).not.toContain('unsafe-inline')
+    await expect(page.locator('.actions')).toHaveCSS('display', 'grid')
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+    await expect(page.locator('script')).toHaveCount(0)
+    return headers
+  }
+  async function fitsScreen() {
+    expect(await page.locator('html').evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  }
+  const headers = await visit('', 400)
+  expect(headers.vary).toContain('Accept')
+  const id = headers['x-request-id']
+  expect(id).toMatch(/^[a-f0-9]{32}$/)
+  expect(id).not.toBe(forged)
+  const details = page.locator('details')
+  await expect(details.locator('dl')).toBeHidden()
+  await page.keyboard.press('Tab')
+  await expect(details.locator('summary')).toBeFocused()
+  await page.keyboard.press('Enter')
+  await expect(details.locator('dl')).toBeVisible()
+  await expect(details).toContainText('request_incomplete')
+  await expect(details).toContainText(id)
+  await expect(page.getByRole('link')).toHaveAttribute('href', mount + '/')
+  await fitsScreen()
+
+  const params = {
+    client_id: 'https://client.example.org/metadata.json', redirect_uri: 'https://client.example.org/return',
+    response_type: 'code', resource: base + '/api/v1/mcp', scope: 'documents:read', state: 'private-state',
+    code_challenge: 'A'.repeat(43), code_challenge_method: 'S256',
+  }
+  const query = '?' + new URLSearchParams(params)
+  await visit(query, 200)
+  const login = page.getByRole('link', { name: 'ログインする（新しいタブ）' })
+  await expect(login).toHaveAttribute('target', '_blank')
+  await expect(login).toHaveAttribute('rel', 'noopener noreferrer')
+  const resume = mount + '/oauth/authorize' + query
+  await expect(login).toHaveAttribute('href', mount + '/?' + new URLSearchParams({ oauth_return: resume }))
+  await expect(page.getByRole('link', { name: 'ログイン済みのアカウントで続ける' })).toHaveAttribute('href', resume)
+  await fitsScreen()
+
+  const invalid = '?' + new URLSearchParams({ ...params, redirect_uri: 'http://client.example.org/return' })
+  await visit(invalid, 400)
+  await expect(details).toContainText('redirect_invalid')
+  await expect(details).toContainText('invalid_client')
+  expect(await page.content()).not.toMatch(/client\.example\.org|private-state|code_challenge/)
+  const json = await request.get(endpoint + invalid, { headers: { Accept: 'application/json' }, maxRedirects: 0 })
+  expect(json.status()).toBe(400)
+  expect(json.headers().vary).toContain('Accept')
+  expect(await json.json()).toEqual({ error: 'invalid_client' })
+
+  const large = await request.post(endpoint, {
+    headers: { Accept: 'text/html' }, data: Buffer.alloc(128 * 1024 + 1), maxRedirects: 0,
+  })
+  expect(large.status()).toBe(413)
+  expect(large.headers()['content-type']).toBe('text/html; charset=utf-8')
+  expect(await large.text()).toContain('request_invalid')
+  expect(await large.text()).toContain(large.headers()['x-request-id'])
 }
 
 // Unknown credentials fail locally, before the server needs client metadata.
@@ -113,7 +203,7 @@ function testAuthorization(channel: string, withImages: boolean) {
         const url = URL.parse(req.url ?? '/', redirect)
         const params = url?.searchParams
         const code = params?.get('code')
-        if (req.method !== 'GET' || req.headers.host !== '127.0.0.1:' + address.port ||
+        if (req.method !== 'GET' || req.headers.referer || req.headers.host !== '127.0.0.1:' + address.port ||
             url?.pathname !== callbackPath || !code || params?.get('iss') !== base || params.get('state') !== state) {
           res.writeHead(400).end()
           return
@@ -131,6 +221,8 @@ function testAuthorization(channel: string, withImages: boolean) {
       await expect(page.getByText(/画像の読み取り（原本・縮小版）/)).toHaveCount(image ? 1 : 0)
       await page.getByLabel('対象の種類').selectOption('book')
       await page.getByLabel('対象の UUID').fill(book.key)
+      await page.getByLabel('対象の UUID').press('Enter')
+      await expect(page.getByRole('heading', { name: '外部連携の許可' })).toBeVisible()
       await page.getByRole('button', { name: 'この対象へのアクセスを許可' }).click()
       const code = await Promise.race([callback, delay(10_000, undefined, { ref: false })])
       if (!code) throw Error('戻り先・iss・state が一致する認可コードを受信できませんでした')

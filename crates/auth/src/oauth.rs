@@ -1,4 +1,5 @@
 //! Native public-client authorization for the two external document resources.
+mod browser;
 mod cimd;
 mod consent;
 mod grants;
@@ -97,12 +98,12 @@ fn build(state: OAuth) -> Router {
       route(
         &state.auth,
         Operation::OauthAuthorize,
-        get(consent::authorize),
+        get(browser::authorize),
       )
       .merge(route(
         &state.auth,
         Operation::OauthConsent,
-        post(consent::decide),
+        post(browser::decide),
       )),
     )
     .route(
@@ -127,19 +128,7 @@ fn build(state: OAuth) -> Router {
 }
 
 async fn private_response(mut response: Response) -> Response {
-  const CSP: &str = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
-  for (name, value) in [
-    (header::CACHE_CONTROL, "no-store"),
-    (header::PRAGMA, "no-cache"),
-    (header::REFERRER_POLICY, "no-referrer"),
-    (header::CONTENT_SECURITY_POLICY, CSP),
-    (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-  ] {
-    response.headers_mut().insert(
-      name,
-      axum::http::HeaderValue::from_static(value),
-    );
-  }
+  sousarc_oauth_ui::protect(&mut response);
   response
 }
 
@@ -224,10 +213,34 @@ impl Scopes {
 
 type Result<T> = std::result::Result<T, Error>;
 
+/// Internal discovery diagnostics. Browsers receive one public reason
+/// for all client authentication method failures.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum ClientAuthError {
+  Invalid,
+  Conflict,
+  Unsupported,
+  Secret,
+}
+
+impl ClientAuthError {
+  pub(crate) fn code(self) -> sousarc_logging::Code {
+    use sousarc_logging::Code;
+    match self {
+      Self::Invalid => Code::CimdMethodInvalid,
+      Self::Conflict => Code::CimdMethodConflict,
+      Self::Unsupported => Code::CimdMethodUnsupported,
+      Self::Secret => Code::CimdSecret,
+    }
+  }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Error {
   Request,
   Client,
+  ClientAuth(ClientAuthError),
+  RedirectMismatch,
   Target,
   Grant,
   Scope,
@@ -254,7 +267,9 @@ impl Error {
   fn name(self) -> &'static str {
     match self {
       Self::Request => "invalid_request",
-      Self::Client => "invalid_client",
+      Self::Client
+      | Self::ClientAuth(_)
+      | Self::RedirectMismatch => "invalid_client",
       Self::Target => "invalid_target",
       Self::Grant => "invalid_grant",
       Self::Scope => "invalid_scope",

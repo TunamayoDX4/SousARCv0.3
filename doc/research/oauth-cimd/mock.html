@@ -1,0 +1,266 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; base-uri 'none'; form-action 'none'; style-src 'sha256-TsBTXDSDL5ThFFbiXSOB4UNPfg7Kn7EI+Kh3mNlnFyY='; style-src-attr 'none'">
+<title>外部連携の画面見本 · SousARC</title>
+<!--
+  ローカルで開く調査用の見本。操作はページ内リンクのみ。実際の認可や外部への遷移は行わない。
+  CSS を変更したら style 内側の改行を LF にそろえ、空白を含む全文の SHA-256 を Base64 で指定する。
+  この文書の CSP は見本専用。サーバーでの応答ヘッダーと POST の扱いは README.md を参照。
+-->
+<style>
+:root {
+  color-scheme: light dark;
+  --paper:#fff; --ground:#f3f6f1; --ink:#192c21; --muted:#4c6054;
+  --green:#256a30; --button:#256a30; --hover:#1b5225; --on:#fff;
+  --wash:#eaf4e9; --rule:#d6dfd6; --edge:#6d816f; --focus:#20207e;
+  --alert:#973d18; --caution:#fff0e5; --hint:#f6f8f5;
+  font: 100%/1.65 system-ui,"Hiragino Sans","Yu Gothic UI","Noto Sans CJK JP",sans-serif;
+  background:var(--ground); color:var(--ink);
+}
+@media(prefers-color-scheme:dark) {
+  :root {
+    --paper:#1c2923; --ground:#121c17; --ink:#eff5ea; --muted:#bdccc1;
+    --green:#a2e1aa; --button:#a2e1aa; --hover:#b6eabb; --on:#15341f;
+    --wash:#243f2b; --rule:#415347; --edge:#859c8b; --focus:#a8c8fe;
+    --alert:#ffc7ab; --caution:#462f22; --hint:#22322a;
+  }
+}
+* { box-sizing:border-box }
+body,p,h1,h2,dl,dd { margin:0 }
+body { min-height:100vh; padding:0 1rem 1rem; overflow-wrap:anywhere; line-break:strict }
+a { color:var(--green); text-underline-offset:.25em }
+:focus-visible { outline:3px solid var(--focus); outline-offset:4px }
+header,nav,.wrap { max-width:35rem; margin-inline:auto }
+header { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:.5rem; padding:clamp(1rem,6vh,4rem) 0 1.15rem }
+.brand,.label,.call,.fact,.step { display:flex; align-items:center; gap:.55rem }
+.brand { font-weight:760; font-size:1.35rem; line-height:1.3; letter-spacing:-.035em }
+.brand svg { width:1.8rem; height:1.8rem; color:var(--green) }
+svg { width:1.2rem; height:1.2rem; flex-shrink:0; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round }
+.label { color:var(--muted); font-size:.86rem }
+.panel {
+  background:var(--paper); border:1px solid var(--rule); border-radius:1rem;
+  box-shadow:0 3px 5px #102c1610,0 16px 38px -22px #133f2238;
+  scroll-margin-top:9rem; padding:clamp(1.125rem,5vw,2rem);
+}
+.panel:focus { outline:none }
+h1 { font-size:clamp(1.27rem,4vw,1.52rem); line-height:1.45; margin:.65rem 0; letter-spacing:.01em }
+h2 { font-size:1rem; line-height:1.6; margin-top:1.25rem }
+.step { color:var(--green); font-weight:680; font-size:.9rem }
+.error .step { color:var(--alert) }
+.mark { display:grid; place-items:center; width:2rem; height:2rem; flex:none; border-radius:.55rem; background:var(--wash) }
+.error .mark { background:var(--caution) }
+p { text-wrap:pretty }
+.sub,.hint,.tip,.foot { color:var(--muted) }
+.hint,.tip,.foot,dt { font-size:.875rem }
+.hint { margin-top:.55rem }
+.tip { margin-top:1.25rem; border-top:1px solid var(--rule); padding-top:1rem }
+.actions { display:grid; gap:.75rem; margin-top:1.5rem }
+.call { min-height:3.1rem; justify-content:center; font-size:1rem; text-align:center; background:var(--paper); color:var(--green); line-height:1.5; font-weight:640; padding:.72rem .75rem; text-decoration:none; border:1px solid var(--edge); border-radius:.55rem }
+.call:hover { background:var(--wash) }
+.primary { background:var(--button); border-color:var(--button); color:var(--on) }
+.primary:hover { background:var(--hover); border-color:var(--hover) }
+dl { display:grid; grid-template-columns:7.6rem minmax(0,1fr); gap:.5rem .55rem; align-items:baseline }
+dt { color:var(--muted); font-weight:520 }
+dd { font-size:.94rem }
+.data,details { border:1px solid var(--rule); border-radius:.65rem; overflow:hidden; margin-top:1.15rem }
+.data { padding:1rem; background:var(--hint) }
+.data strong { font-weight:670 }
+fieldset { padding:0; border:none; margin:1.15rem 0 0; min-inline-size:0 }
+legend { padding:0; font-weight:670 }
+.fields { display:grid; gap:.8rem; grid-template-columns:8rem minmax(0,1fr); margin-top:.6rem }
+label { display:grid; gap:.35rem; font-size:.9rem; font-weight:620 }
+select,input { width:100%; min-width:0; background:var(--paper); font:inherit; font-weight:400; line-height:1.6; color:var(--ink); border:1px solid var(--edge); border-radius:.4rem; padding:.5rem; min-height:2.75rem }
+input { font-size:.84rem }
+.split { grid-template-columns:minmax(0,1fr) auto }
+.split .call:last-child { padding-inline:1.25rem }
+details { background:var(--hint); padding:0 1rem; font-size:.9rem }
+summary { cursor:pointer; padding:.78rem 0; line-height:1.6; font-weight:620; color:var(--green) }
+summary:focus-visible { outline-offset:-3px }
+details dl { margin:.2rem 0 .8rem }
+details p { margin-bottom:1rem }
+code { font: .9rem/1.55 ui-monospace,monospace; user-select:all }
+.fact { display:block; background:var(--wash); border-radius:.6rem; margin-top:1rem; padding:.85rem 1rem; font-size:.94rem }
+.error .fact { background:var(--caution) }
+@media(max-width:33rem) {
+  body { padding-inline:.75rem }
+  dl,.fields,.split { grid-template-columns:minmax(0,1fr) }
+  dl { row-gap:.12rem }
+  dd+dt { margin-top:.45rem }
+  .data,details { padding-inline:.75rem }
+  select,input { font-size:1rem }
+  .call { font-size:.96rem }
+}
+@media(forced-colors:active) {
+  .call,.mark,.panel,details,.data { border:1px solid ButtonText }
+}
+/* 以下は見本の切り替え専用。実画面には含めない。 */
+.panel:not(#login):not(:target),.panel:target ~ #login { display:none }
+nav { padding:1.35rem 0 0 }
+nav .links { display:grid; grid-template-columns:repeat(4,1fr); margin-top:.45rem; gap:.4rem }
+@media(max-width:32rem) { nav .links { grid-template-columns:repeat(2,1fr) } }
+nav a { border:1px solid var(--rule); padding:.55rem .4rem; background:var(--paper); border-radius:.38rem; font-size:.89rem; text-align:center; text-decoration:none }
+nav a:hover { text-decoration:underline }
+body:not(:has(.panel:target)) nav a[href="#login"],
+body:has(#login:target) a[href="#login"].tab,
+body:has(#consent:target) a[href="#consent"].tab,
+body:has(#allowed:target) a[href="#allowed"].tab,
+body:has(#denied:target) a[href="#denied"].tab,
+body:has(#incompatible:target) a[href="#incompatible"].tab,
+body:has(#request:target) a[href="#request"].tab,
+body:has(#expired:target) a[href="#expired"].tab,
+body:has(#unavailable:target) a[href="#unavailable"].tab {
+  font-weight:700; border-color:var(--green); background:var(--wash)
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><path d="M3 6c5-1 10 .6 13 4 3-3.4 8-5 13-4v19c-5-1-10 .6-13 3.5-3-2.9-8-4.5-13-3.5zM16 10v18M8 12l4 1.6M8 17l4 1.6M24 12l-4 1.6M24 17l-4 1.6"/></svg>SousARC</div>
+  <div class="label"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3m-4 5v2"/></svg>外部アプリとの連携</div>
+</header>
+<main class="wrap">
+  <section class="panel" id="consent" aria-labelledby="consent-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5H5v16h14V5h-4M9 3h6v4H9zM8 14l3 3 5-6"/></svg></span>アクセスの確認</div>
+    <h1 id="consent-title">外部連携の許可</h1>
+    <p class="sub">アカウント <bdi>sample_writer</bdi> で連携します。アプリが申告した名前と、連携先のアドレスを確認してください。</p>
+    <dl class="data">
+      <dt>連携先</dt><dd><strong><bdi>ChatGPT</bdi></strong><br><bdi>https://chatgpt.com/oauth/client.json</bdi></dd>
+      <dt>登録済みの戻り先</dt><dd><bdi>https://chatgpt.com</bdi></dd>
+      <dt>アクセス先</dt><dd>MCP　<bdi>/sousarcv3/api/v1/mcp</bdi></dd>
+      <dt>要求された権限</dt><dd><strong>文書の読み取り</strong><br>画像の読み取り（原本・縮小版）</dd>
+      <dt>継続アクセス</dt><dd>最長30日間、再度の同意なしにアクセスを更新できます。</dd>
+    </dl>
+    <fieldset>
+      <legend>許可する対象</legend>
+      <div class="fields">
+        <label>対象の種類<select><option>Book</option><option>Workshop</option></select></label>
+        <label>対象の UUID<input readonly value="00000000-0000-7000-8000-000000000001" aria-describedby="fictional"></label>
+      </div>
+      <p class="hint" id="fictional">UUID は小文字・ハイフン付きで入力します。見本では架空の値を表示しています。</p>
+    </fieldset>
+    <div class="actions split">
+      <a class="call primary" href="#allowed">この対象へのアクセスを許可</a>
+      <a class="call" href="#denied">拒否</a>
+    </div>
+  </section>
+  <section class="panel" id="allowed" aria-labelledby="allowed-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12 4.5 4.5L19 7"/></svg></span>連携先に戻る</div>
+    <h1 id="allowed-title">アクセスを許可しました</h1>
+    <p class="sub">連携先で接続の完了を確認してください。</p>
+    <p class="fact">自動で切り替わらない場合は、下のボタンから <bdi>https://chatgpt.com</bdi> に戻ってください。</p>
+    <div class="actions"><a class="call primary" href="#login">連携先に戻る<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a></div>
+  </section>
+  <section class="panel" id="denied" aria-labelledby="denied-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M8 12h8"/></svg></span>連携先に戻る</div>
+    <h1 id="denied-title">連携を拒否しました</h1>
+    <p class="sub">この操作による新しいアクセス権は付与されません。</p>
+    <p class="fact">自動で切り替わらない場合は、下のボタンから <bdi>https://chatgpt.com</bdi> に戻ってください。</p>
+    <div class="actions"><a class="call primary" href="#login">連携先に戻る<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a></div>
+  </section>
+  <section class="panel error" id="incompatible" aria-labelledby="incompatible-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.4 4.5 2.9 18a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.6 4.5a1.85 1.85 0 0 0-3.2 0ZM12 10v4m0 3h.01"/></svg></span>連携先の確認</div>
+    <h1 id="incompatible-title">連携を開始できませんでした</h1>
+    <p class="sub">連携先と SousARC の両方で使える認証方式を確認できませんでした。この操作でアクセス権は付与されていません。</p>
+    <h2>次にできること</h2>
+    <p>アカウントの設定を変える必要はありません。SousARC の管理者か連携アプリの提供元に、下の問い合わせ情報をお伝えください。</p>
+    <details>
+      <summary>問い合わせ情報を表示</summary>
+      <dl>
+        <dt>処理</dt><dd>連携先の確認</dd>
+        <dt>エラー</dt><dd><code>invalid_client</code>（HTTP 400）</dd>
+        <dt>理由コード</dt><dd><code>client_auth_method</code></dd>
+        <dt>開発者の確認点</dt><dd>CIMD の認証方式の一覧と単数形の整合、認可サーバーとの共通方式</dd>
+        <dt>問い合わせ ID</dt><dd><code>3a12bffe1dc943d280aa2c44338d7cea</code></dd>
+      </dl>
+      <p class="hint">この欄だけを共有してください。アドレスバーの URL やログイン情報は送らないでください。</p>
+    </details>
+    <div class="actions"><a class="call" href="#login">SousARC を開く</a></div>
+  </section>
+  <section class="panel error" id="expired" aria-labelledby="expired-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.4 4.5 2.9 18a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.6 4.5a1.85 1.85 0 0 0-3.2 0ZM12 10v4m0 3h.01"/></svg></span>許可内容の確認</div>
+    <h1 id="expired-title">同意を確認できませんでした</h1>
+    <p class="sub">この画面からの送信を受け付けられませんでした。時間が経った場合や、すでに使った画面から送信した場合にも起こります。</p>
+    <h2>次にできること</h2>
+    <p>このタブを閉じ、連携元のアプリで接続をやり直してください。ログインを求められたら、連携に使うアカウントでログインします。</p>
+    <details>
+      <summary>問い合わせ情報を表示</summary>
+      <dl>
+        <dt>処理</dt><dd>許可内容の確認</dd>
+        <dt>エラー</dt><dd><code>access_denied</code>（HTTP 403）</dd>
+        <dt>理由コード</dt><dd><code>consent_unverified</code></dd>
+        <dt>開発者の確認点</dt><dd>フォーム送信元と同意の有効性</dd>
+        <dt>問い合わせ ID</dt><dd><code>2e054a21e24dac1b20efa1a3113ce544</code></dd>
+      </dl>
+      <p class="hint">この欄だけを共有してください。アドレスバーの URL やログイン情報は送らないでください。</p>
+    </details>
+    <div class="actions"><a class="call" href="#login">SousARC を開く</a></div>
+  </section>
+  <section class="panel error" id="unavailable" aria-labelledby="unavailable-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.4 4.5 2.9 18a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.6 4.5a1.85 1.85 0 0 0-3.2 0ZM12 10v4m0 3h.01"/></svg></span>連携先の確認</div>
+    <h1 id="unavailable-title">連携先を確認できませんでした</h1>
+    <p class="sub">連携先の情報を取得できませんでした。SousARC と連携先の間で、一時的に通信できない可能性があります。</p>
+    <h2>次にできること</h2>
+    <p>しばらく待ち、連携元のアプリで接続をやり直してください。繰り返し表示される場合は、SousARC の管理者にお問い合わせください。</p>
+    <details>
+      <summary>問い合わせ情報を表示</summary>
+      <dl>
+        <dt>処理</dt><dd>連携先の確認</dd>
+        <dt>エラー</dt><dd><code>temporarily_unavailable</code>（HTTP 503）</dd>
+        <dt>理由コード</dt><dd><code>metadata_unavailable</code></dd>
+        <dt>開発者の確認点</dt><dd>CIMD 取得処理の通信状況と処理時間</dd>
+        <dt>問い合わせ ID</dt><dd><code>41db792ed0632a19d190b76ca4f93ce1</code></dd>
+      </dl>
+      <p class="hint">この欄だけを共有してください。アドレスバーの URL やログイン情報は送らないでください。</p>
+    </details>
+    <div class="actions"><a class="call" href="#login">SousARC を開く</a></div>
+  </section>
+  <section class="panel error" id="request" aria-labelledby="request-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.4 4.5 2.9 18a2 2 0 0 0 1.7 3h14.8a2 2 0 0 0 1.7-3L13.6 4.5a1.85 1.85 0 0 0-3.2 0ZM12 10v4m0 3h.01"/></svg></span>接続の開始</div>
+    <h1 id="request-title">接続に必要な情報が足りません</h1>
+    <p class="sub">このページを直接開いても連携は始まりません。外部アプリから接続先や戻り先の情報を受け取る必要があります。</p>
+    <h2>次にできること</h2>
+    <p>連携したいアプリの設定を開き、SousARC への接続を開始してください。アプリから開いてもこの画面になる場合は、アプリの管理者にお問い合わせください。</p>
+    <details>
+      <summary>問い合わせ情報を表示</summary>
+      <dl>
+        <dt>処理</dt><dd>接続の開始</dd>
+        <dt>エラー</dt><dd><code>invalid_request</code>（HTTP 400）</dd>
+        <dt>理由コード</dt><dd><code>request_incomplete</code></dd>
+        <dt>開発者の確認点</dt><dd>認可リクエストの生成と転送時のクエリの有無</dd>
+        <dt>問い合わせ ID</dt><dd><code>1ad06acf73c9dbf5cce9401f1d25e192</code></dd>
+      </dl>
+      <p class="hint">この欄だけを共有してください。アドレスバーの URL やログイン情報は送らないでください。</p>
+    </details>
+    <div class="actions"><a class="call" href="#login">SousARC を開く</a></div>
+  </section>
+  <section class="panel" id="login" aria-labelledby="login-title" tabindex="-1">
+    <div class="step"><span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21v-1a7 6 0 0 1 7-6h2a7 6 0 0 1 7 6v1"/></svg></span>アカウントの確認</div>
+    <h1 id="login-title">SousARC にログイン</h1>
+    <p class="sub">連携に使うアカウントを確認します。ログイン後は、開いたタブで連携先と権限を確認してください。</p>
+    <div class="actions">
+      <a class="call primary" href="#consent">ログインする（新しいタブ）<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 4h7v7m-1-6-9 9m-1-9H5a1 1 0 0 0-1 1v13a1 1 0 0 0 1 1h13a1 1 0 0 0 1-1v-4"/></svg></a>
+      <a class="call" href="#consent">ログイン済みのアカウントで続ける<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h15m-6-6 6 6-6 6"/></svg></a>
+    </div>
+    <p class="hint">新しいタブでのログインには JavaScript が必要です。</p>
+    <p class="tip">ここではまだアクセス権は付与されません。連携に心当たりがない場合は、このタブを閉じてください。</p>
+  </section>
+</main>
+<nav aria-label="見本の切り替え">
+  <p class="foot"><strong>画面見本</strong>　操作は見本の中で完結します。外部への移動や送信はありません。</p>
+  <div class="links">
+    <a class="tab" href="#login">ログイン案内</a>
+    <a class="tab" href="#consent">同意</a>
+    <a class="tab" href="#allowed">許可後</a>
+    <a class="tab" href="#denied">拒否後</a>
+    <a class="tab" href="#request">情報不足</a>
+    <a class="tab" href="#incompatible">認証方式</a>
+    <a class="tab" href="#expired">同意の失効</a>
+    <a class="tab" href="#unavailable">通信障害</a>
+  </div>
+</nav>
+</body>
+</html>

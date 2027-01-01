@@ -1025,3 +1025,65 @@ async fn signed_out_probe_is_not_a_denied_protected_operation()
     }
   }
 }
+
+#[tokio::test]
+async fn local_authorization_failures_keep_an_independent_inquiry_and_audit()
+ {
+  let State(mut up) =
+    test_upstream("127.0.0.1:0".parse().unwrap());
+  up.public_path = MOUNT.into();
+  let (logger, sink) = capture();
+  let service = app(up, logger);
+  let send = |accept, oversized| {
+    let body = if oversized {
+      Body::from(vec![0; crate::SMALL_REQUEST_LIMIT + 1])
+    } else {
+      Body::empty()
+    };
+    let mut req = input(
+      Method::POST,
+      &format!("/oauth/authorize?state={PRIVATE}"),
+      body,
+    );
+    req.headers_mut().insert(header::ACCEPT, accept);
+    service.clone().oneshot(req)
+  };
+  let (first, second, machine) = tokio::join!(
+    send("text/html".parse().unwrap(), true),
+    send("text/html".parse().unwrap(), false),
+    send("application/json".parse().unwrap(), true),
+  );
+  let mut ids = HashSet::new();
+  for (reply, status, html) in [
+    (first, 413, true),
+    (second, 502, true),
+    (machine, 413, false),
+  ] {
+    let reply = reply.unwrap();
+    assert_eq!(reply.status(), status);
+    let id = inquiry(reply.headers()).to_owned();
+    assert_ne!(id, FORGED);
+    assert!(ids.insert(id.clone()));
+    let bytes =
+      to_bytes(reply.into_body(), 32 * 1024).await.unwrap();
+    let text = std::str::from_utf8(&bytes).unwrap();
+    assert_eq!(text.contains(&id), html);
+    assert!(!text.contains(PRIVATE) && !text.contains(FORGED));
+    let rows = sink.rows();
+    let events: Vec<_> = rows
+      .iter()
+      .filter(|r| {
+        r.trace_id.as_str() == id
+          && r.operation == Some(Operation::OauthConsent)
+      })
+      .collect();
+    assert_eq!(events.len(), 1);
+    if status == 413 {
+      assert_eq!(events[0].stage, Some(Stage::Body));
+      assert_eq!(events[0].code, Some(Code::LimitExceeded));
+      assert_eq!(events[0].outcome, Some(Outcome::Denied));
+    } else {
+      assert_eq!(events[0].outcome, Some(Outcome::Unknown));
+    }
+  }
+}

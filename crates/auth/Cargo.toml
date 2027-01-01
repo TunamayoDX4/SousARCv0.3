@@ -5,6 +5,7 @@ edition.workspace = true
 
 [dependencies]
 sousarc-logging = { workspace = true, features = ["authority-audit"] }
+sousarc-oauth-ui.workspace = true
 sousarc-config.workspace = true
 sousarc-webauthn = { path = "../webauthn" }
 anyhow.workspace = true
