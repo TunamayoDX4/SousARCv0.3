@@ -1,12 +1,13 @@
 //! Fetch a public client's metadata through public PKI. DNS is consulted
 //! once, before building a transport restricted to the approved addresses.
-use super::{Error, Result, Scopes};
+use super::{ClientAuthError, Error, Result, Scopes};
 use crate::observation::Work;
 use reqwest::{
   dns::{Addrs, Name, Resolve, Resolving},
   header,
 };
-use serde::{Deserialize, Deserializer};
+use serde::{Deserialize, Deserializer, de::IgnoredAny};
+use serde_path_to_error::Segment;
 use sousarc_logging::{Code, Operation, Stage};
 use std::{
   collections::HashMap,
@@ -44,6 +45,11 @@ pub(super) struct Client {
   token_endpoint_auth_method: Option<String>,
   #[serde(default, deserialize_with = "present")]
   token_endpoint_auth_methods_supported: Option<Vec<String>>,
+  // Track presence even for null, without retaining the supplied values.
+  #[serde(default, deserialize_with = "present")]
+  client_secret: Option<IgnoredAny>,
+  #[serde(default, deserialize_with = "present")]
+  client_secret_expires_at: Option<IgnoredAny>,
   #[serde(default, deserialize_with = "present")]
   grant_types: Option<Vec<String>>,
   #[serde(default, deserialize_with = "present")]
@@ -63,20 +69,46 @@ where
 }
 
 impl Client {
+  fn validate_auth(&self) -> Result<()> {
+    use ClientAuthError::*;
+    let preferred = self.token_endpoint_auth_method.as_ref();
+    let methods =
+      self.token_endpoint_auth_methods_supported.as_deref();
+    let mut names =
+      preferred.into_iter().chain(methods.unwrap_or_default());
+    if self.client_secret.is_some()
+      || self.client_secret_expires_at.is_some()
+      || names.clone().any(|m| m.starts_with("client_secret"))
+    {
+      return Err(Error::ClientAuth(Secret));
+    }
+    if methods.is_some_and(|list| list.is_empty())
+      || names.any(|m| {
+        m.is_empty()
+          || m
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+      })
+    {
+      return Err(Error::ClientAuth(Invalid));
+    }
+    let supports_none = match methods {
+      Some(list) => {
+        if preferred.is_some_and(|m| !list.contains(m)) {
+          return Err(Error::ClientAuth(Conflict));
+        }
+        list.iter().any(|m| m == "none")
+      }
+      None => preferred.is_none_or(|m| m == "none"),
+    };
+    if !supports_none {
+      return Err(Error::ClientAuth(Unsupported));
+    }
+    Ok(())
+  }
+
   fn validate(&self, id: &str) -> Result<()> {
-    let auth_none = self
-      .token_endpoint_auth_method
-      .as_deref()
-      .is_none_or(|v| v == "none")
-      && self
-        .token_endpoint_auth_methods_supported
-        .as_ref()
-        .is_none_or(|v| {
-          v.iter().any(|m| m == "none")
-            && !v.iter().any(|m| m.starts_with("client_secret"))
-        });
     if self.client_id != id
-      || !auth_none
       || self.client_name.trim().is_empty()
       || self.client_name.len() > 256
       || self.redirect_uris.is_empty()
@@ -104,7 +136,7 @@ impl Client {
     {
       return Err(Error::Client);
     }
-    Ok(())
+    self.validate_auth()
   }
   pub(super) fn permits(&self, uri: &str) -> bool {
     if self.redirect_uris.iter().any(|s| s == uri) {
@@ -369,6 +401,9 @@ impl Clients {
     match &result {
       Ok(_) => work.success(),
       Err(Error::Busy) => work.denied(Code::RateLimited),
+      Err(Error::ClientAuth(reason)) => {
+        work.denied(reason.code())
+      }
       Err(Error::Client) => work.denied(Code::InvalidResponse),
       Err(_) => work.failed(Code::AuthUnavailable),
     }
@@ -517,22 +552,29 @@ async fn decode_response(
   work: &mut Work,
 ) -> Result<(Client, u64)> {
   work.stage(Stage::Headers);
-  if response.status() != reqwest::StatusCode::OK
-    || !response
-      .headers()
-      .get(header::CONTENT_TYPE)
-      .and_then(|v| v.to_str().ok())
-      .is_some_and(|v| {
-        v.split(';')
-          .next()
-          .unwrap_or("")
-          .trim()
-          .eq_ignore_ascii_case("application/json")
-      })
-    || response
-      .content_length()
-      .is_some_and(|n| n > MAX_BYTES as u64)
+  if response.status() != reqwest::StatusCode::OK {
+    work.code(Code::UpstreamStatus);
+    return Err(Error::Client);
+  }
+  if !response
+    .headers()
+    .get(header::CONTENT_TYPE)
+    .and_then(|v| v.to_str().ok())
+    .is_some_and(|v| {
+      v.split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+    })
   {
+    return Err(Error::Client);
+  }
+  if response
+    .content_length()
+    .is_some_and(|n| n > MAX_BYTES as u64)
+  {
+    work.code(Code::UpstreamLimit);
     return Err(Error::Client);
   }
   work.stage(Stage::Body);
@@ -544,15 +586,16 @@ async fn decode_response(
     })?
   {
     if chunk.len() > MAX_BYTES - bytes.len() {
+      work.code(Code::UpstreamLimit);
       return Err(Error::Client);
     }
     bytes.extend_from_slice(&chunk);
   }
   work.stage(Stage::Decode);
-  let metadata: Client = serde_json::from_slice(&bytes)
-    .map_err(|_| Error::Client)?;
+  let metadata = decode_metadata(&bytes)?;
   work.stage(Stage::Verify);
   if metadata.client_id != id {
+    work.code(Code::CimdIdMismatch);
     return Err(Error::Client);
   }
   let ttl = cache_age(
@@ -561,6 +604,48 @@ async fn decode_response(
     request_started.elapsed(),
   );
   Ok((metadata, ttl))
+}
+
+fn decode_metadata(bytes: &[u8]) -> Result<Client> {
+  let mut input = serde_json::Deserializer::from_slice(bytes);
+  let client = serde_path_to_error::deserialize(&mut input)
+    .map_err(metadata_error)?;
+  input.end().map_err(|_| Error::Client)?;
+  Ok(client)
+}
+
+fn metadata_error(
+  error: serde_path_to_error::Error<serde_json::Error>,
+) -> Error {
+  use ClientAuthError::*;
+  if !error.inner().is_data() {
+    return Error::Client;
+  }
+  if let Some(Segment::Map { key }) = error.path().iter().next()
+  {
+    return match key.as_str() {
+      "token_endpoint_auth_method"
+      | "token_endpoint_auth_methods_supported" => {
+        Error::ClientAuth(Invalid)
+      }
+      _ => Error::Client,
+    };
+  }
+  // Serde detects duplicate fields before reading their values, so the
+  // path points at the enclosing object. Match only fixed field names.
+  let message = error.inner().to_string();
+  let duplicate = message.split(" at line ").next();
+  match duplicate {
+    Some(
+      "duplicate field `token_endpoint_auth_method`"
+      | "duplicate field `token_endpoint_auth_methods_supported`",
+    ) => Error::ClientAuth(Invalid),
+    Some(
+      "duplicate field `client_secret`"
+      | "duplicate field `client_secret_expires_at`",
+    ) => Error::ClientAuth(Secret),
+    _ => Error::Client,
+  }
 }
 
 #[cfg(test)]
@@ -573,6 +658,139 @@ mod tests {
   const CALLBACK: &str = "http://127.0.0.1:1234/cb";
   fn metadata() -> Value {
     json!({"client_id":ID,"client_name":"Tools","redirect_uris":[CALLBACK]})
+  }
+
+  fn check_auth(
+    document: &str,
+    expected: Option<ClientAuthError>,
+  ) {
+    let clients = Clients::default();
+    let result = decode_metadata(document.as_bytes())
+      .and_then(|client| clients.remember(ID, client, 180));
+    match expected {
+      None => assert!(result.is_ok()),
+      Some(reason) => assert!(matches!(
+        result, Err(Error::ClientAuth(actual)) if actual == reason
+      )),
+    }
+    assert_eq!(
+      clients.cache.lock().unwrap().contains_key(ID),
+      expected.is_none()
+    );
+  }
+
+  #[test]
+  fn only_a_consistent_declaration_with_none_is_accepted() {
+    use ClientAuthError::*;
+    let jwt = "private_key_jwt";
+    let both = &["none", jwt][..];
+    for (preferred, methods, expected) in [
+      (None, None, None),
+      (Some("none"), None, None),
+      (None, Some(&["none"][..]), None),
+      (Some("none"), Some(&["none"][..]), None),
+      (None, Some(both), None),
+      (Some("none"), Some(both), None),
+      (Some(jwt), Some(both), None),
+      (Some(jwt), Some(&[jwt, "none"]), None),
+      (None, Some(&["none", "none"]), None),
+      (None, Some(&["none", "example_unknown"]), None),
+      (
+        Some("example_unknown"),
+        Some(&["example_unknown", "none"]),
+        None,
+      ),
+      (Some(jwt), None, Some(Unsupported)),
+      (None, Some(&[jwt]), Some(Unsupported)),
+      (Some(jwt), Some(&[jwt]), Some(Unsupported)),
+      (None, Some(&["NONE"]), Some(Unsupported)),
+      (Some("none"), Some(&[jwt]), Some(Conflict)),
+      (Some(jwt), Some(&["none"]), Some(Conflict)),
+      (Some("none"), Some(&[]), Some(Invalid)),
+      (Some(""), Some(&["", "none"]), Some(Invalid)),
+      (None, Some(&["none", " NONE "]), Some(Invalid)),
+      (None, Some(&["none", "a\tb"]), Some(Invalid)),
+      (None, Some(&["none", "a\u{7f}b"]), Some(Invalid)),
+      (Some("a\u{a0}b"), None, Some(Invalid)),
+      (Some("client_secret_basic"), None, Some(Secret)),
+      (
+        Some("client_secret_jwt"),
+        Some(&["none"]),
+        Some(Secret),
+      ),
+      (
+        None,
+        Some(&["none", "client_secret_post"]),
+        Some(Secret),
+      ),
+      (
+        None,
+        Some(&["none", "client_secret_custom"]),
+        Some(Secret),
+      ),
+    ] {
+      let mut document = metadata();
+      if let Some(method) = preferred {
+        document["token_endpoint_auth_method"] = json!(method);
+      }
+      if let Some(list) = methods {
+        document["token_endpoint_auth_methods_supported"] =
+          json!(list);
+      }
+      check_auth(&document.to_string(), expected);
+    }
+  }
+
+  #[test]
+  fn raw_auth_fields_reject_invalid_types_duplicates_and_secrets()
+   {
+    use ClientAuthError::*;
+    // Keep duplicate keys in the input by avoiding a JSON object round trip.
+    let base = metadata().to_string();
+    let document = |fields: &str| {
+      format!("{},{fields}}}", base.strip_suffix('}').unwrap())
+    };
+    for fields in [
+      r#""token_endpoint_auth_method":null"#,
+      r#""token_endpoint_auth_method":1"#,
+      r#""token_endpoint_auth_method":["none"]"#,
+      r#""token_endpoint_auth_methods_supported":null"#,
+      r#""token_endpoint_auth_methods_supported":"none""#,
+      r#""token_endpoint_auth_methods_supported":["none",1]"#,
+      r#""token_endpoint_auth_methods_supported":["none",null]"#,
+      r#""token_endpoint_auth_methods_supported":["none",{}]"#,
+      r#""token_endpoint_auth_method":"none","token_endpoint_auth_method":"none""#,
+      r#""token_endpoint_auth_methods_supported":["none"],"token_endpoint_auth_methods_supported":["none"]"#,
+      r#""token_endpoint_auth_method":"none","token_endpoint_auth_\u006dethod":"private_key_jwt""#,
+    ] {
+      check_auth(&document(fields), Some(Invalid));
+    }
+    for fields in [
+      r#""client_secret":null"#,
+      r#""client_secret":"test""#,
+      r#""client_secret":{"nested":[true]}"#,
+      r#""client_secret_expires_at":null"#,
+      r#""client_secret_expires_at":0"#,
+      r#""client_secret_expires_at":false"#,
+      r#""client_secret":null,"client_secret":null"#,
+      r#""client_secret_expires_at":0,"client_secret_expires_at":0"#,
+    ] {
+      check_auth(&document(fields), Some(Secret));
+    }
+    for raw in [
+      document(r#""token_endpoint_auth_method":"none","x":"#),
+      document(
+        r#""token_endpoint_auth_methods_supported":["none",]"#,
+      ),
+      document(r#""client_name":"Tools""#),
+      document(r#""scope":null"#),
+      format!("{base} true"),
+    ] {
+      assert!(matches!(
+        decode_metadata(raw.as_bytes()),
+        Err(Error::Client)
+      ));
+    }
   }
 
   #[test]
@@ -762,12 +980,6 @@ mod tests {
   {
     let clients = Clients::default();
     for (k, v) in [
-      ("token_endpoint_auth_method", json!("private_key_jwt")),
-      (
-        "token_endpoint_auth_methods_supported",
-        json!(["private_key_jwt"]),
-      ),
-      ("token_endpoint_auth_method", Value::Null),
       ("client_id", json!("https://other.example.org/app")),
       ("grant_types", json!(["client_credentials"])),
       ("scope", Value::Null),
@@ -812,6 +1024,9 @@ mod tests {
         )
       };
     let json = metadata().to_string().into_bytes();
+    let mut wrong_id = metadata();
+    wrong_id["client_id"] =
+      json!("https://other.example.org/app");
     let mut work =
       Work::start(Operation::ExternalDiscovery, Stage::Receive);
     for bad in [
@@ -820,14 +1035,19 @@ mod tests {
       response(
         200,
         "application/json",
+        wrong_id.to_string().into_bytes(),
+      ),
+      response(
+        200,
+        "application/json",
         vec![b' '; MAX_BYTES + 1],
       ),
     ] {
-      assert!(
+      assert!(matches!(
         decode_response(bad, ID, Instant::now(), &mut work)
-          .await
-          .is_err()
-      );
+          .await,
+        Err(Error::Client)
+      ));
     }
     let mut expired = response(
       200,
