@@ -119,8 +119,10 @@ async fn recovery_entry_suppresses_nested_and_spawned_observations()
     ctx.inject(&mut headers);
     ctx.inquiry_header(&mut headers);
     assert!(headers.is_empty());
+    assert!(ctx.inquiry_id().is_none());
     ctx
       .scope(async {
+        assert!(root.inquiry_id().is_none());
         let nested = root.clone();
         let result = nested
           .scope(async {
@@ -165,6 +167,10 @@ fn discard_invalid_or_ambiguous_propagation_as_a_pair() {
   let (authority, _) = capture(Service::Authority);
   let (content, _) = capture(Service::Content);
   let sender = content.root().unwrap();
+  assert_eq!(sender.inquiry_id(), Some(sender.trace_id()));
+  let local = authority.root().unwrap();
+  assert!(local.inquiry_id().is_none());
+  assert!(local.child().unwrap().inquiry_id().is_none());
   let mut h = HeaderMap::new();
   for name in [
     TRACE_HEADER,
@@ -180,6 +186,15 @@ fn discard_invalid_or_ambiguous_propagation_as_a_pair() {
   assert_eq!(h.len(), 2);
   let peer = authority.from_verified_peer(&h).unwrap();
   assert_eq!(peer.trace_id(), sender.trace_id());
+  assert_eq!(peer.inquiry_id(), sender.inquiry_id());
+  assert!(peer.clone().restrict().inquiry_id().is_none());
+  assert_eq!(
+    peer.child().unwrap().inquiry_id(),
+    sender.inquiry_id()
+  );
+  let mut reply = HeaderMap::new();
+  peer.inquiry_header(&mut reply);
+  assert!(reply.is_empty());
   assert_eq!(peer.parent_span_id(), Some(sender.span_id()));
   for bad in [
     None,
@@ -198,15 +213,12 @@ fn discard_invalid_or_ambiguous_propagation_as_a_pair() {
       authority.from_verified_peer(&invalid).unwrap();
     assert_ne!(replacement.trace_id(), sender.trace_id());
     assert!(replacement.parent_span_id().is_none());
+    assert!(replacement.inquiry_id().is_none());
   }
   h.append(TRACE_HEADER, h[TRACE_HEADER].clone());
-  assert!(
-    authority
-      .from_verified_peer(&h)
-      .unwrap()
-      .parent_span_id()
-      .is_none()
-  );
+  let replacement = authority.from_verified_peer(&h).unwrap();
+  assert!(replacement.parent_span_id().is_none());
+  assert!(replacement.inquiry_id().is_none());
 }
 
 #[test]

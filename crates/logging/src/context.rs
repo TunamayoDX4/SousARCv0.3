@@ -69,6 +69,9 @@ pub struct LogContext {
   pub(crate) trace: TraceId,
   pub(crate) span: SpanId,
   pub(crate) parent: Option<SpanId>,
+  // A local child also has a parent. Only the HTTP boundary can vouch
+  // for a trace received from Content over a verified connection.
+  from_content: bool,
   restricted: bool,
   quiet_db: bool,
 }
@@ -80,6 +83,7 @@ impl Logger {
       trace: random_id::<16, _>()?,
       span: random_id::<8, _>()?,
       parent: None,
+      from_content: false,
       restricted: false,
       quiet_db: false,
     })
@@ -101,6 +105,7 @@ impl Logger {
     {
       ctx.trace = trace;
       ctx.parent = Some(span);
+      ctx.from_content = true;
     }
     Ok(ctx)
   }
@@ -136,6 +141,17 @@ impl LogContext {
   }
   pub fn trace_id(&self) -> TraceId {
     self.trace
+  }
+  /// A public error page may show the same ID as Content's response
+  /// header. Never show a fallback trace created by Authority.
+  pub fn inquiry_id(&self) -> Option<TraceId> {
+    (!self.restricted
+      && !CURRENT
+        .try_with(Self::is_restricted)
+        .unwrap_or_default()
+      && (self.service() == Service::Content
+        || self.from_content))
+      .then_some(self.trace)
   }
   pub fn span_id(&self) -> SpanId {
     self.span
@@ -248,11 +264,8 @@ impl LogContext {
   pub fn inquiry_header(&self, headers: &mut HeaderMap) {
     strip_trace_headers(headers);
     if self.service() == Service::Content
-      && !self.is_restricted()
-      && !CURRENT
-        .try_with(Self::is_restricted)
-        .unwrap_or_default()
-      && let Ok(id) = HeaderValue::from_str(self.trace.as_str())
+      && let Some(trace) = self.inquiry_id()
+      && let Ok(id) = HeaderValue::from_str(trace.as_str())
     {
       headers.insert(REQUEST_HEADER, id);
     }
