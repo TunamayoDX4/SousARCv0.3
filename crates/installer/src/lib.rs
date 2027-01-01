@@ -4,6 +4,7 @@ pub mod checks;
 pub mod child;
 pub mod commands;
 mod config;
+pub mod conflict;
 pub mod diagnostic;
 pub mod display;
 pub mod distribution;
@@ -31,7 +32,7 @@ use std::{
 pub struct InstallerArgs {
   #[arg(value_enum, default_value = "all")]
   pub target: Target,
-  /// New .tar.gz file to write.
+  /// Output .tar.gz file.
   #[arg(long, value_name = "FILE")]
   pub out: PathBuf,
   /// Package development servers and Web (debug).
@@ -285,6 +286,7 @@ pub fn execute(
   if let Err(error) = &result
     && path.is_some_and(|p| sensitive_path(p))
     && !error.is::<RollbackFailed>()
+    && !error.is::<conflict::Cancelled>()
   {
     return Err(anyhow::anyhow!(
       "処理が完了しませんでした。指定先は非表示です。パス、権限、既存ファイルを確認してください。"

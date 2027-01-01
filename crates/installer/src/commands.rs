@@ -45,7 +45,7 @@ pub enum ConfigAction {
 pub enum KeyAction {
   /// Create an unencrypted PKCS#8 private key and a matching SPKI public key (PEM).
   Ed25519 {
-    /// New or owner-only directory. Existing keys are never overwritten.
+    /// New or owner-only directory. Existing keys require confirmation.
     #[arg(long, value_name = "DIR")]
     dir: PathBuf,
   },

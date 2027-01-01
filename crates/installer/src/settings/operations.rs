@@ -38,6 +38,7 @@ pub(super) fn validate(files: &[Revision]) -> Result<()> {
 
 fn prepare(
   sources: Vec<Source>,
+  from_template: bool,
   interactive: bool,
   title: &str,
   approved: &mut Option<Vec<Revision>>,
@@ -56,7 +57,8 @@ fn prepare(
       tui::available(),
       "設定の編集には対話端末が必要です。標準入力と標準出力を端末に接続してください。"
     );
-    let mut draft = Draft::new(sources)?;
+    let mut draft =
+      Draft::from_sources(sources, from_template)?;
     match tui::run(&mut Editor::new(
       &mut draft, title, validate,
     ))? {
@@ -70,8 +72,8 @@ fn prepare(
       .into_iter()
       .map(|source| {
         let text = match &source.original {
-          Some(text) => text.clone(),
-          None => toml::to_string_pretty(match source.role {
+          Some(text) if !from_template => text.clone(),
+          _ => toml::to_string_pretty(match source.role {
             Role::Authority => &authority,
             Role::Content => &content,
           })?,
@@ -99,7 +101,7 @@ pub(crate) fn deployment(
     .iter()
     .map(|&role| Source::at_root(root, role))
     .collect::<Result<Vec<_>>>()?;
-  prepare(sources, interactive, title, approved)
+  prepare(sources, false, interactive, title, approved)
 }
 
 // A standard file may have been selected by its full path instead of the
@@ -136,6 +138,7 @@ pub(crate) fn manage(
         .context("作成先を指定してください。")?;
       prepare(
         files::create(base, dir.is_some(), target.roles())?,
+        true,
         *interactive || (!defaults && tui::available()),
         "設定の新規作成",
         approved,
@@ -149,6 +152,7 @@ pub(crate) fn manage(
           "設定を開けません。",
         )
       })?,
+      false,
       true,
       "設定の編集",
       approved,
@@ -159,20 +163,20 @@ pub(crate) fn manage(
     Decision::Cancel => return Ok(Flow::Cancel),
     Decision::Accept(files) => files,
   };
+  let create = matches!(action, ConfigAction::Create { .. });
+  let save = || files::commit(&files, create, || Ok(()));
   if let Some(root) =
     files.first().and_then(|f| deployment_root(&f.source))
   {
-    distribution::with_settings_lock(root, || {
-      files::save(&files)
-    })?;
+    distribution::with_settings_lock(root, save)?;
   } else {
-    files::save(&files)?;
+    save()?;
   }
   super::report_single_service(&files)?;
   for file in &files {
     crate::diagnostic::Progress::Config(
       file.source.role,
-      file.changed(),
+      create || file.changed(),
     )
     .send()?;
   }
@@ -310,6 +314,9 @@ mod tests {
   #[test]
   fn strict_unknowns_need_approval_and_permitted_extensions_survive()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let path = Layout::new(root, Role::Authority).config();
@@ -389,6 +396,9 @@ mod tests {
   #[test]
   fn retry_keeps_approved_text_and_checks_the_loaded_snapshot()
   -> Result<()> {
+    let _choice = crate::conflict::select(
+      crate::conflict::Choice::Overwrite,
+    );
     let tmp = tempfile::tempdir()?;
     let root = tmp.path();
     let path = Layout::new(root, Role::Authority).config();

@@ -37,7 +37,11 @@ pub fn run(
   mut perform: impl FnMut(&Task, &mut Submission) -> Result<Flow>,
 ) -> Result<()> {
   tui::run_job_with_state(
-    &mut Menu::new(root, standalone, command),
+    &mut Menu::new(
+      root,
+      standalone,
+      crate::diagnostic::with_conflict_option(command),
+    ),
     |menu, task, submission: &mut Submission| match task {
       Some(Task::Check(check)) => results::show(check),
       Some(task) => {
@@ -218,7 +222,7 @@ impl Menu {
   fn installer_summary(&self) -> String {
     let args = self.installer();
     format!(
-      "配備先  {}\n対象  {}\nプロファイル  {}\n出力ファイル  {}\n既存ファイルは上書きしません。",
+      "配備先  {}\n対象  {}\nプロファイル  {}\n出力ファイル  {}\n既存ファイルは置換前に確認します。",
       if args.system {
         "システム（Linux の /）"
       } else {
@@ -622,7 +626,7 @@ impl View for Menu {
         };
         let path = "指定先";
         let summary = format!(
-          "{label}  {path}\n\n{details}\n\n既存ファイルは上書きしません。"
+          "{label}  {path}\n\n{details}\n\n既存ファイルは置換前に確認します。"
         );
         self.scroll.draw(frame, body, &summary, Color::Reset);
         "Enter 生成   Esc 戻る   ↑↓ スクロール"

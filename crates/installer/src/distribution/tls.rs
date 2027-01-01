@@ -1,4 +1,4 @@
-//! Each TLS issuance is opt-in and never rotates existing identities.
+//! Each TLS issuance is opt-in and reviewed as a complete set.
 use super::{
   Destination, Entry, Policy, installed, scratch, transaction,
 };
@@ -149,7 +149,7 @@ impl Purpose {
 pub(super) struct Issuance {
   purpose: Purpose,
   host: String,
-  paths: Vec<PathBuf>,
+  pub(super) paths: Vec<PathBuf>,
   other: Vec<PathBuf>,
 }
 
@@ -249,32 +249,20 @@ impl Issuance {
       paths,
       other,
     };
-    issuance.check_empty(root)?;
+    issuance.check_paths(root)?;
     Ok(issuance)
   }
 
-  fn check_empty(&self, root: &Path) -> Result<()> {
-    let mut missing = 0;
+  fn check_paths(&self, root: &Path) -> Result<()> {
     for relative in &self.paths {
-      if !config::regular_file_exists(&root.join(relative))? {
-        missing += 1;
-      }
+      config::regular_file_exists(&root.join(relative))?;
     }
-    ensure!(
-      missing != 0,
-      "{} のファイルはすべて配置済みです。上書きしません。",
-      self.purpose.label()
-    );
-    ensure!(
-      missing == self.paths.len(),
-      crate::diagnostic::Cause::PartialCertificates
-    );
     Ok(())
   }
 
   pub fn stage(&self, root: &Path, stage: &Path) -> Result<()> {
     // The build and interactive confirmation can take time.
-    self.check_empty(root)?;
+    self.check_paths(root)?;
     match self.purpose {
       Purpose::Internal => {
         certs::stage_internal(stage, &self.host)?
@@ -309,7 +297,7 @@ impl Issuance {
 }
 
 /// The existing deployment is locked throughout. The unchanged TOML
-/// snapshots are rechecked by publish before and after the six additions.
+/// snapshots are rechecked by publish before and after publishing the six files.
 pub(crate) fn issue_internal(dest: &Path) -> Result<()> {
   let root = absolute_root(dest)?;
   let system = root.parent().is_none();
@@ -338,6 +326,13 @@ pub(crate) fn issue_internal(dest: &Path) -> Result<()> {
     .collect::<Result<Vec<_>>>()?;
   let issuance =
     Issuance::new(root, &revisions, Purpose::Internal, None)?;
+  let plan = crate::conflict::Plan::files(
+    &issuance
+      .paths
+      .iter()
+      .map(|p| root.join(p))
+      .collect::<Vec<_>>(),
+  )?;
   let stage = scratch(system)?;
   issuance.stage(root, stage.path())?;
   let policy = Policy::new(system, &Role::ALL)?;
@@ -347,7 +342,7 @@ pub(crate) fn issue_internal(dest: &Path) -> Result<()> {
     .cloned()
     .map(|relative| Entry {
       relative,
-      replace: false,
+      replace: true,
     })
     .collect::<Vec<_>>();
   transaction::publish(
@@ -356,6 +351,7 @@ pub(crate) fn issue_internal(dest: &Path) -> Result<()> {
     &entries,
     &policy,
     &revisions,
+    plan,
     || {
       issuance.check_published(root)?;
       ensure!(

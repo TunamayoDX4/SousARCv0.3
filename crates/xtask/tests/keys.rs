@@ -121,6 +121,87 @@ fn internal_tls_is_opt_in_and_independent_of_public_https() {
     );
     assert!(!c.tls().join("public-ca.pem").exists());
     assert!(!c.tls().join("web.key").exists());
+    if !at_install {
+      let settings =
+        settings.replace("authority.example.test", "127.0.0.1");
+      fs::write(c.config(), &settings).unwrap();
+      let previous =
+        files.each_ref().map(|p| fs::read(p).unwrap());
+      let rotate = |choice| {
+        p.ok(&[
+          "keys",
+          "mtls",
+          "--dest",
+          name,
+          "--on-conflict",
+          choice,
+        ])
+      };
+      rotate("cancel");
+      for (path, bytes) in files.iter().zip(&previous) {
+        assert!(fs::read(path).unwrap() == *bytes);
+      }
+      rotate("backup");
+      let backup = |dir: &Path| {
+        let paths = fs::read_dir(dir)
+          .unwrap()
+          .flatten()
+          .map(|e| e.path())
+          .filter(|p| {
+            p.file_name()
+              .unwrap()
+              .to_string_lossy()
+              .starts_with(".sousarc-backup.")
+          })
+          .collect::<Vec<_>>();
+        assert!(paths.len() == 1);
+        assert_eq!(mode(&paths[0]), 0o700);
+        paths[0].clone()
+      };
+      assert!(
+        backup(&a.tls()).file_name()
+          == backup(&c.tls()).file_name()
+      );
+      for (file, bytes) in files.iter().zip(&previous) {
+        let saved = backup(file.parent().unwrap())
+          .join(file.file_name().unwrap());
+        assert!(fs::read(saved).unwrap() == *bytes);
+        assert!(fs::read(file).unwrap() != *bytes);
+        assert_eq!(mode(file), 0o640);
+      }
+      let verify = || {
+        std::process::Command::new("openssl")
+          .args([
+            "verify",
+            "-purpose",
+            "sslserver",
+            "-verify_ip",
+            "127.0.0.1",
+            "-CAfile",
+          ])
+          .arg(&files[5])
+          .arg(&files[0])
+          .output()
+          .unwrap()
+          .status
+          .success()
+      };
+      assert!(verify());
+      fs::remove_file(&files[4]).unwrap();
+      rotate("overwrite");
+      assert!(files.iter().all(|p| p.is_file()) && verify());
+      assert!(
+        backup(&a.tls()).file_name()
+          == backup(&c.tls()).file_name()
+      );
+      assert_eq!(
+        fs::metadata(c.tls().join("operator.pem"))
+          .unwrap()
+          .ino(),
+        ino
+      );
+      p.ok(&["verify", "--dest", name]);
+    }
   }
 }
 
@@ -192,7 +273,8 @@ fn internal_tls_rejects_partial_sets_custom_paths_and_wrong_targets()
   fs::write(&first, "existing").unwrap();
   let failed = p.run(&issue, "partial", false);
   assert!(
-    String::from_utf8_lossy(&failed.stderr).contains("復元")
+    String::from_utf8_lossy(&failed.stderr)
+      .contains("--on-conflict")
   );
   assert_eq!(fs::read_to_string(&first).unwrap(), "existing");
   fs::remove_file(&first).unwrap();

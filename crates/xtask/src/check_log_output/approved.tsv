@@ -194,9 +194,9 @@ interactive-config	crates/installer/src/config.rs		fn generate (root : & Path , 
 interactive-config	crates/installer/src/config.rs		fn generate (root : & Path , dir : & Path , interactive : bool ,) -> Result < () >	io :: stdout ()
 interactive-config	crates/installer/src/config.rs		fn generate (root : & Path , dir : & Path , interactive : bool ,) -> Result < () >	write (dir , certificates , & authority , & content)
 private-config	crates/installer/src/config.rs		fn stage_config_text (stage : & Path , role : Role , text : & str ,) -> Result < PathBuf >	file . write_all (text . as_bytes ())
-fixture-io	crates/installer/src/config.rs	tests	fn a_partial_tls_set_is_diagnosed_without_generating_files () -> Result < () >	fs :: write (& first , "existing certificate")
-fixture-io	crates/installer/src/config.rs	tests	fn a_partial_tls_set_is_diagnosed_without_generating_files () -> Result < () >	fs :: write (installed . config () , "operator settings")
-fixture-io	crates/installer/src/config.rs	tests	fn a_partial_tls_set_is_diagnosed_without_generating_files () -> Result < () >	write (& existing , TlsChoices { internal : Certificates :: Generate , https : Certificates :: Generate } , & authority , & content)
+fixture-io	crates/installer/src/config.rs	tests	fn partial_development_tls_is_staged_only_for_managed_paths () -> Result < () >	fs :: write (& first , "existing certificate")
+fixture-io	crates/installer/src/config.rs	tests	fn partial_development_tls_is_staged_only_for_managed_paths () -> Result < () >	fs :: write (installed . config () , "operator settings")
+fixture-io	crates/installer/src/config.rs	tests	fn partial_development_tls_is_staged_only_for_managed_paths () -> Result < () >	write (& existing , TlsChoices { internal : Certificates :: Generate , https : Certificates :: Generate } , & authority , & content)
 fixture-io	crates/installer/src/config.rs	tests	fn accepted_development_settings_use_final_tls_paths () -> Result < () >	fs :: write (& custom , "custom material")
 fixture-io	crates/installer/src/config.rs	tests	fn accepted_development_settings_use_final_tls_paths () -> Result < () >	fs :: write (& managed , "original certificate")
 fixture-io	crates/installer/src/config.rs	tests	fn accepted_development_settings_use_final_tls_paths () -> Result < () >	fs :: write (layout . config () , & original)
@@ -221,6 +221,8 @@ typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self)
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	sha256:194888317ea13041b97b15d0c20513da43636185ef2f3af71b4332f9c36b8d65
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	sha256:af5681efa2ed11fe5b14f3cb2023e7608689fa2c18ca68119fb453e6e9fec285
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	sha256:bb315c877dcb3a2b27a84dbdadf594aee59ead26fc67fc001f70f7ef466adacf
+typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	writeln ! (out , "キャンセルしました。")
+typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	writeln ! (out , "各対象の親ディレクトリの .sousarc-backup.{id}/ に退避しました。")
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	writeln ! (out , "Ed25519 鍵ペアを生成しました。")
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	writeln ! (out , "Page create, patch, reserve, insert and replay OK")
 typed-progress	crates/installer/src/diagnostic.rs	Progress < '_ >	fn send (self) -> Result < () >	writeln ! (out , "Public external API verification passed")

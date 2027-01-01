@@ -626,7 +626,30 @@ fn single_link(file: &File) -> Result<bool> {
   Ok(info.number_of_links == 1)
 }
 
+/// Only a previously generated bundle can be replaced as a unit.
+pub fn check_output(root: &Path) -> Result<()> {
+  if root.try_exists()? && fs::read_dir(root)?.next().is_some()
+  {
+    let scratch = tempfile::tempdir()?;
+    load(root, scratch.path(), None)?;
+  }
+  Ok(())
+}
+
 pub(super) fn import(
+  root: &Path,
+  stage: &Path,
+  expected: Option<&str>,
+) -> Result<Contents> {
+  let contents = load(root, stage, expected)?;
+  crate::diagnostic::Progress::Index(
+    crate::diagnostic::Fingerprint::new(&contents.digest)?,
+  )
+  .send()?;
+  Ok(contents)
+}
+
+fn load(
   root: &Path,
   stage: &Path,
   expected: Option<&str>,
@@ -696,13 +719,7 @@ pub(super) fn import(
       dest.display()
     );
   }
-  let contents =
-    check_metadata(stage, &selection, &index, digest)?;
-  crate::diagnostic::Progress::Index(
-    crate::diagnostic::Fingerprint::new(&contents.digest)?,
-  )
-  .send()?;
-  Ok(contents)
+  check_metadata(stage, &selection, &index, digest)
 }
 
 #[cfg(test)]

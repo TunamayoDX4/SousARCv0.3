@@ -82,6 +82,11 @@ pub(crate) fn run_job_with_state<V: View, S: Default>(
       let error = match perform(view, &action, &mut state) {
         Ok(Flow::Done | Flow::Cancel) => return Ok(()),
         Ok(Flow::Back) => continue 'form,
+        Err(error)
+          if error.is::<crate::conflict::Cancelled>() =>
+        {
+          continue 'form;
+        }
         Err(error) if error.is::<crate::RollbackFailed>() => {
           return Err(error);
         }

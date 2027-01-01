@@ -16,7 +16,9 @@ pub(crate) fn prepare(
   let out = absolute_root(out)?;
   ensure!(out.parent().is_some(), "準備先に / は使えません。");
   check_destination(workspace, &out)?;
-  crate::check_absent(&out)?;
+  bundle::check_output(&out)?;
+  let review =
+    sousarc_installer::conflict::Plan::review([out.clone()])?;
   let parent = crate::parent(&out);
   fs::create_dir_all(parent)?;
   let stage = build::stage_in(parent)?;
@@ -36,8 +38,11 @@ pub(crate) fn prepare(
     compile::stage(workspace, stage.path(), &plan)?;
     bundle::write(stage.path(), roles)?
   };
-  crate::check_absent(&out)?;
-  fs::rename(stage.path(), &out)?;
+  review.replace(|| {
+    crate::check_absent(&out)?;
+    fs::rename(stage.path(), &out)?;
+    Ok(())
+  })?;
   sousarc_installer::diagnostic::Progress::Bundle(
     sousarc_installer::diagnostic::Fingerprint::new(&digest)?,
   )

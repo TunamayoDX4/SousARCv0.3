@@ -176,21 +176,29 @@ impl Output {
         );
         validate_tree(&to, true)?;
       }
-      fs::create_dir_all(to.parent().unwrap())?;
       fs::create_dir_all(
         backup.join(relative).parent().unwrap(),
       )?;
     }
 
+    let mut plan = sousarc_installer::conflict::Plan::review(
+      paths.iter().map(|path| self.root.join(path)),
+    )?;
     let mut moved = Vec::new();
     let result = (|| -> Result<()> {
       for relative in paths {
         let to = self.root.join(relative);
-        let had_previous = to.try_exists()?;
-        if had_previous {
-          rename(&to, &backup.join(relative))?;
-        }
-        moved.push((relative, had_previous, false));
+        check_path(&to)?;
+        fs::create_dir_all(to.parent().unwrap())?;
+        let previous = if plan.check(&to)? {
+          let saved =
+            plan.previous(&to, backup.join(relative))?;
+          rename(&to, &saved)?;
+          Some(saved)
+        } else {
+          None
+        };
+        moved.push((relative, previous, false));
         rename(&stage.path().join(relative), &to)?;
         moved.last_mut().unwrap().2 = true;
       }
@@ -198,7 +206,7 @@ impl Output {
     })();
     if let Err(error) = result {
       let mut failed = false;
-      for (relative, had_previous, installed) in
+      for (relative, previous, installed) in
         moved.into_iter().rev()
       {
         let to = self.root.join(relative);
@@ -206,8 +214,8 @@ impl Output {
           if installed {
             rename(&to, &stage.path().join(relative))?;
           }
-          if had_previous {
-            rename(&backup.join(relative), &to)?;
+          if let Some(saved) = previous {
+            rename(&saved, &to)?;
           }
           Ok(())
         })();
@@ -219,7 +227,7 @@ impl Output {
       }
       return Err(error.context("Publish compile artifacts"));
     }
-    Ok(())
+    plan.finish()
   }
 }
 
@@ -318,6 +326,9 @@ mod tests {
   #[test]
   fn one_failed_restore_does_not_prevent_other_restores()
   -> Result<()> {
+    let _choice = sousarc_installer::conflict::select(
+      sousarc_installer::conflict::Choice::Overwrite,
+    );
     let temp = tempfile::tempdir()?;
     let root = temp.path().join("artifacts");
     let output = Output::open(temp.path(), &root)?;

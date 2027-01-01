@@ -256,15 +256,15 @@ digest=$(sha256sum "$payload/sousarc-bundle.json")
 digest=${digest%% *}
 
 # Check the whole payload even when only the other service is selected.
-refuse "$installer" update authority --dest "$dest" --from "$payload" --sha256 "${digest//?/0}"
+refuse "$installer" update --on-conflict overwrite authority --dest "$dest" --from "$payload" --sha256 "${digest//?/0}"
 file=$payload/usr/share/sousarc/info/build-info-authority.json
 cp "$file" original
 printf 'tampered' >>"$file"
-refuse "$installer" update content --dest "$dest"
+refuse "$installer" update --on-conflict overwrite content --dest "$dest"
 cp original "$file"
 if [[ -e $payload/usr/bin/sousarc-logs ]]; then
   mv "$payload/usr/bin/sousarc-logs" saved-viewer
-  refuse "$installer" update authority --dest "$dest"
+  refuse "$installer" update --on-conflict overwrite authority --dest "$dest"
   mv saved-viewer "$payload/usr/bin/sousarc-logs"
 fi
 check_preserved
@@ -304,9 +304,9 @@ for target in authority content all; do
     artifacts "$role" >"$role.before"
   done
   if [[ $target == content ]]; then
-    "$installer" update content --dest "$dest"
+    "$installer" update --on-conflict overwrite content --dest "$dest"
   else
-    "$installer" update "$target" --dest "$dest" --from "$payload" --sha256 "$digest"
+    "$installer" update --on-conflict overwrite "$target" --dest "$dest" --from "$payload" --sha256 "$digest"
   fi
   check_preserved
   check_viewer_update
@@ -326,7 +326,7 @@ for target in authority content all; do
 done
 if [[ -e $payload/usr/bin/sousarc-logs ]]; then
   artifacts content >content.before
-  "$installer" update authority --with-logs --dest "$dest" --from "$payload" --sha256 "$digest"
+  "$installer" update --on-conflict overwrite authority --with-logs --dest "$dest" --from "$payload" --sha256 "$digest"
   check_preserved
   check_viewer_update
   artifacts content >content.after
@@ -334,7 +334,7 @@ if [[ -e $payload/usr/bin/sousarc-logs ]]; then
   # Simulate an existing two-server installation without the shared tool.
   mkdir previous-viewer
   for file in "${viewer_files[@]}"; do mv "$file" previous-viewer/; done
-  "$installer" update --dest "$dest"
+  "$installer" update --on-conflict overwrite --dest "$dest"
   check_preserved
   check_viewer_update
 fi
@@ -348,12 +348,12 @@ sed -i "/^\[content\]/a public_url = \"https://localhost:8443$mount/\"" "$etc/co
 sha256sum "$etc"/*/*-server.toml >partial
 refuse "$installer" check config "$dest"
 refuse "$installer" check startup --dest "$dest"
-refuse "$installer" update all --dest "$dest"
+refuse "$installer" update --on-conflict overwrite all --dest "$dest"
 sha256sum --check --quiet partial
 sed -i "/^\[auth\]/a public_path = \"$mount\"" "$etc/authority/authority-server.toml"
 sha256sum "$etc"/*/*-server.toml >mounted
 verify
-"$installer" update all --dest "$dest"
+"$installer" update --on-conflict overwrite all --dest "$dest"
 check_viewer_update
 sha256sum --check --quiet mounted
 verify
