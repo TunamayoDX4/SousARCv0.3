@@ -248,6 +248,20 @@ done
 - 委任時は閲覧者を専用グループに追加し、新しいログインセッションで `id` を確認します。委任先は選んだ役割の対象を読め、変更はできません。別役割、DB、鍵、管理情報、承認台帳へのアクセスが増えていないことを確認します。切り戻し後は旧閲覧者と無関係な UID の双方で、対象のディレクトリを通れず、原本を読めないことを確認します。
 - 検査に通ったらサービスを再開します。再起動後と次の世代切替後に、新規ログの UID、GID とモードを確認します。保守や配備更新の後も同じ検査を行います。
 
+<a id="oauth-inquiry"></a>
+## OAuth の接続エラーを調べる
+
+認可画面の「問い合わせ情報を表示」にある問い合わせ ID は、その要求の `X-Request-ID` と同じ値です。発生時刻と合わせて [ログ閲覧ツール](#view) で Content と Authority の `trace_id` を照合します。ログイン前の案内と、続行後の認可要求では ID が変わります。検証済みの引き継ぎを確認できない場合、Authority は画面の ID を省きます。利用者に認可 URL や資格情報を求めないでください。
+
+| 画面の理由 | ログでの確認点 |
+| --- | --- |
+| `client_auth_method` | `external.discovery` と `oauth.authorize` を確認します。`CIMD_METHOD_INVALID` は形式、`CIMD_METHOD_CONFLICT` は希望方式と一覧の矛盾、`CIMD_METHOD_UNSUPPORTED` は共通方式の欠如、`CIMD_SECRET` は禁止された共有秘密や認証方式です。 |
+| `metadata_unverified` または `metadata_unavailable` | `external.discovery` の `stage` と `code` で通信、HTTP 状態、受信上限、文書の検査を区別します。`CIMD_ID_MISMATCH` は文書の識別子と取得先の不一致です。 |
+| `redirect_mismatch` | `OAUTH_REDIRECT_MISMATCH` は登録された戻り先との不一致です。認可後の登録変更は `oauth.exchange` と `oauth.refresh` でも確認できます。 |
+| `result_unknown` | 再送を促さず、同じ ID の Authority の `oauth.consent` 確定記録と、Content の中継結果を確認します。応答が失われても保存済みの可能性があり、記録が見つからない段階で未保存とは断定できません。 |
+
+[クライアントの設定と利用者向けの案内](external-api.md#oauth-の接続に失敗したとき) と [診断一覧](../research/server-logging/spec/diagnostics.md) も参照してください。新しい診断を読み取るには、両サーバーと一緒に同じ版の `sousarc-logs` を配備してください。
+
 <a id="lookup"></a>
 ## 本人からの問い合わせ
 

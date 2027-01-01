@@ -1,5 +1,7 @@
 # Web版の検証結果
 
+[OAuth（CIMD）と認可画面の検証結果](../research/oauth-cimd/implementation.md) に、公開文書を取得した場合と試験データを使用した場合の結果を記録した。
+
 ログ機能の実装後に行った [両 DB、出力の検査、TUI、配備と切り戻し、監査結果](logging-verification.md) を別に記録した。以下の各節は検証時点の版に対応する。
 
 <a id="public-url-merge"></a>

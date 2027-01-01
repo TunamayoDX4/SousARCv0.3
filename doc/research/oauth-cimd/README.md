@@ -1,5 +1,7 @@
 # SousARC v0.3 の OAuth（CIMD）修正方針
 
+**実装後の記録**　[実装と検証結果](implementation.md) に実際の画面、確認した接続経路と未確認の範囲をまとめた。設定と問い合わせ対応には [接続手順](../../implement/external-api.md#oauthクライアントを接続する) と [ログの確認手順](../../implement/logging.md#oauth-inquiry) を使用する。
+
 2027年1月1日、基点 `8fe42ba1` の実装と公開先 `https://www.tmdx4-lab.jp/sousarcv3` を調査した。ここにある画面と修正案は実装前のもの。本体と配備設定は変更していない。
 
 **ログイン後の `invalid_client` を、ChatGPT の公開情報と SousARC の認可処理で再現した。** [現行の検査](../../../crates/auth/src/oauth/cimd.rs#L66-L79)は、認証方式の一覧に `none` があっても、単数形が `private_key_jwt` だと拒否する。両者が対応する `none` を選ぶよう一時コピーで判定を変えると、同意、コード交換、更新、失効まで通った。[ローカルで両サーバーを起動した試験](verification.md#servers)でも、同じ変更でログイン後の400から同意画面に進んだ。実際に失敗した要求のログは未照合のため、当該接続で同じ検査が失敗したかは未確定。[再現手順と結果](verification.md#reproduction)
