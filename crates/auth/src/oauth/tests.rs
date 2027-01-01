@@ -1,4 +1,6 @@
 use sousarc_test_assertions::assert_eq_redacted as assert_eq;
+#[path = "browser_tests.rs"]
+mod browser_tests;
 #[path = "management_tests.rs"]
 mod management_tests;
 #[path = "method_tests.rs"]

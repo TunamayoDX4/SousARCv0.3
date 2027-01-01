@@ -71,8 +71,7 @@ async fn chatgpt_style_metadata_uses_none_through_revocation() {
         .call(&uri, None, Some(&browser.cookie), None)
         .await;
       assert_eq!(status, 200);
-      let nonce =
-        between(&page, "name=\"consent\" value=\"", "\"");
+      let nonce = consent_nonce(&page);
       let code = browser.approve(nonce).await;
 
       // Each rejected request must leave the same credential usable.

@@ -113,6 +113,12 @@ impl Decision {
 
   fn oauth(error: crate::oauth::Error) -> Self {
     match error {
+      crate::oauth::Error::RedirectMismatch => {
+        Self::denied(Code::OauthRedirectMismatch)
+      }
+      crate::oauth::Error::ClientAuth(reason) => {
+        Self::denied(reason.code())
+      }
       crate::oauth::Error::Busy => {
         Self::denied(Code::RateLimited)
       }

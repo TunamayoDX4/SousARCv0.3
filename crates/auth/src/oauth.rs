@@ -1,4 +1,5 @@
 //! Native public-client authorization for the two external document resources.
+mod browser;
 mod cimd;
 mod consent;
 mod grants;
@@ -97,12 +98,12 @@ fn build(state: OAuth) -> Router {
       route(
         &state.auth,
         Operation::OauthAuthorize,
-        get(consent::authorize),
+        get(browser::authorize),
       )
       .merge(route(
         &state.auth,
         Operation::OauthConsent,
-        post(consent::decide),
+        post(browser::decide),
       )),
     )
     .route(
@@ -223,7 +224,7 @@ pub(crate) enum ClientAuthError {
 }
 
 impl ClientAuthError {
-  fn code(self) -> sousarc_logging::Code {
+  pub(crate) fn code(self) -> sousarc_logging::Code {
     use sousarc_logging::Code;
     match self {
       Self::Invalid => Code::CimdMethodInvalid,
@@ -239,6 +240,7 @@ pub(crate) enum Error {
   Request,
   Client,
   ClientAuth(ClientAuthError),
+  RedirectMismatch,
   Target,
   Grant,
   Scope,
@@ -265,7 +267,9 @@ impl Error {
   fn name(self) -> &'static str {
     match self {
       Self::Request => "invalid_request",
-      Self::Client | Self::ClientAuth(_) => "invalid_client",
+      Self::Client
+      | Self::ClientAuth(_)
+      | Self::RedirectMismatch => "invalid_client",
       Self::Target => "invalid_target",
       Self::Grant => "invalid_grant",
       Self::Scope => "invalid_scope",

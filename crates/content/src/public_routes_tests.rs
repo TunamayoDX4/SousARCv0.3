@@ -413,3 +413,171 @@ async fn bearer_challenges_pass_through_unchanged() {
     assert_eq!(r.headers()[header::CACHE_CONTROL], "no-store");
   }
 }
+
+#[tokio::test]
+async fn authorization_errors_relay_every_vary_and_preserve_the_representation()
+ {
+  let up = authority(Router::new().fallback(
+    |req: Request| async move {
+      assert_eq!(req.uri().path(), "/oauth/authorize");
+      let accept = req
+        .headers()
+        .get_all(header::ACCEPT)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect::<Vec<_>>();
+      assert_eq!(
+        accept,
+        ["application/json;q=0.2", "text/html"]
+      );
+      (
+        StatusCode::SERVICE_UNAVAILABLE,
+        [
+          (header::CONTENT_TYPE, "text/html; charset=utf-8"),
+          (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'",
+          ),
+          (header::PRAGMA, "no-cache"),
+        ],
+        axum::response::AppendHeaders([
+          (header::VARY, "Origin"),
+          (header::VARY, "Accept"),
+        ]),
+        "authority response",
+      )
+    },
+  ))
+  .await;
+  for mount in ["", PATH] {
+    for method in [Method::GET, Method::POST] {
+      let req = Request::builder()
+        .uri(format!("{mount}/oauth/authorize"))
+        .method(method)
+        .header(header::ACCEPT, "application/json;q=0.2")
+        .header(header::ACCEPT, "text/html")
+        .body(Body::empty())
+        .unwrap();
+      let r = mounted(&up, mount).oneshot(req).await.unwrap();
+      assert_eq!(r.status(), 503);
+      let h = r.headers();
+      assert_eq!(
+        h[header::CONTENT_TYPE],
+        "text/html; charset=utf-8"
+      );
+      assert_eq!(h[header::PRAGMA], "no-cache");
+      assert_eq!(
+        h[header::CONTENT_SECURITY_POLICY],
+        "default-src 'none'"
+      );
+      let vary = h
+        .get_all(header::VARY)
+        .iter()
+        .map(|v| v.to_str().unwrap())
+        .collect::<Vec<_>>();
+      assert_eq!(vary, ["Origin", "Accept"]);
+      assert_eq!(
+        to_bytes(r.into_body(), 128).await.unwrap(),
+        "authority response"
+      );
+    }
+  }
+}
+
+#[tokio::test]
+async fn only_authorization_get_and_post_negotiate_local_errors()
+ {
+  let State(up) =
+    tests::test_upstream("127.0.0.1:0".parse().unwrap());
+  for mount in ["", PATH] {
+    let app = mounted(&up, mount);
+    for (method, path, status, reason, error) in [
+      (
+        Method::GET,
+        "/oauth/authorize",
+        502,
+        Some("unavailable"),
+        "unavailable",
+      ),
+      (
+        Method::POST,
+        "/oauth/authorize",
+        502,
+        Some("result_unknown"),
+        "unavailable",
+      ),
+      (
+        Method::POST,
+        "/oauth/authorize",
+        413,
+        Some("request_invalid"),
+        "invalid_request",
+      ),
+      (Method::POST, "/oauth/token", 502, None, "unavailable"),
+      (
+        Method::POST,
+        "/oauth/revoke",
+        413,
+        None,
+        "invalid_request",
+      ),
+    ] {
+      for accept in ["text/html", "*/*", "application/json"] {
+        let body = if status == 413 {
+          Body::from(vec![1u8; SMALL_REQUEST_LIMIT + 1])
+        } else {
+          Body::empty()
+        };
+        let req = Request::builder()
+          .uri(format!("{mount}{path}?state=PRIVATE_MARKER"))
+          .method(method.clone())
+          .header(header::ACCEPT, accept)
+          .header("x-request-id", "PRIVATE_MARKER")
+          .body(body)
+          .unwrap();
+        let r = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(r.status(), status);
+        let h = r.headers();
+        assert!(!h.contains_key(header::LOCATION));
+        assert_eq!(h[header::CACHE_CONTROL], "no-store");
+        assert_eq!(h[header::REFERRER_POLICY], "no-referrer");
+        assert_eq!(
+          h[header::X_CONTENT_TYPE_OPTIONS],
+          "nosniff"
+        );
+        let html = reason.is_some() && accept == "text/html";
+        if reason.is_some() {
+          assert_eq!(h[header::VARY], "Accept");
+          assert_eq!(h[header::PRAGMA], "no-cache");
+          let csp = h[header::CONTENT_SECURITY_POLICY]
+            .to_str()
+            .unwrap();
+          assert!(csp.contains("default-src 'none'"));
+          assert!(!csp.contains("unsafe-inline"));
+          assert_eq!(csp.contains("style-src 'sha256-"), html);
+        } else {
+          assert!(!h.contains_key(header::VARY));
+        }
+        let media = if html {
+          "text/html; charset=utf-8"
+        } else {
+          "application/json"
+        };
+        assert_eq!(h[header::CONTENT_TYPE], media);
+        let body =
+          to_bytes(r.into_body(), 32 * 1024).await.unwrap();
+        let text = std::str::from_utf8(&body).unwrap();
+        if let Some(reason) = reason.filter(|_| html) {
+          assert!(
+            text.contains(&format!("<code>{reason}</code>"))
+          );
+          assert!(text.contains(&format!("href=\"{mount}/\"")));
+          assert!(!text.contains("PRIVATE_MARKER"));
+          assert!(!text.contains("http-equiv=\"refresh\""));
+        } else {
+          assert_eq!(text, format!(r#"{{"error":"{error}"}}"#));
+        }
+      }
+    }
+  }
+}

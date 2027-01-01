@@ -1,18 +1,18 @@
-use super::{cimd, tokens, *};
+use super::{
+  browser::{Failure, PageResult},
+  cimd, tokens, *,
+};
 use crate::{
   crypto::{hash, is_token, token},
   records::{Account, Session, account_key, session_key},
   router::{SESSION_COOKIE, cookie_hash, only_header},
 };
 use axum::{
-  Form,
-  extract::{
-    OriginalUri, Query,
-    rejection::{FormRejection, QueryRejection},
-  },
+  Form, extract::rejection::FormRejection, http::Uri,
 };
 use sousarc_logging::Stage;
 use sousarc_model::external::{GrantTarget, TargetKind};
+use sousarc_oauth_ui::problem::{Reason, Step};
 use sousarc_oauth_ui::{Screen, escape, page};
 use std::{collections::HashMap, sync::Mutex};
 use url::Url;
@@ -77,22 +77,18 @@ impl Browser {
 }
 
 pub(super) async fn authorize(
-  RequestOAuth(s): RequestOAuth,
-  OriginalUri(uri): OriginalUri,
-  headers: HeaderMap,
-  query: std::result::Result<
-    Query<Authorization>,
-    QueryRejection,
-  >,
-) -> Result<Response> {
-  let Query(q) = query.map_err(|_| Error::Request)?;
+  s: &OAuth,
+  uri: Uri,
+  headers: &HeaderMap,
+  q: Authorization,
+) -> PageResult {
   if uri.to_string().len() > 8192
     || q.state.as_ref().is_some_and(|s| s.len() > 1024)
   {
-    return Err(Error::Request);
+    return Err(Error::Request.into());
   }
   if q.response_type != "code" {
-    return Err(Error::ResponseType);
+    return Err(Error::ResponseType.into());
   }
   if q
     .response_mode
@@ -101,19 +97,25 @@ pub(super) async fn authorize(
     || q.code_challenge_method != "S256"
     || !is_token::<32>(&q.code_challenge)
   {
-    return Err(Error::Request);
+    return Err(Error::Request.into());
   }
-  let client_url = cimd::identifier(&q.client_id)?;
-  let redirect = cimd::redirect_url(&q.redirect_uri)?;
+  let client_url =
+    cimd::identifier(&q.client_id).map_err(|e| {
+      Failure::at(e, Step::Request, Reason::ClientIdInvalid)
+    })?;
+  let redirect =
+    cimd::redirect_url(&q.redirect_uri).map_err(|e| {
+      Failure::at(e, Step::Request, Reason::RedirectInvalid)
+    })?;
   let path = resource_path(&s.auth, &q.resource)?;
   let scopes =
     Scopes::parse(q.scope.as_deref().unwrap_or(READ))?;
   if path == MCP && scopes.write {
-    return Err(Error::Scope);
+    return Err(Error::Scope.into());
   }
   let mount = s.auth.public_path();
   let authorize_path = format!("{mount}/oauth/authorize");
-  let browser = match Browser::load(&s.auth, &headers).await {
+  let browser = match Browser::load(&s.auth, headers).await {
     Err(Error::Login) => {
       // A Strict session cookie may also be absent on the first cross-site
       // navigation. A same-site Continue link resumes this exact request.
@@ -146,11 +148,21 @@ pub(super) async fn authorize(
     }
     other => other?,
   };
-  let client = s.clients.get(&q.client_id).await?;
+  let client = s
+    .clients
+    .get(&q.client_id)
+    .await
+    .map_err(Failure::metadata)?;
   if !client.permits(&q.redirect_uri) {
-    return Err(Error::Client);
+    return Err(Failure::at(
+      Error::RedirectMismatch,
+      Step::Client,
+      Reason::RedirectMismatch,
+    ));
   }
-  client.check_scope(scopes)?;
+  client.check_scope(scopes).map_err(|e| {
+    Failure::at(e, Step::Client, Reason::ScopeInvalid)
+  })?;
   let refresh = client.refresh();
   let renewal = if refresh {
     format!(
@@ -224,7 +236,7 @@ pub(super) async fn authorize(
       .count()
       >= 32
   {
-    return Err(Error::Busy);
+    return Err(Error::Busy.into());
   }
   pending.insert(
     hash(&nonce),
@@ -259,21 +271,21 @@ pub(super) struct Decision {
 }
 
 pub(super) async fn decide(
-  RequestOAuth(s): RequestOAuth,
-  headers: HeaderMap,
+  s: &OAuth,
+  headers: &HeaderMap,
   form: std::result::Result<Form<Decision>, FormRejection>,
-) -> Result<Response> {
-  if only_header(&headers, header::ORIGIN)
+) -> PageResult {
+  if only_header(headers, header::ORIGIN)
     != Some(s.auth.public_origin())
   {
-    return Err(Error::Forbidden);
+    return Err(Error::Forbidden.into());
   }
-  form_media(&headers)?;
+  form_media(headers)?;
   let Form(d) = form.map_err(|_| Error::Request)?;
   if !is_token::<32>(&d.consent) {
-    return Err(Error::Forbidden);
+    return Err(Error::Forbidden.into());
   }
-  let browser = Browser::load(&s.auth, &headers).await?;
+  let browser = Browser::load(&s.auth, headers).await?;
   let nonce = hash(&d.consent);
   let pending = s
     .consents
@@ -292,14 +304,21 @@ pub(super) async fn decide(
     .ok_or(Error::Forbidden)?;
   let target = match d.decision.as_str() {
     "allow" => {
-      let key = d.key.ok_or(Error::Request)?;
+      let invalid_target = || {
+        Failure::at(
+          Error::Request,
+          Step::Consent,
+          Reason::TargetUnverified,
+        )
+      };
+      let key = d.key.ok_or_else(invalid_target)?;
       let id = uuid::Uuid::parse_str(&key)
-        .map_err(|_| Error::Request)?;
+        .map_err(|_| invalid_target())?;
       if id.get_version_num() != 7 || id.to_string() != key {
-        return Err(Error::Request);
+        return Err(invalid_target());
       }
       let target = GrantTarget {
-        kind: d.kind.ok_or(Error::Request)?,
+        kind: d.kind.ok_or_else(invalid_target)?,
         key,
       };
       if !sousarc_documents::grant_target_visible(
@@ -309,7 +328,11 @@ pub(super) async fn decide(
       )
       .await?
       {
-        return Err(Error::Forbidden);
+        return Err(Failure::at(
+          Error::Forbidden,
+          Step::Consent,
+          Reason::TargetUnverified,
+        ));
       }
       Some(target)
     }
@@ -317,7 +340,7 @@ pub(super) async fn decide(
       s.auth.classify(Operation::OauthDeny);
       None
     }
-    _ => return Err(Error::Request),
+    _ => return Err(Error::Request.into()),
   };
   // Claim after validation so a wrong target can be corrected with Back.
   s.consents
@@ -351,7 +374,7 @@ pub(super) async fn decide(
       )
       .await?
     {
-      return Err(Error::Forbidden);
+      return Err(Error::Forbidden.into());
     }
     callback.query_pairs_mut().append_pair("code", &code);
   } else {
